@@ -17,8 +17,6 @@
 
 ---
 
-<img width="1914" height="1032" alt="Capture_decran_2026-11-30_153621" src="https://github.com/user-attachments/assets/5f57929d-74e4-4baf-8b9d-9108865f2f29" />
-
 ## Présentation
 
 **AetherVault Media** est une application multimédia de bureau conçue pour organiser et consulter une bibliothèque personnelle depuis votre appareil. Elle associe une interface React à un backend Rust/Tauri et stocke les données de l’application localement.
@@ -33,6 +31,8 @@
 **Version de l’application : 0.8.1**
 
 [Site du projet](https://spectglak-ui.github.io/aethervault-website/#/) · [Documentation technique](docs/AetherVault-Media-Documentation-Technique.md) · [Changelog](CHANGELOG.md)
+
+<img width="1914" height="1032" alt="Capture_decran_2026-11-30_153621" src="https://github.com/user-attachments/assets/5f57929d-74e4-4baf-8b9d-9108865f2f29" />
 
 ## Fonctionnalités
 
