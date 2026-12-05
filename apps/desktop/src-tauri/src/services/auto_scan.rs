@@ -1,42 +1,149 @@
 //! Scan automatique des bibliothèques (Films, Séries, Anime, Documentaires).
 //!
-//! Le watcher (`services::watcher`) repère déjà les fichiers qui apparaissent dans les dossiers
-//! d'une bibliothèque, mais il se contentait d'inscrire le fichier brut : sans appariement
-//! (titre, épisode, affiche TMDB), sans vignette ni sonde technique, jusqu'à un scan manuel.
-//! Ce module déclenche la CHAÎNE COMPLÈTE (scan → appariement → TMDB → vignettes → sonde), la
-//! même que le bouton « Scanner », quand de nouveaux fichiers sont arrivés.
+//! Le watcher (`services::watcher`) repère les fichiers qui apparaissent dans
+//! les dossiers d'une bibliothèque, mais il se contentait d'inscrire le
+//! fichier brut : sans appariement (titre, épisode, affiche TMDB), sans
+//! vignette ni sonde technique, jusqu'à un scan manuel. Ce module déclenche
+//! la CHAÎNE COMPLÈTE (scan → appariement → TMDB → vignettes → sonde), la
+//! même que le bouton « Scanner ».
 //!
-//! - Un fichier en cours de copie n'est jamais traité : on attend que sa taille et sa date ne
-//!   bougent plus (`AUTO_SCAN_SETTLE`), sinon vignette noire / sonde en échec sur un fichier
-//!   incomplet.
-//! - Au démarrage (30 s après), chaque bibliothèque concernée est scannée une fois, pour les
-//!   fichiers ajoutés pendant que le logiciel était fermé.
-//! - Réglage « Analyser automatiquement » (activé par défaut), clé `auto_scan_enabled`.
+//! - Un fichier en cours de copie n'est jamais traité : on attend que sa
+//!   taille et sa date ne bougent plus (`AUTO_SCAN_SETTLE`), sinon vignette
+//!   noire / sonde en échec sur un fichier incomplet.
+//! - Réglage « Analyser automatiquement » (activé par défaut), clé
+//!   `auto_scan_enabled`.
+//!
+//! 0.8.1 (patch 60) — CHANGEMENT DE MODÈLE : plus aucun scan global.
+//!
+//! Avant, deux mécanismes parcouraient TOUTES les bibliothèques sans que
+//! l'utilisateur ne rien demande : le scan de rattrapage 30 s après le
+//! démarrage, et le watcher qui lançait la chaîne dès qu'un fichier était
+//! stable. Sur un disque externe mécanique, plusieurs pipelines se
+//! chevauchaient et plus aucun fichier n'arrivait à s'ouvrir dans les temps.
+//!
+//! Désormais :
+//!   1. le watcher MARQUE la bibliothèque « nouveautés en attente »
+//!      (`mark_dirty`) et prévient le frontend — il ne lance plus rien ;
+//!   2. c'est l'OUVERTURE (ou la présence) sur une page de catégorie qui
+//!      déclenche le scan, uniquement pour les bibliothèques de CETTE
+//!      catégorie (`claim_category` puis `launch`) ;
+//!   3. la première visite d'une catégorie dans la session fait un parcours
+//!      de réconciliation léger, pour rattraper les fichiers ajoutés pendant
+//!      que le logiciel était fermé ; les visites suivantes ne touchent plus
+//!      le disque tant que le watcher n'a rien signalé ;
+//!   4. le bouton « Scanner » manuel passe `force = true` : il scanne toujours.
+//!
+//! Une catégorie jamais visitée n'est donc jamais scannée — c'est le but.
 
 use crate::db::repositories::{
     category_repository, library_repository, settings_repository, title_repository,
 };
 use crate::services::watcher;
 use crate::state::AppState;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// Clé de `app_settings` : « 1 » (défaut) ou « 0 ».
 pub const AUTO_SCAN_SETTING_KEY: &str = "auto_scan_enabled";
 
-/// Délai avant le scan de démarrage (laisse l'interface et le moteur se mettre en place).
-const STARTUP_SCAN_DELAY: Duration = Duration::from_secs(30);
+// ---- Registre des nouveautés en attente (0.8.1, patch 60) ----
+
+/// Registre partagé entre le watcher (qui MARQUE) et les pages de catégorie
+/// (qui CONSOMMENT). C'est lui qui remplace le scan global de démarrage :
+/// plus rien n'est parcouru tant que l'utilisateur ne regarde pas la
+/// catégorie concernée.
+#[derive(Default)]
+pub struct ScanActivity {
+    /// Bibliothèques où le watcher a vu des fichiers stables pas encore scannés.
+    dirty: HashSet<i64>,
+    /// Bibliothèques déjà réconciliées une fois dans CETTE session. La
+    /// première visite d'une catégorie fait un parcours léger pour rattraper
+    /// les fichiers ajoutés pendant que le logiciel était fermé ; les visites
+    /// suivantes ne touchent plus le disque tant que rien n'a bougé.
+    reconciled: HashSet<i64>,
+}
+
+pub type SharedScanActivity = Arc<Mutex<ScanActivity>>;
+
+pub fn new_activity() -> SharedScanActivity {
+    Arc::new(Mutex::new(ScanActivity::default()))
+}
+
+fn activity_guard(activity: &SharedScanActivity) -> std::sync::MutexGuard<'_, ScanActivity> {
+    activity.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Le watcher a vu des nouveautés stables : cette bibliothèque attend un scan.
+pub fn mark_dirty(activity: &SharedScanActivity, library_id: i64) {
+    activity_guard(activity).dirty.insert(library_id);
+}
+
+/// Faut-il scanner cette bibliothèque maintenant ? `force` (bouton manuel)
+/// dit toujours oui ; sinon : nouveautés en attente, OU première visite de
+/// la session.
+///
+/// Consomme le drapeau « sale » et marque la réconciliation faite dans le
+/// MÊME verrou : un seul appel décide et réserve, donc deux déclenchements
+/// concurrents (montage de page + événement watcher) ne peuvent pas lancer
+/// deux fois le même scan.
+pub fn claim_scan(activity: &SharedScanActivity, library_id: i64, force: bool) -> bool {
+    let mut guard = activity_guard(activity);
+    let was_dirty = guard.dirty.remove(&library_id);
+    // `HashSet::insert` renvoie true si la valeur était absente → première visite.
+    let first_visit = guard.reconciled.insert(library_id);
+    force || was_dirty || first_visit
+}
+
+/// Catégorie à laquelle appartient une bibliothèque (`None` si introuvable
+/// ou sans catégorie).
+fn library_category(conn: &rusqlite::Connection, library_id: i64) -> Option<i64> {
+    library_repository::get(conn, library_id)
+        .ok()
+        .flatten()
+        .and_then(|library| library.category_id)
+}
+
+/// Bibliothèques d'une catégorie à scanner MAINTENANT : celles avec des
+/// nouveautés en attente, plus celles jamais réconciliées dans cette session.
+/// `force` (bouton « Scanner ») les prend toutes.
+///
+/// Seules les catégories publiques scannables sont retenues (Films, Séries,
+/// Anime, Documentaires) : Lecture et Privé ont leur propre pipeline.
+pub fn claim_category(
+    activity: &SharedScanActivity,
+    conn: &rusqlite::Connection,
+    category_id: i64,
+    force: bool,
+) -> Vec<i64> {
+    let ids: Vec<i64> = match library_repository::list_all(conn) {
+        Ok(libraries) => libraries.into_iter().map(|library| library.id).collect(),
+        Err(err) => {
+            log::warn!("[auto-scan] liste des bibliothèques illisible : {err}");
+            return Vec::new();
+        }
+    };
+    ids.into_iter()
+        .filter(|&id| library_category(conn, id) == Some(category_id))
+        .filter(|&id| is_scannable_library(conn, id))
+        .filter(|&id| claim_scan(activity, id, force))
+        .collect()
+}
 
 // ---- Planificateur (début) ----
 
-/// Silence + stabilité des fichiers exigés avant de lancer le scan.
+/// Silence + stabilité des fichiers exigés avant de signaler la nouveauté.
 pub const AUTO_SCAN_SETTLE: Duration = Duration::from_secs(12);
+
 /// Fréquence de vérification de la stabilité des fichiers d'une bibliothèque.
 pub const AUTO_SCAN_CHECK_EVERY: Duration = Duration::from_secs(2);
-/// Au-delà, on scanne quand même (un fichier qui n'en finit pas de grandir ne bloque pas tout).
+
+/// Au-delà, on signale quand même (un fichier qui n'en finit pas de grandir
+/// ne bloque pas tout).
 pub const AUTO_SCAN_MAX_WAIT: Duration = Duration::from_secs(30 * 60);
+
 /// Nouvel essai quand un scan de la même bibliothèque est déjà en cours.
 pub const AUTO_SCAN_RETRY: Duration = Duration::from_secs(20);
 
@@ -54,8 +161,13 @@ struct Pending {
     next_check: Instant,
 }
 
-/// Regroupe les fichiers nouveaux par bibliothèque et dit QUAND lancer le scan : lorsque tous
-/// sont stables depuis `settle`. Logique pure (horloge et lecture des fichiers injectées).
+/// Regroupe les fichiers nouveaux par bibliothèque et dit QUAND ils sont
+/// prêts : lorsque tous sont stables depuis `settle`. Logique pure (horloge
+/// et lecture des fichiers injectées).
+///
+/// 0.8.1 (patch 60) : « prêt » ne veut plus dire « on lance le scan » mais
+/// « on marque la bibliothèque en attente » — le déclenchement appartient
+/// désormais aux pages de catégorie.
 pub struct AutoScanPlanner {
     pending: HashMap<i64, Pending>,
     settle: Duration,
@@ -72,7 +184,8 @@ impl AutoScanPlanner {
         Self::new(AUTO_SCAN_SETTLE, AUTO_SCAN_CHECK_EVERY, AUTO_SCAN_MAX_WAIT)
     }
 
-    /// Un fichier vidéo est apparu ou a été modifié dans la bibliothèque : il faudra scanner.
+    /// Un fichier vidéo est apparu ou a été modifié dans la bibliothèque :
+    /// il faudra la scanner.
     pub fn note_file(&mut self, library_id: i64, path: PathBuf, now: Instant) {
         let entry = self.pending.entry(library_id).or_insert_with(|| Pending {
             files: HashMap::new(),
@@ -84,8 +197,8 @@ impl AutoScanPlanner {
         entry.stable_since = None; // de la nouveauté : il faut de nouveau attendre la stabilité
     }
 
-    /// Bibliothèques prêtes à être scannées. Elles restent en attente jusqu'à `finish` ou
-    /// `postpone` (le lanceur dit si le scan a pu démarrer).
+    /// Bibliothèques dont les fichiers sont prêts. Elles restent en attente
+    /// jusqu'à `finish` ou `postpone`.
     pub fn poll<F: Fn(&Path) -> Option<Snapshot>>(&mut self, now: Instant, stat: F) -> Vec<i64> {
         let mut ready = Vec::new();
         let mut empty = Vec::new();
@@ -126,12 +239,13 @@ impl AutoScanPlanner {
         ready
     }
 
-    /// Le scan a démarré (ou n'a plus lieu d'être) : la bibliothèque n'est plus en attente.
+    /// Les nouveautés ont été signalées : la bibliothèque n'est plus en attente.
     pub fn finish(&mut self, library_id: i64) {
         self.pending.remove(&library_id);
     }
 
-    /// Un scan de cette bibliothèque est déjà en cours : on réessaiera dans `AUTO_SCAN_RETRY`.
+    /// Un scan de cette bibliothèque est déjà en cours : on réessaiera dans
+    /// `AUTO_SCAN_RETRY`.
     pub fn postpone(&mut self, library_id: i64, now: Instant) {
         if let Some(p) = self.pending.get_mut(&library_id) {
             p.stable_since = None;
@@ -182,7 +296,7 @@ pub fn set_enabled(conn: &rusqlite::Connection, enabled: bool) -> rusqlite::Resu
     settings_repository::set(conn, AUTO_SCAN_SETTING_KEY, if enabled { "1" } else { "0" })
 }
 
-/// Issue d'une demande de scan automatique.
+/// Issue d'une demande de scan.
 pub enum Launch {
     Started,
     /// Pas possible maintenant (scan déjà en cours, application pas prête) : réessayer.
@@ -192,7 +306,12 @@ pub enum Launch {
 }
 
 /// Lance la chaîne complète pour une bibliothèque, comme le bouton « Scanner ».
-pub fn launch(app: &AppHandle, library_id: i64) -> Launch {
+///
+/// 0.8.1 (patch 60) : `force` = déclenchement manuel (bouton « Scanner » de
+/// l'en-tête de catégorie). Il passe outre l'interrupteur « Analyser
+/// automatiquement », mais JAMAIS le filtre de catégorie : Lecture et Privé
+/// ont leur propre pipeline et ne doivent pas passer par ici.
+pub fn launch(app: &AppHandle, library_id: i64, force: bool) -> Launch {
     let Some(state) = app.try_state::<AppState>() else {
         return Launch::Busy; // l'état de l'application n'est pas encore prêt
     };
@@ -200,7 +319,7 @@ pub fn launch(app: &AppHandle, library_id: i64) -> Launch {
         let Ok(conn) = state.db_pool.get() else {
             return Launch::Busy;
         };
-        if !is_enabled(&conn) {
+        if !force && !is_enabled(&conn) {
             return Launch::Skipped("scan automatique désactivé");
         }
         if !is_scannable_library(&conn, library_id) {
@@ -210,7 +329,7 @@ pub fn launch(app: &AppHandle, library_id: i64) -> Launch {
     if !watcher::try_start(&state.scanning_libraries, library_id) {
         return Launch::Busy;
     }
-    log::info!("[auto-scan] nouveaux fichiers détectés : scan de la bibliothèque {library_id}");
+    log::info!("[auto-scan] scan de la bibliothèque {library_id} (force={force}).");
     crate::commands::library::trigger_scan(
         app.clone(),
         state.db_pool.clone(),
@@ -220,56 +339,21 @@ pub fn launch(app: &AppHandle, library_id: i64) -> Launch {
         state.playback_engine.handle().ok().map(|h| h.mpv_functions()),
         library_id,
     );
-    let _ = app.emit("library:auto-scan", serde_json::json!({ "library_id": library_id }));
+    let _ = app.emit(
+        "library:auto-scan",
+        serde_json::json!({ "library_id": library_id }),
+    );
     Launch::Started
 }
 
-/// Scan de rattrapage au démarrage : fichiers ajoutés pendant que le logiciel était fermé.
-/// Une bibliothèque à la fois, 30 s après le lancement, jamais si le réglage est coupé.
-pub fn spawn_startup_scan(app: AppHandle) {
-    std::thread::spawn(move || {
-        std::thread::sleep(STARTUP_SCAN_DELAY);
-        let ids: Vec<i64> = {
-            let Some(state) = app.try_state::<AppState>() else { return };
-            let Ok(conn) = state.db_pool.get() else { return };
-            if !is_enabled(&conn) {
-                return;
-            }
-            library_repository::list_all(&conn)
-                .map(|libraries| {
-                    libraries
-                        .into_iter()
-                        .filter(|l| is_scannable_library(&conn, l.id))
-                        .map(|l| l.id)
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-        for id in ids {
-            let mut attempts = 0;
-            loop {
-                match launch(&app, id) {
-                    Launch::Started => {
-                        wait_until_free(&app, id);
-                        std::thread::sleep(Duration::from_secs(5));
-                        break;
-                    }
-                    Launch::Busy => {
-                        attempts += 1;
-                        if attempts > 60 {
-                            break;
-                        }
-                        std::thread::sleep(Duration::from_secs(5));
-                    }
-                    Launch::Skipped(_) => break,
-                }
-            }
-        }
-    });
-}
-
-/// Attend la fin du parcours des fichiers de la bibliothèque (libère la réservation du scan).
-fn wait_until_free(app: &AppHandle, library_id: i64) {
+/// Attend la fin de TOUTE la chaîne de scan de la bibliothèque (la
+/// réservation n'est libérée qu'après appariement → TMDB → vignettes →
+/// sonde, voir `commands::library::trigger_scan`).
+///
+/// 0.8.1 (patch 60) : utilisée par `commands::library::scan_category_pending`
+/// pour enchaîner les bibliothèques d'une catégorie UNE PAR UNE — jamais
+/// deux pipelines simultanés sur le même disque externe.
+pub fn wait_until_free(app: &AppHandle, library_id: i64) {
     let Some(state) = app.try_state::<AppState>() else { return };
     for _ in 0..3600 {
         let busy = state
@@ -472,5 +556,41 @@ mod planner_tests {
         for key in ["private", "music", "books", ""] {
             assert!(!is_scannable_category_key(key), "{key}");
         }
+    }
+
+    // ---- Registre des nouveautés (0.8.1, patch 60) ----
+
+    #[test]
+    fn premiere_visite_scanne_puis_plus_rien_tant_que_le_watcher_ne_signale_pas() {
+        let activity = new_activity();
+        // Première visite de la session : réconciliation (fichiers ajoutés
+        // pendant que le logiciel était fermé).
+        assert!(claim_scan(&activity, 19, false));
+        // Visites suivantes, rien de neuf : aucun accès disque.
+        assert!(!claim_scan(&activity, 19, false));
+        assert!(!claim_scan(&activity, 19, false));
+        // Le watcher signale des nouveautés → la visite suivante scanne.
+        mark_dirty(&activity, 19);
+        assert!(claim_scan(&activity, 19, false));
+        // Le drapeau est consommé : plus de doublon.
+        assert!(!claim_scan(&activity, 19, false));
+    }
+
+    #[test]
+    fn le_bouton_manuel_scanne_toujours() {
+        let activity = new_activity();
+        assert!(claim_scan(&activity, 19, true));
+        assert!(claim_scan(&activity, 19, true), "force ignore l'état du registre");
+    }
+
+    #[test]
+    fn les_bibliotheques_sont_independantes_dans_le_registre() {
+        let activity = new_activity();
+        assert!(claim_scan(&activity, 17, false));
+        assert!(claim_scan(&activity, 18, false));
+        assert!(!claim_scan(&activity, 17, false));
+        mark_dirty(&activity, 18);
+        assert!(!claim_scan(&activity, 17, false), "17 n'a pas de nouveautés");
+        assert!(claim_scan(&activity, 18, false));
     }
 }

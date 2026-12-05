@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AetherVault Media — Diffuser</title>
+<style>
+  :root { color-scheme: dark; --bg:#07080d; --panel:#12141d; --line:#2a2e3d; --text:#eef0f7; --muted:#9aa0b4; --accent:#7c5cff; --accent2:#00c2ff; --danger:#ff6b6b; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: radial-gradient(1200px 700px at 50% -10%, #1a1d33 0%, var(--bg) 60%); color: var(--text);
+         font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; display: grid; place-items: center; }
+  main { width: min(92vw, 520px); padding: 28px 24px 24px; text-align: center; }
+  h1 { margin: 0 0 6px; font-size: 1.9rem; letter-spacing: .02em;
+       background: linear-gradient(90deg, var(--accent), var(--accent2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  p { margin: 6px 0; color: var(--muted); line-height: 1.45; }
+  #display { margin: 22px auto 14px; display: flex; gap: 10px; justify-content: center; }
+  .cell { width: 52px; height: 66px; border: 2px solid var(--line); border-radius: 12px; background: var(--panel);
+          display: grid; place-items: center; font-size: 2rem; font-weight: 600; }
+  .cell.on { border-color: var(--accent); }
+  #pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 0 auto; max-width: 330px; }
+  button { font: inherit; font-size: 1.5rem; padding: 16px 0; border: 2px solid var(--line); border-radius: 14px;
+           background: var(--panel); color: var(--text); cursor: pointer; }
+  button:focus { outline: none; border-color: var(--accent2); box-shadow: 0 0 0 3px rgba(0,194,255,.35); }
+  button.ok { background: linear-gradient(90deg, var(--accent), var(--accent2)); border-color: transparent; font-weight: 700; }
+  #msg { min-height: 1.6em; margin-top: 14px; color: var(--danger); font-weight: 600; }
+  #info { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>AetherVault Media</h1>
+  <p>Saisissez le code à 6 chiffres affiché sur votre PC<br>(Paramètres → Diffuser).</p>
+  <div id="display" aria-live="polite"></div>
+  <div id="pad"></div>
+  <p id="msg" role="alert">{{MESSAGE}}</p>
+  <p id="info">Flèches pour naviguer, OK pour valider, ou tapez directement les chiffres.</p>
+</main>
+<script>
+(function () {
+  "use strict";
+  var code = "";
+  var display = document.getElementById("display");
+  var pad = document.getElementById("pad");
+  var msg = document.getElementById("msg");
+  var busy = false;
+  var cells = [];
+  for (var i = 0; i < 6; i++) { var c = document.createElement("div"); c.className = "cell"; display.appendChild(c); cells.push(c); }
+  var keys = ["1","2","3","4","5","6","7","8","9","⌫","0","OK"];
+  var buttons = keys.map(function (k) {
+    var b = document.createElement("button");
+    b.type = "button"; b.textContent = k;
+    if (k === "OK") b.className = "ok";
+    b.addEventListener("click", function () { press(k); });
+    pad.appendChild(b);
+    return b;
+  });
+  buttons[0].focus();
+
+  function render() {
+    cells.forEach(function (cell, idx) { cell.textContent = code[idx] || ""; cell.className = "cell" + (idx === code.length ? " on" : ""); });
+  }
+  function press(k) {
+    if (busy) return;
+    if (k === "⌫") code = code.slice(0, -1);
+    else if (k === "OK") return submit();
+    else if (code.length < 6) code += k;
+    msg.textContent = "";
+    render();
+    if (code.length === 6 && k !== "⌫") submit();
+  }
+  function submit() {
+    if (code.length !== 6 || busy) return;
+    busy = true;
+    fetch("/_diffuser/pair", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: code }) })
+      .then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
+      .then(function (r) {
+        if (r.ok) { window.location.replace("/"); return; }
+        msg.textContent = (r.body && r.body.message) || "Connexion impossible.";
+        code = ""; render();
+      })
+      .catch(function () { msg.textContent = "PC injoignable. Vérifiez le réseau."; })
+      .then(function () { busy = false; });
+  }
+  document.addEventListener("keydown", function (e) {
+    var k = e.key;
+    if (/^[0-9]$/.test(k)) { press(k); e.preventDefault(); return; }
+    if (k === "Backspace" || k === "Escape" || e.keyCode === 461 || e.keyCode === 10009) { press("⌫"); e.preventDefault(); return; }
+    var idx = buttons.indexOf(document.activeElement);
+    if (idx < 0) idx = 0;
+    var next = idx;
+    if (k === "ArrowRight") next = idx % 3 < 2 ? idx + 1 : idx;
+    else if (k === "ArrowLeft") next = idx % 3 > 0 ? idx - 1 : idx;
+    else if (k === "ArrowDown") next = idx + 3 < buttons.length ? idx + 3 : idx;
+    else if (k === "ArrowUp") next = idx - 3 >= 0 ? idx - 3 : idx;
+    else return;
+    buttons[next].focus(); e.preventDefault();
+  });
+  render();
+})();
+</script>
+</body>
+</html>

@@ -807,6 +807,9 @@ function TmdbWelcomeModal() {
 }
 
 export function AuthGate({ children }: { children: ReactNode }) {
+  // 0.8.x — Diffuser : sur la télé, la session est déjà liée au profil actif du PC
+  // (appairage par code) ; l'écran de connexion n'a pas lieu d'être.
+  const isDiffuserClient = document.documentElement.getAttribute("data-diffuser") === "1";
   const [stage, setStage] = useState<"intro" | "gate">("intro");
   const [ready, setReady] = useState(false);
   const [loginState, setLoginState] = useState<LoginState | null>(null);
@@ -819,6 +822,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    if (isDiffuserClient) return; // la télé n'a pas d'écran de connexion
     let cancelled = false;
     authApi
       .getLoginState()
@@ -831,7 +835,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [isDiffuserClient]);
 
   const finishIntro = useCallback(() => setStage("gate"), []);
   const authenticated = useCallback(() => {
@@ -839,10 +843,25 @@ export function AuthGate({ children }: { children: ReactNode }) {
     setReady(true);
   }, []);
 
+  useEffect(() => {
+    if (!isDiffuserClient || stage !== "gate") return;
+    let cancelled = false;
+    invoke<unknown>("get_active_profile")
+      .then(() => {
+        if (!cancelled) authenticated();
+      })
+      .catch((err) => {
+        if (!cancelled) setLoadError(String(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isDiffuserClient, stage, authenticated]);
+
   if (ready)
     return (
       <>
-        <TmdbWelcomeModal />
+        {!isDiffuserClient && <TmdbWelcomeModal />}
         {children}
       </>
     );
@@ -886,7 +905,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
                   Réessayer
                 </button>
               </div>
-            ) : loginState === null ? (
+            ) : loginState === null || isDiffuserClient ? (
               <div className="avm-auth__card">
                 <p className="avm-auth__hint">Chargement…</p>
               </div>

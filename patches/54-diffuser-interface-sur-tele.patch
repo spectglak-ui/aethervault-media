@@ -1,0 +1,2474 @@
+diff --git a/apps/desktop/src-tauri/src/diffuser/auth.rs b/apps/desktop/src-tauri/src/diffuser/auth.rs
+new file mode 100644
+index 0000000..61f8f3d
+--- /dev/null
++++ b/apps/desktop/src-tauri/src/diffuser/auth.rs
+@@ -0,0 +1,327 @@
++//! « Diffuser » — appairage par code et sessions des appareils (télé, navigateur).
++//!
++//! Le code à 6 chiffres s'affiche uniquement sur le PC (Paramètres → Diffuser).
++//! Saisi sur la télé, il ouvre une session liée au profil actif du PC ; le
++//! jeton de session n'est jamais stocké en clair (SHA-256), et les essais de
++//! code sont limités par adresse IP puis globalement.
++use std::collections::HashMap;
++use std::net::IpAddr;
++use std::sync::Mutex;
++use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
++
++use rand::Rng;
++use serde::{Deserialize, Serialize};
++use sha2::{Digest, Sha256};
++
++pub const COOKIE_NAME: &str = "avm_diffuser";
++/// Durée de vie d'une session sans activité (30 jours).
++pub const SESSION_MAX_AGE_SECS: i64 = 30 * 24 * 3600;
++const MAX_FAILS_PER_IP: u32 = 5;
++const IP_WINDOW: Duration = Duration::from_secs(60);
++const IP_LOCK: Duration = Duration::from_secs(300);
++/// Au-delà, le code est renouvelé automatiquement (anti force brute multi-adresses).
++const MAX_FAILS_TOTAL: u32 = 20;
++
++#[derive(Clone, Serialize, Deserialize, Debug)]
++pub struct Session {
++    pub id: String,
++    pub token_hash: String,
++    pub profile_id: i64,
++    pub name: String,
++    pub ip: String,
++    pub created_at: i64,
++    pub last_seen: i64,
++}
++
++#[derive(Debug, PartialEq, Eq)]
++pub enum PairError {
++    /// Adresse bloquée temporairement (secondes restantes).
++    Locked(u64),
++    /// Code incorrect ; `code_renewed` vrai si le code vient d'être changé.
++    Invalid { code_renewed: bool },
++}
++
++struct Inner {
++    code: String,
++    sessions: Vec<Session>,
++    fails: HashMap<IpAddr, (u32, Instant)>,
++    locked: HashMap<IpAddr, Instant>,
++    total_fails: u32,
++}
++
++pub struct AuthState {
++    inner: Mutex<Inner>,
++}
++
++pub fn now_secs() -> i64 {
++    SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .map(|d| d.as_secs() as i64)
++        .unwrap_or(0)
++}
++
++pub fn hex(bytes: &[u8]) -> String {
++    const DIGITS: &[u8; 16] = b"0123456789abcdef";
++    let mut out = String::with_capacity(bytes.len() * 2);
++    for b in bytes {
++        out.push(DIGITS[(b >> 4) as usize] as char);
++        out.push(DIGITS[(b & 0x0f) as usize] as char);
++    }
++    out
++}
++
++fn random_hex(len_bytes: usize) -> String {
++    let mut buf = vec![0u8; len_bytes];
++    // `getrandom` ne devrait jamais échouer ; en repli on s'appuie sur `rand`.
++    if getrandom::getrandom(&mut buf).is_err() {
++        rand::thread_rng().fill(&mut buf[..]);
++    }
++    hex(&buf)
++}
++
++fn hash_token(token: &str) -> String {
++    hex(&Sha256::digest(token.as_bytes()))
++}
++
++fn new_code_string() -> String {
++    format!("{:06}", rand::thread_rng().gen_range(0..1_000_000u32))
++}
++
++/// Comparaison en temps constant (les codes ont la même longueur).
++fn ct_eq(a: &[u8], b: &[u8]) -> bool {
++    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
++}
++
++impl AuthState {
++    pub fn new(sessions: Vec<Session>) -> Self {
++        let now = now_secs();
++        let sessions = sessions
++            .into_iter()
++            .filter(|s| now - s.last_seen < SESSION_MAX_AGE_SECS)
++            .collect();
++        AuthState {
++            inner: Mutex::new(Inner {
++                code: new_code_string(),
++                sessions,
++                fails: HashMap::new(),
++                locked: HashMap::new(),
++                total_fails: 0,
++            }),
++        }
++    }
++
++    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
++        self.inner.lock().unwrap_or_else(|p| p.into_inner())
++    }
++
++    pub fn code(&self) -> String {
++        self.lock().code.clone()
++    }
++
++    pub fn renew_code(&self) -> String {
++        let mut g = self.lock();
++        g.code = new_code_string();
++        g.total_fails = 0;
++        g.fails.clear();
++        g.code.clone()
++    }
++
++    /// Tente un appairage. Succès : renvoie le jeton (à placer dans le cookie)
++    /// et la session créée. Un appareil déjà appairé (même IP + même nom) voit
++    /// son ancienne session remplacée.
++    pub fn try_pair(
++        &self,
++        ip: IpAddr,
++        submitted: &str,
++        profile_id: i64,
++        name: &str,
++    ) -> Result<(String, Session), PairError> {
++        let mut g = self.lock();
++        let now = Instant::now();
++        if let Some(until) = g.locked.get(&ip).copied() {
++            if until > now {
++                return Err(PairError::Locked(until.duration_since(now).as_secs() + 1));
++            }
++            g.locked.remove(&ip);
++        }
++        if ct_eq(submitted.trim().as_bytes(), g.code.as_bytes()) {
++            g.fails.remove(&ip);
++            let token = random_hex(32);
++            let ts = now_secs();
++            let session = Session {
++                id: random_hex(6),
++                token_hash: hash_token(&token),
++                profile_id,
++                name: name.to_string(),
++                ip: ip.to_string(),
++                created_at: ts,
++                last_seen: ts,
++            };
++            let ip_s = ip.to_string();
++            g.sessions.retain(|s| !(s.ip == ip_s && s.name == name));
++            g.sessions.push(session.clone());
++            return Ok((token, session));
++        }
++        // Échec : compteur par adresse, puis compteur global.
++        let mut lock_ip = false;
++        {
++            let entry = g.fails.entry(ip).or_insert((0, now));
++            if now.duration_since(entry.1) > IP_WINDOW {
++                *entry = (0, now);
++            }
++            entry.0 += 1;
++            if entry.0 >= MAX_FAILS_PER_IP {
++                lock_ip = true;
++            }
++        }
++        if lock_ip {
++            g.fails.remove(&ip);
++            g.locked.insert(ip, now + IP_LOCK);
++        }
++        g.total_fails += 1;
++        let mut renewed = false;
++        if g.total_fails >= MAX_FAILS_TOTAL {
++            g.code = new_code_string();
++            g.total_fails = 0;
++            renewed = true;
++        }
++        Err(PairError::Invalid { code_renewed: renewed })
++    }
++
++    /// Retrouve la session d'un jeton et met à jour sa dernière activité.
++    pub fn authenticate(&self, token: &str) -> Option<Session> {
++        if token.is_empty() || token.len() > 128 {
++            return None;
++        }
++        let wanted = hash_token(token);
++        let now = now_secs();
++        let mut g = self.lock();
++        g.sessions.retain(|s| now - s.last_seen < SESSION_MAX_AGE_SECS);
++        let found = g
++            .sessions
++            .iter_mut()
++            .find(|s| ct_eq(s.token_hash.as_bytes(), wanted.as_bytes()))?;
++        found.last_seen = now;
++        Some(found.clone())
++    }
++
++    pub fn list(&self) -> Vec<Session> {
++        let now = now_secs();
++        let mut g = self.lock();
++        g.sessions.retain(|s| now - s.last_seen < SESSION_MAX_AGE_SECS);
++        g.sessions.clone()
++    }
++
++    pub fn remove(&self, id: &str) -> bool {
++        let mut g = self.lock();
++        let before = g.sessions.len();
++        g.sessions.retain(|s| s.id != id);
++        g.sessions.len() != before
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn ip(n: u8) -> IpAddr {
++        IpAddr::from([192, 168, 1, n])
++    }
++
++    #[test]
++    fn code_has_six_digits() {
++        let auth = AuthState::new(vec![]);
++        let code = auth.code();
++        assert_eq!(code.len(), 6);
++        assert!(code.chars().all(|c| c.is_ascii_digit()));
++    }
++
++    #[test]
++    fn pairing_with_right_code_creates_a_session_bound_to_the_profile() {
++        let auth = AuthState::new(vec![]);
++        let code = auth.code();
++        let (token, session) = auth.try_pair(ip(10), &code, 7, "LG (webOS)").unwrap();
++        assert_eq!(session.profile_id, 7);
++        assert_ne!(session.token_hash, token, "le jeton ne doit pas être stocké en clair");
++        let found = auth.authenticate(&token).expect("session retrouvée");
++        assert_eq!(found.id, session.id);
++        assert!(auth.authenticate("n'importe quoi").is_none());
++        assert!(auth.authenticate("").is_none());
++    }
++
++    #[test]
++    fn same_device_replaces_its_previous_session() {
++        let auth = AuthState::new(vec![]);
++        let code = auth.code();
++        let (old_token, _) = auth.try_pair(ip(10), &code, 1, "Samsung (Tizen)").unwrap();
++        let (new_token, _) = auth.try_pair(ip(10), &code, 1, "Samsung (Tizen)").unwrap();
++        assert!(auth.authenticate(&old_token).is_none());
++        assert!(auth.authenticate(&new_token).is_some());
++        assert_eq!(auth.list().len(), 1);
++    }
++
++    #[test]
++    fn wrong_codes_lock_the_address_after_five_tries() {
++        let auth = AuthState::new(vec![]);
++        let wrong = if auth.code() == "000000" { "111111" } else { "000000" };
++        for _ in 0..4 {
++            assert_eq!(
++                auth.try_pair(ip(20), wrong, 1, "x").unwrap_err(),
++                PairError::Invalid { code_renewed: false }
++            );
++        }
++        // 5e échec : l'adresse est verrouillée…
++        let _ = auth.try_pair(ip(20), wrong, 1, "x");
++        // …même avec le bon code.
++        let right = auth.code();
++        assert!(matches!(auth.try_pair(ip(20), &right, 1, "x"), Err(PairError::Locked(_))));
++        // Une autre adresse n'est pas touchée.
++        assert!(auth.try_pair(ip(21), &right, 1, "x").is_ok());
++    }
++
++    #[test]
++    fn code_is_renewed_after_too_many_global_failures() {
++        let auth = AuthState::new(vec![]);
++        let first = auth.code();
++        let wrong = if first == "000000" { "111111" } else { "000000" };
++        let mut renewed = false;
++        for i in 0..40u32 {
++            // adresses différentes pour ne pas se faire verrouiller
++            let addr = IpAddr::from([10, 0, (i / 250) as u8, (i % 250) as u8 + 1]);
++            if let Err(PairError::Invalid { code_renewed: true }) = auth.try_pair(addr, wrong, 1, "x") {
++                renewed = true;
++                break;
++            }
++        }
++        assert!(renewed, "le code doit être renouvelé après trop d'échecs");
++    }
++
++    #[test]
++    fn remove_revokes_the_session() {
++        let auth = AuthState::new(vec![]);
++        let code = auth.code();
++        let (token, session) = auth.try_pair(ip(30), &code, 1, "x").unwrap();
++        assert!(auth.remove(&session.id));
++        assert!(auth.authenticate(&token).is_none());
++        assert!(!auth.remove(&session.id));
++    }
++
++    #[test]
++    fn expired_sessions_are_dropped_on_load() {
++        let old = Session {
++            id: "a".into(),
++            token_hash: "h".into(),
++            profile_id: 1,
++            name: "x".into(),
++            ip: "1.1.1.1".into(),
++            created_at: 0,
++            last_seen: now_secs() - SESSION_MAX_AGE_SECS - 10,
++        };
++        assert!(AuthState::new(vec![old]).list().is_empty());
++    }
++
++    #[test]
++    fn hex_encodes_bytes() {
++        assert_eq!(hex(&[0x00, 0xab, 0xff]), "00abff");
++    }
++}
+diff --git a/apps/desktop/src-tauri/src/diffuser/dispatch.rs b/apps/desktop/src-tauri/src/diffuser/dispatch.rs
+new file mode 100644
+index 0000000..9f402b2
+--- /dev/null
++++ b/apps/desktop/src-tauri/src/diffuser/dispatch.rs
+@@ -0,0 +1,260 @@
++//! « Diffuser » — appel des commandes Tauri existantes depuis le serveur web.
++//!
++//! L'interface servie à la télé est la MÊME application que sur le PC : ses
++//! appels `invoke(...)` arrivent ici en HTTP et sont rejoués sur la fenêtre
++//! principale avec le mécanisme d'invocation interne de Tauri
++//! (`WebviewWindow::on_message`, prévu pour les « custom invoke systems »).
++//! Aucune commande n'est réécrite : on maintient seulement une LISTE BLANCHE
++//! de noms. Tout ce qui n'y figure pas (administration, coffre privé, dossiers,
++//! fenêtres, fichiers…) reste réservé au PC.
++use serde_json::{json, Value};
++use tauri::http::HeaderMap;
++use tauri::ipc::{CallbackFn, InvokeBody, InvokeError, InvokeResponse, InvokeResponseBody};
++use tauri::webview::InvokeRequest;
++use tauri::{AppHandle, Manager};
++
++/// Commandes autorisées pour un appareil appairé : consultation de la
++/// bibliothèque, fiches, recherche, collections, listes personnelles et état
++/// de visionnage du profil actif. (Lecture vidéo : patch 55.)
++pub const ALLOWED_COMMANDS: &[&str] = &[
++    // session / profil actif (lecture seule)
++    "get_active_profile",
++    "list_profiles",
++    "get_profile_avatar",
++    "get_app_status",
++    // catégories et bibliothèques
++    "list_categories",
++    "list_libraries",
++    "list_media_files",
++    "get_media_file",
++    // fiches, recherche, collections
++    "get_home_hero",
++    "get_person",
++    "get_saga_status",
++    "get_title_cast",
++    "get_title_details",
++    "list_collection_titles",
++    "list_collections",
++    "list_collections_for_title",
++    "list_episodes",
++    "list_person_titles",
++    "list_recent_titles",
++    "list_smart_collection_titles",
++    "list_smart_collections",
++    "list_titles_by_category",
++    "search_facet_counts",
++    "search_facets",
++    "search_titles",
++    // liste de suivi, notes, état « vu / en cours »
++    "get_title_user_state",
++    "list_title_user_states",
++    "set_title_rating",
++    "watchlist_add",
++    "watchlist_list",
++    "watchlist_remove",
++    "watchlist_set_status",
++    "get_title_resume_target",
++    "get_playback_progress",
++    "list_continue_watching",
++    "list_similar_titles",
++    // statistiques de visionnage (lecture seule)
++    "get_watch_stats",
++    "get_top_genres",
++    "get_top_titles",
++    "get_watch_sessions",
++    "list_media_watch_states",
++    "list_title_watch_states",
++    "set_media_watch_status",
++    "set_title_watch_status",
++    "get_media_segment_context",
++    // réglages d'affichage (lecture seule)
++    "get_backdrop_video_enabled",
++    "get_home_backdrop",
++    "get_home_backdrop_video",
++    "get_quick_access_enabled",
++    "get_title_trailer",
++    "get_typography_settings",
++    "get_player_settings",
++];
++
++/// Événements du logiciel relayés vers les appareils (via WebSocket).
++pub const FORWARDED_EVENTS: &[&str] = &[
++    "library:updated",
++    "library:scan-complete",
++    "library:scan-error",
++    "library:metadata-matched",
++    "library:auto-scan",
++];
++
++pub fn is_allowed(cmd: &str) -> bool {
++    ALLOWED_COMMANDS.contains(&cmd)
++}
++
++/// Mots (dans un nom de champ) qui désignent un secret : un champ texte
++/// correspondant n'est JAMAIS envoyé à un appareil. Les profils contiennent des
++/// hash Argon2id (mot de passe / PIN de 4 à 8 chiffres, code de récupération)
++/// qui se casseraient hors ligne : on garde seulement « il y en a un ».
++const SECRET_FIELD_WORDS: &[&str] = &["password", "recovery", "secret", "token", "api_key", "apikey"];
++const REDACTED: &str = "[masqué]";
++
++pub fn redact_secrets(value: &mut Value) {
++    match value {
++        Value::Object(map) => {
++            for (key, field) in map.iter_mut() {
++                let lower = key.to_ascii_lowercase();
++                if SECRET_FIELD_WORDS.iter().any(|w| lower.contains(w)) {
++                    if field.is_string() {
++                        *field = Value::String(REDACTED.to_string());
++                    }
++                    continue;
++                }
++                redact_secrets(field);
++            }
++        }
++        Value::Array(items) => items.iter_mut().for_each(redact_secrets),
++        _ => {}
++    }
++}
++
++/// Retire des réponses ce qui ne doit jamais atteindre un appareil : la
++/// catégorie « Privé » (le coffre n'est pas diffusé, la télé ne doit même pas
++/// savoir qu'elle existe).
++pub fn filter_response(cmd: &str, value: &mut Value) {
++    if cmd == "list_categories" {
++        if let Value::Array(items) = value {
++            items.retain(|c| c.get("key").and_then(Value::as_str) != Some("private"));
++        }
++    }
++}
++
++/// Réponse JSON d'une commande prête à être envoyée à un appareil :
++/// éléments interdits retirés, secrets masqués (texte → texte).
++pub fn sanitize_json_text(cmd: &str, text: &str) -> String {
++    match serde_json::from_str::<Value>(text) {
++        Ok(mut value) => {
++            filter_response(cmd, &mut value);
++            redact_secrets(&mut value);
++            value.to_string()
++        }
++        // Pas du JSON : on ne transmet rien plutôt que de risquer une fuite.
++        Err(_) => "null".to_string(),
++    }
++}
++
++/// Rejoue une commande Tauri avec ses arguments JSON (déjà validés comme
++/// objet). Renvoie le corps de la réponse, ou l'erreur renvoyée par la commande.
++pub async fn invoke(app: &AppHandle, cmd: &str, args: Value) -> Result<InvokeResponseBody, Value> {
++    let window = app
++        .get_webview_window("main")
++        .ok_or_else(|| json!("Fenêtre principale indisponible."))?;
++    let url = window.url().map_err(|e| json!(e.to_string()))?;
++    let request = InvokeRequest {
++        cmd: cmd.to_string(),
++        callback: CallbackFn(0),
++        error: CallbackFn(1),
++        url,
++        body: InvokeBody::Json(args),
++        headers: HeaderMap::new(),
++        invoke_key: app.invoke_key().to_string(),
++    };
++    let (tx, rx) = tokio::sync::oneshot::channel::<InvokeResponse>();
++    window.on_message(
++        request,
++        Box::new(move |_webview, _cmd, response, _callback, _error| {
++            let _ = tx.send(response);
++        }),
++    );
++    match rx.await {
++        Ok(InvokeResponse::Ok(body)) => Ok(body),
++        Ok(InvokeResponse::Err(InvokeError(value))) => Err(value),
++        Err(_) => Err(json!("Commande interrompue.")),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// Chaque nom de la liste blanche doit être une vraie commande enregistrée.
++    #[test]
++    fn every_allowed_command_is_registered_in_lib_rs() {
++        let lib = include_str!("../lib.rs");
++        for name in ALLOWED_COMMANDS {
++            assert!(
++                lib.contains(&format!("::{name},")),
++                "commande « {name} » absente de generate_handler! dans lib.rs"
++            );
++        }
++    }
++
++    #[test]
++    fn allowlist_has_no_duplicates() {
++        let mut seen = std::collections::HashSet::new();
++        for name in ALLOWED_COMMANDS {
++            assert!(seen.insert(*name), "doublon : {name}");
++        }
++    }
++
++    /// Garde-fou : aucune commande d'administration, de coffre privé, de
++    /// fichier ou de fenêtre ne doit jamais entrer dans la liste blanche.
++    #[test]
++    fn allowlist_never_contains_admin_or_private_commands() {
++        const FORBIDDEN_PREFIXES: &[&str] = &[
++            "private_", "vault", "security_", "pick_", "create_", "delete_", "remove_",
++            "add_", "scan_", "login_", "quick_login", "logout_", "setup_", "recover_",
++            "admin_", "switch_", "rename_", "update_", "clear_", "save_", "remote_",
++            "diffuser_", "friends_", "share_", "nas_", "window_", "player_", "visualizer_",
++            "reading_", "tv_", "detect_", "rematch_", "match_", "generate_", "change_",
++        ];
++        for name in ALLOWED_COMMANDS {
++            for prefix in FORBIDDEN_PREFIXES {
++                assert!(
++                    !name.starts_with(prefix),
++                    "« {name} » ressemble à une commande sensible (préfixe {prefix})"
++                );
++            }
++            assert!(!name.contains("private"), "« {name} » touche au coffre privé");
++            assert!(!name.contains("vault"), "« {name} » touche au coffre");
++        }
++    }
++
++    #[test]
++    fn profile_hashes_never_reach_the_device() {
++        let mut v = json!([{
++            "id": 1, "name": "Admin", "auth_kind": "pin",
++            "password_hash": "$argon2id$v=19$m=19456,t=2,p=1$abc$def",
++            "recovery_code_hash": "$argon2id$v=19$x",
++            "nested": { "api_key": "k-123", "session_token": "t", "title": "Dune" },
++            "no_password": null
++        }]);
++        redact_secrets(&mut v);
++        let text = v.to_string();
++        assert!(!text.contains("argon2id"), "{text}");
++        assert!(!text.contains("k-123") && !text.contains("\"t\""));
++        assert_eq!(v[0]["password_hash"], REDACTED);
++        assert_eq!(v[0]["no_password"], Value::Null, "l'absence de secret reste visible");
++        assert_eq!(v[0]["auth_kind"], "pin");
++        assert_eq!(v[0]["nested"]["title"], "Dune");
++        assert_eq!(sanitize_json_text("x", "pas du json"), "null");
++        assert!(!sanitize_json_text("x", r#"{"password_hash":"$argon2id$x"}"#).contains("argon2"));
++    }
++
++    #[test]
++    fn private_category_is_hidden_from_devices() {
++        let raw = r#"[{"id":1,"key":"movies","name":"Films"},{"id":9,"key":"private","name":"Privé"},{"id":2,"key":"series","name":"Séries"}]"#;
++        let out: Value = serde_json::from_str(&sanitize_json_text("list_categories", raw)).unwrap();
++        let keys: Vec<&str> = out.as_array().unwrap().iter().map(|c| c["key"].as_str().unwrap()).collect();
++        assert_eq!(keys, vec!["movies", "series"]);
++        // les autres commandes ne sont pas touchées par ce filtre
++        let other: Value = serde_json::from_str(&sanitize_json_text("search_titles", raw)).unwrap();
++        assert_eq!(other.as_array().unwrap().len(), 3);
++    }
++
++    #[test]
++    fn is_allowed_matches_the_list() {
++        assert!(is_allowed("list_libraries"));
++        assert!(!is_allowed("delete_title"));
++        assert!(!is_allowed("plugin:dialog|open"));
++        assert!(!is_allowed(""));
++    }
++}
+diff --git a/apps/desktop/src-tauri/src/diffuser/mod.rs b/apps/desktop/src-tauri/src/diffuser/mod.rs
+new file mode 100644
+index 0000000..6dfbaaf
+--- /dev/null
++++ b/apps/desktop/src-tauri/src/diffuser/mod.rs
+@@ -0,0 +1,387 @@
++//! 0.8.x — « Diffuser » : diffuse l'interface du logiciel vers le navigateur
++//! d'une télé (ou de tout appareil du réseau local), comme un serveur média.
++//!
++//! - Activable / désactivable à tout moment (Paramètres → Diffuser) ; désactiver
++//!   ferme le port, coupe les connexions et révoque l'accès immédiatement.
++//! - La télé charge la MÊME application que le PC : un pont (`shim.js`) remplace
++//!   les appels Tauri par des requêtes HTTP vers une liste blanche de commandes.
++//! - Accès protégé : code d'appairage à 6 chiffres affiché sur le PC, session
++//!   liée au profil actif du PC (elle cesse de fonctionner si le profil change),
++//!   coffre privé jamais exposé.
++//! - Patch 54 : serveur, appairage, interface et images. La lecture vidéo
++//!   (lecture directe, remux, transcodage H.264/H.265) arrive dans les patchs
++//!   suivants.
++mod auth;
++mod dispatch;
++mod server;
++
++use std::net::SocketAddr;
++use std::ops::RangeInclusive;
++use std::sync::{Arc, Mutex};
++
++use serde::Serialize;
++use tauri::{AppHandle, Listener, Manager};
++use tokio::sync::{broadcast, watch, Mutex as AsyncMutex};
++
++use crate::db::repositories::settings_repository as settings;
++use crate::state::AppState;
++
++const PORT_RANGE: RangeInclusive<u16> = 8780..=8790;
++const KEY_AUTOSTART: &str = "diffuser_autostart";
++const KEY_SESSIONS: &str = "diffuser_sessions";
++/// Préférences d'interface relayées du PC vers la télé : limites de taille.
++const MAX_PREF_VALUE_BYTES: usize = 1024 * 1024;
++const MAX_PREFS_TOTAL_BYTES: usize = 4 * 1024 * 1024;
++
++pub(crate) struct Shared {
++    pub app: AppHandle,
++    pub auth: auth::AuthState,
++    pub events_tx: broadcast::Sender<String>,
++    /// Objet JSON `{clé: valeur}` des préférences d'interface du PC.
++    pub prefs: Mutex<String>,
++    /// Passe à `true` à l'arrêt : coupe les requêtes et les WebSocket.
++    pub stop_tx: watch::Sender<bool>,
++}
++
++pub struct Running {
++    port: u16,
++    task: tauri::async_runtime::JoinHandle<()>,
++    shared: Arc<Shared>,
++    listen_ids: Vec<tauri::EventId>,
++}
++
++#[derive(Default)]
++pub struct DiffuserManager(pub AsyncMutex<Option<Running>>);
++
++#[derive(Serialize, Clone)]
++pub struct DiffuserInfo {
++    pub url: String,
++    pub port: u16,
++    pub code: String,
++}
++
++#[derive(Serialize, Clone)]
++pub struct DeviceInfo {
++    pub id: String,
++    pub name: String,
++    pub ip: String,
++    pub created_at: i64,
++    pub last_seen: i64,
++    /// Vrai si la session correspond au profil actif du PC (donc utilisable).
++    pub usable: bool,
++}
++
++fn local_ip() -> Option<String> {
++    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
++    socket.connect("8.8.8.8:80").ok()?;
++    Some(socket.local_addr().ok()?.ip().to_string())
++}
++
++fn info_of(running: &Running) -> DiffuserInfo {
++    let ip = local_ip().unwrap_or_else(|| "127.0.0.1".into());
++    DiffuserInfo {
++        url: format!("http://{}:{}/", ip, running.port),
++        port: running.port,
++        code: running.shared.auth.code(),
++    }
++}
++
++fn load_sessions(app: &AppHandle) -> Vec<auth::Session> {
++    let state = app.state::<AppState>();
++    let Ok(conn) = state.get_conn() else { return Vec::new() };
++    settings::get(&conn, KEY_SESSIONS)
++        .ok()
++        .flatten()
++        .and_then(|raw| serde_json::from_str(&raw).ok())
++        .unwrap_or_default()
++}
++
++pub(crate) fn persist_sessions(shared: &Shared) {
++    let state = shared.app.state::<AppState>();
++    let Ok(conn) = state.get_conn() else { return };
++    if let Ok(raw) = serde_json::to_string(&shared.auth.list()) {
++        if let Err(err) = settings::set(&conn, KEY_SESSIONS, &raw) {
++            log::warn!("[diffuser] sessions non enregistrées : {err}");
++        }
++    }
++}
++
++/// Démarre le serveur (sans effet s'il tourne déjà).
++pub async fn start(app: &AppHandle) -> Result<DiffuserInfo, String> {
++    let manager = app.state::<DiffuserManager>();
++    let mut guard = manager.0.lock().await;
++    if let Some(running) = guard.as_ref() {
++        return Ok(info_of(running));
++    }
++    let mut bound = None;
++    for candidate in PORT_RANGE {
++        if let Ok(listener) = tokio::net::TcpListener::bind(("0.0.0.0", candidate)).await {
++            bound = Some((listener, candidate));
++            break;
++        }
++    }
++    let (listener, port) =
++        bound.ok_or_else(|| "Aucun port libre (8780-8790).".to_string())?;
++
++    let (events_tx, _) = broadcast::channel::<String>(64);
++    let (stop_tx, _) = watch::channel(false);
++    let shared = Arc::new(Shared {
++        app: app.clone(),
++        auth: auth::AuthState::new(load_sessions(app)),
++        events_tx: events_tx.clone(),
++        prefs: Mutex::new("{}".to_string()),
++        stop_tx,
++    });
++
++    let mut listen_ids = Vec::new();
++    for name in dispatch::FORWARDED_EVENTS {
++        let tx = events_tx.clone();
++        let event_name = (*name).to_string();
++        listen_ids.push(app.listen(*name, move |event| {
++            let payload: serde_json::Value =
++                serde_json::from_str(event.payload()).unwrap_or(serde_json::Value::Null);
++            let message = serde_json::json!({ "event": event_name, "payload": payload });
++            let _ = tx.send(message.to_string());
++        }));
++    }
++
++    let router = server::router(shared.clone());
++    let task = tauri::async_runtime::spawn(async move {
++        let _ = axum::serve(
++            listener,
++            router.into_make_service_with_connect_info::<SocketAddr>(),
++        )
++        .await;
++    });
++    let running = Running { port, task, shared, listen_ids };
++    let info = info_of(&running);
++    *guard = Some(running);
++    log::info!("[diffuser] activé sur le port {port}");
++    Ok(info)
++}
++
++/// Arrête le serveur : refuse toute nouvelle requête, ferme les WebSocket.
++pub async fn stop(app: &AppHandle) -> Result<(), String> {
++    let manager = app.state::<DiffuserManager>();
++    let mut guard = manager.0.lock().await;
++    if let Some(running) = guard.take() {
++        // Les connexions déjà ouvertes survivent à l'arrêt de la tâche du
++        // serveur : le drapeau d'arrêt les fait répondre 503 / se fermer.
++        let _ = running.shared.stop_tx.send(true);
++        running.task.abort();
++        for id in running.listen_ids {
++            app.unlisten(id);
++        }
++        persist_sessions(&running.shared);
++        log::info!("[diffuser] désactivé");
++    }
++    Ok(())
++}
++
++/// Démarrage automatique au lancement si l'option est cochée.
++pub fn autostart_if_enabled(app: &AppHandle) {
++    let enabled = {
++        let state = app.state::<AppState>();
++        match state.get_conn() {
++            Ok(conn) => settings::get(&conn, KEY_AUTOSTART)
++                .ok()
++                .flatten()
++                .map(|v| v == "1")
++                .unwrap_or(false),
++            Err(_) => false,
++        }
++    };
++    if enabled {
++        let app = app.clone();
++        tauri::async_runtime::spawn(async move {
++            if let Err(err) = start(&app).await {
++                log::warn!("[diffuser] démarrage automatique impossible : {err}");
++            }
++        });
++    }
++}
++
++/// Ne garde des `localStorage` du PC que les préférences d'interface
++/// (thème, barre latérale, sons, lecteur…) : jamais de compte, jeton ou code.
++pub(crate) fn sanitize_prefs(raw: &str) -> Result<String, String> {
++    let parsed: serde_json::Map<String, serde_json::Value> =
++        serde_json::from_str(raw).map_err(|e| format!("Préférences invalides : {e}"))?;
++    let mut kept = serde_json::Map::new();
++    let mut total = 0usize;
++    for (key, value) in parsed {
++        let lower = key.to_ascii_lowercase();
++        let allowed_prefix = lower.starts_with("avm-")
++            || lower.starts_with("avm.")
++            || lower.starts_with("aethervault:");
++        let sensitive = ["token", "secret", "account", "password", "pin", "remote-enabled", "afy"]
++            .iter()
++            .any(|word| lower.contains(word));
++        if !allowed_prefix || sensitive {
++            continue;
++        }
++        let Some(text) = value.as_str() else { continue };
++        if text.len() > MAX_PREF_VALUE_BYTES || total + text.len() > MAX_PREFS_TOTAL_BYTES {
++            continue;
++        }
++        total += text.len();
++        kept.insert(key, value);
++    }
++    serde_json::to_string(&kept).map_err(|e| e.to_string())
++}
++
++// ------------------------------------------------------------ commandes Tauri
++
++#[tauri::command]
++pub async fn diffuser_start(app: AppHandle) -> Result<DiffuserInfo, String> {
++    start(&app).await
++}
++
++#[tauri::command]
++pub async fn diffuser_stop(app: AppHandle) -> Result<(), String> {
++    stop(&app).await
++}
++
++#[tauri::command]
++pub async fn diffuser_status(
++    state: tauri::State<'_, DiffuserManager>,
++) -> Result<Option<DiffuserInfo>, String> {
++    let guard = state.0.lock().await;
++    Ok(guard.as_ref().map(info_of))
++}
++
++#[tauri::command]
++pub async fn diffuser_new_code(
++    state: tauri::State<'_, DiffuserManager>,
++) -> Result<DiffuserInfo, String> {
++    let guard = state.0.lock().await;
++    let running = guard
++        .as_ref()
++        .ok_or_else(|| "Diffuser n'est pas activé.".to_string())?;
++    running.shared.auth.renew_code();
++    Ok(info_of(running))
++}
++
++#[tauri::command]
++pub async fn diffuser_list_devices(
++    app: AppHandle,
++    state: tauri::State<'_, DiffuserManager>,
++) -> Result<Vec<DeviceInfo>, String> {
++    let guard = state.0.lock().await;
++    let Some(running) = guard.as_ref() else { return Ok(Vec::new()) };
++    let active = {
++        let app_state = app.state::<AppState>();
++        let profile = app_state
++            .active_profile_id
++            .lock()
++            .unwrap_or_else(|p| p.into_inner());
++        let value = *profile;
++        drop(profile);
++        value
++    };
++    let mut devices: Vec<DeviceInfo> = running
++        .shared
++        .auth
++        .list()
++        .into_iter()
++        .map(|s| DeviceInfo {
++            usable: active == Some(s.profile_id),
++            id: s.id,
++            name: s.name,
++            ip: s.ip,
++            created_at: s.created_at,
++            last_seen: s.last_seen,
++        })
++        .collect();
++    devices.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
++    Ok(devices)
++}
++
++#[tauri::command]
++pub async fn diffuser_disconnect_device(
++    state: tauri::State<'_, DiffuserManager>,
++    id: String,
++) -> Result<(), String> {
++    let guard = state.0.lock().await;
++    if let Some(running) = guard.as_ref() {
++        running.shared.auth.remove(&id);
++        persist_sessions(&running.shared);
++    }
++    Ok(())
++}
++
++#[tauri::command]
++pub fn diffuser_get_autostart(state: tauri::State<AppState>) -> Result<bool, String> {
++    let conn = state.get_conn()?;
++    Ok(settings::get(&conn, KEY_AUTOSTART)
++        .map_err(|e| e.to_string())?
++        .map(|v| v == "1")
++        .unwrap_or(false))
++}
++
++#[tauri::command]
++pub fn diffuser_set_autostart(state: tauri::State<AppState>, enabled: bool) -> Result<(), String> {
++    let conn = state.get_conn()?;
++    settings::set(&conn, KEY_AUTOSTART, if enabled { "1" } else { "0" }).map_err(|e| e.to_string())
++}
++
++/// Reçoit les préférences d'interface du PC (thème, etc.) à relayer vers la télé.
++#[tauri::command]
++pub async fn diffuser_sync_prefs(
++    state: tauri::State<'_, DiffuserManager>,
++    prefs: String,
++) -> Result<(), String> {
++    let cleaned = sanitize_prefs(&prefs)?;
++    let guard = state.0.lock().await;
++    if let Some(running) = guard.as_ref() {
++        *running
++            .shared
++            .prefs
++            .lock()
++            .unwrap_or_else(|p| p.into_inner()) = cleaned;
++    }
++    Ok(())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn sanitize_prefs_keeps_only_interface_preferences() {
++        let raw = serde_json::json!({
++            "aethervault:settings:theme": "{\"accent\":\"#7c5cff\"}",
++            "avm-ui-sounds": "1",
++            "avm.afy.searchScope": "all",
++            "afy_account_v1": "{\"token\":\"secret\"}",
++            "avm-remote-enabled": "1",
++            "avm-some-token": "abc",
++            "avm-recovery-pin": "1234",
++            "autre-site": "x",
++            "avm-not-a-string": 12
++        })
++        .to_string();
++        let kept: serde_json::Map<String, serde_json::Value> =
++            serde_json::from_str(&sanitize_prefs(&raw).unwrap()).unwrap();
++        let mut keys: Vec<&str> = kept.keys().map(String::as_str).collect();
++        keys.sort();
++        // « avm.afy.* » contient « afy » : écarté par prudence (compte AetherFy).
++        assert_eq!(keys, vec!["aethervault:settings:theme", "avm-ui-sounds"]);
++    }
++
++    #[test]
++    fn sanitize_prefs_drops_oversized_values_and_rejects_garbage() {
++        let big = "x".repeat(MAX_PREF_VALUE_BYTES + 1);
++        let raw = serde_json::json!({ "avm-big": big, "avm-small": "ok" }).to_string();
++        let kept: serde_json::Map<String, serde_json::Value> =
++            serde_json::from_str(&sanitize_prefs(&raw).unwrap()).unwrap();
++        assert!(kept.contains_key("avm-small") && !kept.contains_key("avm-big"));
++        assert!(sanitize_prefs("pas du json").is_err());
++        assert!(sanitize_prefs("[1,2]").is_err());
++    }
++
++    #[test]
++    fn port_range_is_dedicated_to_diffuser() {
++        // Distinct de la télécommande mobile (8765-8775).
++        assert!(*PORT_RANGE.start() > 8775);
++    }
++}
+diff --git a/apps/desktop/src-tauri/src/diffuser/pairing.html b/apps/desktop/src-tauri/src/diffuser/pairing.html
+new file mode 100644
+index 0000000..e6d11d2
+--- /dev/null
++++ b/apps/desktop/src-tauri/src/diffuser/pairing.html
+@@ -0,0 +1,103 @@
++<!doctype html>
++<html lang="fr">
++<head>
++<meta charset="utf-8">
++<meta name="viewport" content="width=device-width, initial-scale=1">
++<title>AetherVault Media — Diffuser</title>
++<style>
++  :root { color-scheme: dark; --bg:#07080d; --panel:#12141d; --line:#2a2e3d; --text:#eef0f7; --muted:#9aa0b4; --accent:#7c5cff; --accent2:#00c2ff; --danger:#ff6b6b; }
++  * { box-sizing: border-box; }
++  html, body { height: 100%; margin: 0; }
++  body { background: radial-gradient(1200px 700px at 50% -10%, #1a1d33 0%, var(--bg) 60%); color: var(--text);
++         font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; display: grid; place-items: center; }
++  main { width: min(92vw, 520px); padding: 28px 24px 24px; text-align: center; }
++  h1 { margin: 0 0 6px; font-size: 1.9rem; letter-spacing: .02em;
++       background: linear-gradient(90deg, var(--accent), var(--accent2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
++  p { margin: 6px 0; color: var(--muted); line-height: 1.45; }
++  #display { margin: 22px auto 14px; display: flex; gap: 10px; justify-content: center; }
++  .cell { width: 52px; height: 66px; border: 2px solid var(--line); border-radius: 12px; background: var(--panel);
++          display: grid; place-items: center; font-size: 2rem; font-weight: 600; }
++  .cell.on { border-color: var(--accent); }
++  #pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 0 auto; max-width: 330px; }
++  button { font: inherit; font-size: 1.5rem; padding: 16px 0; border: 2px solid var(--line); border-radius: 14px;
++           background: var(--panel); color: var(--text); cursor: pointer; }
++  button:focus { outline: none; border-color: var(--accent2); box-shadow: 0 0 0 3px rgba(0,194,255,.35); }
++  button.ok { background: linear-gradient(90deg, var(--accent), var(--accent2)); border-color: transparent; font-weight: 700; }
++  #msg { min-height: 1.6em; margin-top: 14px; color: var(--danger); font-weight: 600; }
++  #info { color: var(--muted); }
++</style>
++</head>
++<body>
++<main>
++  <h1>AetherVault Media</h1>
++  <p>Saisissez le code à 6 chiffres affiché sur votre PC<br>(Paramètres → Diffuser).</p>
++  <div id="display" aria-live="polite"></div>
++  <div id="pad"></div>
++  <p id="msg" role="alert">{{MESSAGE}}</p>
++  <p id="info">Flèches pour naviguer, OK pour valider, ou tapez directement les chiffres.</p>
++</main>
++<script>
++(function () {
++  "use strict";
++  var code = "";
++  var display = document.getElementById("display");
++  var pad = document.getElementById("pad");
++  var msg = document.getElementById("msg");
++  var busy = false;
++  var cells = [];
++  for (var i = 0; i < 6; i++) { var c = document.createElement("div"); c.className = "cell"; display.appendChild(c); cells.push(c); }
++  var keys = ["1","2","3","4","5","6","7","8","9","⌫","0","OK"];
++  var buttons = keys.map(function (k) {
++    var b = document.createElement("button");
++    b.type = "button"; b.textContent = k;
++    if (k === "OK") b.className = "ok";
++    b.addEventListener("click", function () { press(k); });
++    pad.appendChild(b);
++    return b;
++  });
++  buttons[0].focus();
++
++  function render() {
++    cells.forEach(function (cell, idx) { cell.textContent = code[idx] || ""; cell.className = "cell" + (idx === code.length ? " on" : ""); });
++  }
++  function press(k) {
++    if (busy) return;
++    if (k === "⌫") code = code.slice(0, -1);
++    else if (k === "OK") return submit();
++    else if (code.length < 6) code += k;
++    msg.textContent = "";
++    render();
++    if (code.length === 6 && k !== "⌫") submit();
++  }
++  function submit() {
++    if (code.length !== 6 || busy) return;
++    busy = true;
++    fetch("/_diffuser/pair", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: code }) })
++      .then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
++      .then(function (r) {
++        if (r.ok) { window.location.replace("/"); return; }
++        msg.textContent = (r.body && r.body.message) || "Connexion impossible.";
++        code = ""; render();
++      })
++      .catch(function () { msg.textContent = "PC injoignable. Vérifiez le réseau."; })
++      .then(function () { busy = false; });
++  }
++  document.addEventListener("keydown", function (e) {
++    var k = e.key;
++    if (/^[0-9]$/.test(k)) { press(k); e.preventDefault(); return; }
++    if (k === "Backspace" || k === "Escape" || e.keyCode === 461 || e.keyCode === 10009) { press("⌫"); e.preventDefault(); return; }
++    var idx = buttons.indexOf(document.activeElement);
++    if (idx < 0) idx = 0;
++    var next = idx;
++    if (k === "ArrowRight") next = idx % 3 < 2 ? idx + 1 : idx;
++    else if (k === "ArrowLeft") next = idx % 3 > 0 ? idx - 1 : idx;
++    else if (k === "ArrowDown") next = idx + 3 < buttons.length ? idx + 3 : idx;
++    else if (k === "ArrowUp") next = idx - 3 >= 0 ? idx - 3 : idx;
++    else return;
++    buttons[next].focus(); e.preventDefault();
++  });
++  render();
++})();
++</script>
++</body>
++</html>
+diff --git a/apps/desktop/src-tauri/src/diffuser/server.rs b/apps/desktop/src-tauri/src/diffuser/server.rs
+new file mode 100644
+index 0000000..e5e5bc2
+--- /dev/null
++++ b/apps/desktop/src-tauri/src/diffuser/server.rs
+@@ -0,0 +1,696 @@
++//! « Diffuser » — serveur HTTP + WebSocket embarqué (réseau local uniquement).
++//!
++//! Routes :
++//! - `POST /_diffuser/pair`            appairage par code (public, limité en essais)
++//! - `POST /_diffuser/invoke/{cmd}`    commande de la liste blanche (session requise)
++//! - `GET  /_diffuser/events`          événements du logiciel (WebSocket)
++//! - `GET  /_diffuser/file?p=…`        images (affiches, miniatures…) hors coffre
++//! - `GET  /_diffuser/boot.js`         pont Tauri→HTTP + préférences du PC
++//! - tout autre GET                    l'interface du logiciel (ou la page d'appairage)
++use std::collections::HashMap;
++use std::io::Read;
++use std::net::SocketAddr;
++use std::path::{Path as FsPath, PathBuf};
++use std::sync::Arc;
++
++use axum::body::Bytes;
++use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
++use axum::extract::{ConnectInfo, Path, Query, Request, State};
++use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
++use axum::middleware::{self, Next};
++use axum::response::{IntoResponse, Response};
++use axum::routing::{get, post};
++use axum::{Json, Router};
++use serde::Deserialize;
++use serde_json::{json, Value};
++use tauri::ipc::InvokeResponseBody;
++use tauri::Manager;
++use tokio::sync::broadcast::error::RecvError;
++
++use super::auth::{PairError, Session, COOKIE_NAME, SESSION_MAX_AGE_SECS};
++use super::{dispatch, Shared};
++use crate::state::AppState;
++
++const SHIM_JS: &str = include_str!("shim.js");
++const PAIRING_HTML: &str = include_str!("pairing.html");
++const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
++const MAX_ARGS_BYTES: usize = 256 * 1024;
++
++pub fn router(shared: Arc<Shared>) -> Router {
++    Router::new()
++        .route("/_diffuser/pair", post(pair))
++        .route("/_diffuser/logout", post(logout))
++        .route("/_diffuser/invoke/{cmd}", post(invoke_cmd))
++        .route("/_diffuser/events", get(events_ws))
++        .route("/_diffuser/file", get(file))
++        .route("/_diffuser/boot.js", get(boot_js))
++        .fallback(get(static_files))
++        .layer(middleware::from_fn_with_state(shared.clone(), guard))
++        .with_state(shared)
++}
++
++// ---------------------------------------------------------------- utilitaires
++
++fn json_response(status: StatusCode, value: Value) -> Response {
++    (
++        status,
++        [(header::CONTENT_TYPE, "application/json")],
++        value.to_string(),
++    )
++        .into_response()
++}
++
++fn cookie_token(headers: &HeaderMap) -> Option<String> {
++    let raw = headers.get(header::COOKIE)?.to_str().ok()?;
++    let prefix = format!("{COOKIE_NAME}=");
++    raw.split(';')
++        .map(str::trim)
++        .find_map(|part| part.strip_prefix(prefix.as_str()))
++        .map(str::to_string)
++}
++
++fn active_profile(shared: &Shared) -> Option<i64> {
++    let state = shared.app.state::<AppState>();
++    let guard = state
++        .active_profile_id
++        .lock()
++        .unwrap_or_else(|p| p.into_inner());
++    let value = *guard;
++    drop(guard);
++    value
++}
++
++/// Session valide ET toujours liée au profil actif du PC.
++fn authenticate(shared: &Shared, headers: &HeaderMap) -> Result<Session, Response> {
++    let unauthorized = |reason: &str| {
++        json_response(
++            StatusCode::UNAUTHORIZED,
++            json!({ "error": "unauthorized", "reason": reason }),
++        )
++    };
++    let token = cookie_token(headers).ok_or_else(|| unauthorized("no-session"))?;
++    let session = shared
++        .auth
++        .authenticate(&token)
++        .ok_or_else(|| unauthorized("invalid-session"))?;
++    match active_profile(shared) {
++        Some(id) if id == session.profile_id => Ok(session),
++        _ => Err(unauthorized("profile-changed")),
++    }
++}
++
++/// Un navigateur qui envoie `Origin` doit viser le même hôte que `Host`.
++pub(crate) fn same_origin(origin: Option<&str>, host: Option<&str>) -> bool {
++    let Some(origin) = origin else { return true };
++    let Some(host) = host else { return false };
++    let stripped = origin
++        .strip_prefix("http://")
++        .or_else(|| origin.strip_prefix("https://"))
++        .unwrap_or(origin);
++    stripped.eq_ignore_ascii_case(host)
++}
++
++fn is_ws_upgrade(headers: &HeaderMap) -> bool {
++    headers
++        .get(header::UPGRADE)
++        .and_then(|v| v.to_str().ok())
++        .map(|v| v.eq_ignore_ascii_case("websocket"))
++        .unwrap_or(false)
++}
++
++/// Nom lisible d'un appareil, d'après son User-Agent.
++pub(crate) fn device_label(ua: &str) -> String {
++    let u = ua.to_ascii_lowercase();
++    let label = if u.contains("tizen") {
++        "Samsung (Tizen)"
++    } else if u.contains("web0s") || u.contains("webos") {
++        "LG (webOS)"
++    } else if u.contains("aft") && u.contains("android") || u.contains("silk") {
++        "Fire TV"
++    } else if u.contains("android") && (u.contains("tv") || u.contains("bravia")) {
++        "Android TV"
++    } else if u.contains("android") {
++        "Android"
++    } else if u.contains("iphone") || u.contains("ipad") {
++        "iPhone / iPad"
++    } else if u.contains("edg/") {
++        "Edge"
++    } else if u.contains("firefox") {
++        "Firefox"
++    } else if u.contains("chrome") {
++        "Chrome"
++    } else if u.contains("safari") {
++        "Safari"
++    } else {
++        "Navigateur"
++    };
++    label.to_string()
++}
++
++fn last_segment_has_extension(path: &str) -> bool {
++    path.rsplit('/').next().map(|s| s.contains('.')).unwrap_or(false)
++}
++
++fn pairing_page(message: &str) -> Response {
++    let html = PAIRING_HTML.replace("{{MESSAGE}}", message);
++    (
++        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
++        html,
++    )
++        .into_response()
++}
++
++// ------------------------------------------------------------------ middleware
++
++async fn guard(State(shared): State<Arc<Shared>>, req: Request, next: Next) -> Response {
++    if *shared.stop_tx.borrow() {
++        let mut res = json_response(StatusCode::SERVICE_UNAVAILABLE, json!({ "error": "stopped" }));
++        res.headers_mut()
++            .insert(header::CONNECTION, HeaderValue::from_static("close"));
++        return res;
++    }
++    let state_changing = req.method() != Method::GET && req.method() != Method::HEAD;
++    if state_changing || is_ws_upgrade(req.headers()) {
++        let origin = req.headers().get(header::ORIGIN).and_then(|v| v.to_str().ok());
++        let host = req.headers().get(header::HOST).and_then(|v| v.to_str().ok());
++        if !same_origin(origin, host) {
++            return json_response(StatusCode::FORBIDDEN, json!({ "error": "origin" }));
++        }
++    }
++    let mut res = next.run(req).await;
++    let headers = res.headers_mut();
++    headers.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
++    headers.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
++    if !headers.contains_key(header::CACHE_CONTROL) {
++        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
++    }
++    res
++}
++
++// ------------------------------------------------------------------- appairage
++
++#[derive(Deserialize)]
++struct PairRequest {
++    code: String,
++}
++
++async fn pair(
++    State(shared): State<Arc<Shared>>,
++    ConnectInfo(addr): ConnectInfo<SocketAddr>,
++    headers: HeaderMap,
++    Json(req): Json<PairRequest>,
++) -> Response {
++    let Some(profile_id) = active_profile(&shared) else {
++        return json_response(
++            StatusCode::CONFLICT,
++            json!({ "error": "no-profile", "message": "Aucun profil n'est connecté sur le PC." }),
++        );
++    };
++    let ua = headers
++        .get(header::USER_AGENT)
++        .and_then(|v| v.to_str().ok())
++        .unwrap_or("");
++    let name = device_label(ua);
++    match shared.auth.try_pair(addr.ip(), &req.code, profile_id, &name) {
++        Ok((token, session)) => {
++            super::persist_sessions(&shared);
++            log::info!("[diffuser] appareil appairé : {} ({})", session.name, session.ip);
++            let cookie = format!(
++                "{COOKIE_NAME}={token}; Path=/; Max-Age={SESSION_MAX_AGE_SECS}; HttpOnly; SameSite=Lax"
++            );
++            let mut res = json_response(StatusCode::OK, json!({ "ok": true }));
++            if let Ok(value) = HeaderValue::from_str(&cookie) {
++                res.headers_mut().insert(header::SET_COOKIE, value);
++            }
++            res
++        }
++        Err(PairError::Locked(secs)) => json_response(
++            StatusCode::TOO_MANY_REQUESTS,
++            json!({ "error": "locked", "retry_after": secs,
++                    "message": format!("Trop d'essais. Réessayez dans {secs} s.") }),
++        ),
++        Err(PairError::Invalid { code_renewed }) => json_response(
++            StatusCode::UNAUTHORIZED,
++            json!({ "error": "invalid-code", "code_renewed": code_renewed,
++                    "message": if code_renewed { "Code incorrect. Le code a été renouvelé sur le PC." } else { "Code incorrect." } }),
++        ),
++    }
++}
++
++async fn logout(State(shared): State<Arc<Shared>>, headers: HeaderMap) -> Response {
++    let session = match authenticate(&shared, &headers) {
++        Ok(s) => s,
++        Err(r) => return r,
++    };
++    shared.auth.remove(&session.id);
++    super::persist_sessions(&shared);
++    let mut res = json_response(StatusCode::OK, json!({ "ok": true }));
++    res.headers_mut().insert(
++        header::SET_COOKIE,
++        HeaderValue::from_str(&format!("{COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"))
++            .unwrap_or_else(|_| HeaderValue::from_static("")),
++    );
++    res
++}
++
++// ------------------------------------------------------------ commandes (invoke)
++
++async fn invoke_cmd(
++    State(shared): State<Arc<Shared>>,
++    Path(cmd): Path<String>,
++    headers: HeaderMap,
++    body: Bytes,
++) -> Response {
++    if let Err(r) = authenticate(&shared, &headers) {
++        return r;
++    }
++    if !dispatch::is_allowed(&cmd) {
++        return json_response(
++            StatusCode::FORBIDDEN,
++            json!({ "error": "unavailable",
++                    "message": format!("« {cmd} » n'est pas disponible sur la télé (réservé au PC).") }),
++        );
++    }
++    if body.len() > MAX_ARGS_BYTES {
++        return json_response(StatusCode::PAYLOAD_TOO_LARGE, json!({ "error": "too-large" }));
++    }
++    let args: Value = if body.is_empty() {
++        json!({})
++    } else {
++        match serde_json::from_slice(&body) {
++            Ok(v) => v,
++            Err(_) => return json_response(StatusCode::BAD_REQUEST, json!({ "error": "bad-json" })),
++        }
++    };
++    if !args.is_object() {
++        return json_response(StatusCode::BAD_REQUEST, json!({ "error": "args-must-be-object" }));
++    }
++    match dispatch::invoke(&shared.app, &cmd, args).await {
++        Ok(InvokeResponseBody::Json(text)) => (
++            [(header::CONTENT_TYPE, "application/json")],
++            dispatch::sanitize_json_text(&cmd, &text),
++        )
++            .into_response(),
++        Ok(InvokeResponseBody::Raw(bytes)) => (
++            [
++                (header::CONTENT_TYPE, "application/octet-stream"),
++                (header::HeaderName::from_static("x-diffuser-raw"), "1"),
++            ],
++            bytes,
++        )
++            .into_response(),
++        Err(value) => json_response(StatusCode::UNPROCESSABLE_ENTITY, json!({ "error": value })),
++    }
++}
++
++// ------------------------------------------------------------------ événements
++
++async fn events_ws(
++    ws: WebSocketUpgrade,
++    State(shared): State<Arc<Shared>>,
++    headers: HeaderMap,
++) -> Response {
++    let session = match authenticate(&shared, &headers) {
++        Ok(s) => s,
++        Err(r) => return r,
++    };
++    ws.on_upgrade(move |socket| ws_loop(socket, shared, session.profile_id))
++}
++
++async fn ws_loop(mut socket: WebSocket, shared: Arc<Shared>, profile_id: i64) {
++    let mut rx = shared.events_tx.subscribe();
++    let mut stop = shared.stop_tx.subscribe();
++    loop {
++        if *stop.borrow() {
++            break;
++        }
++        tokio::select! {
++            incoming = socket.recv() => {
++                match incoming {
++                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
++                    _ => {}
++                }
++            }
++            outgoing = rx.recv() => {
++                match outgoing {
++                    Ok(text) => {
++                        if active_profile(&shared) != Some(profile_id) { break; }
++                        if socket.send(Message::Text(text.into())).await.is_err() { break; }
++                    }
++                    // Un client lent ne doit jamais être déconnecté pour retard.
++                    Err(RecvError::Lagged(_)) => continue,
++                    Err(RecvError::Closed) => break,
++                }
++            }
++            _ = stop.changed() => break,
++        }
++    }
++}
++
++// ---------------------------------------------------------------------- images
++
++#[derive(Debug, PartialEq, Eq)]
++pub(crate) enum FileError {
++    BadRequest,
++    Forbidden,
++    NotFound,
++    TooLarge,
++}
++
++pub(crate) fn image_mime(ext: &str) -> Option<&'static str> {
++    match ext.to_ascii_lowercase().as_str() {
++        "jpg" | "jpeg" => Some("image/jpeg"),
++        "png" => Some("image/png"),
++        "webp" => Some("image/webp"),
++        "gif" => Some("image/gif"),
++        "avif" => Some("image/avif"),
++        "bmp" => Some("image/bmp"),
++        "svg" => Some("image/svg+xml"),
++        _ => None,
++    }
++}
++
++/// Valide un chemin d'image demandé par la page : absolu, extension d'image,
++/// à l'intérieur d'un dossier autorisé (données de l'app ou bibliothèque
++/// publique), hors tout dossier « coffre » / « privé », taille raisonnable.
++pub(crate) fn resolve_image(
++    roots: &[PathBuf],
++    raw: &str,
++) -> Result<(PathBuf, &'static str), FileError> {
++    if raw.is_empty() || raw.len() > 4096 || raw.contains('\0') {
++        return Err(FileError::BadRequest);
++    }
++    let path = FsPath::new(raw);
++    if !path.is_absolute() {
++        return Err(FileError::BadRequest);
++    }
++    let ext = path
++        .extension()
++        .and_then(|e| e.to_str())
++        .ok_or(FileError::Forbidden)?;
++    let mime = image_mime(ext).ok_or(FileError::Forbidden)?;
++    let canon = std::fs::canonicalize(path).map_err(|_| FileError::NotFound)?;
++    for root in roots {
++        let Ok(root_canon) = std::fs::canonicalize(root) else { continue };
++        if let Ok(rel) = canon.strip_prefix(&root_canon) {
++            let sensitive = rel.components().any(|c| {
++                let s = c.as_os_str().to_string_lossy().to_ascii_lowercase();
++                s.contains("vault") || s.starts_with("private")
++            });
++            if sensitive {
++                return Err(FileError::Forbidden);
++            }
++            let meta = std::fs::metadata(&canon).map_err(|_| FileError::NotFound)?;
++            if !meta.is_file() {
++                return Err(FileError::NotFound);
++            }
++            if meta.len() > MAX_IMAGE_BYTES {
++                return Err(FileError::TooLarge);
++            }
++            return Ok((canon, mime));
++        }
++    }
++    Err(FileError::Forbidden)
++}
++
++fn allowed_roots(shared: &Shared) -> Vec<PathBuf> {
++    let state = shared.app.state::<AppState>();
++    let mut roots = vec![PathBuf::from(&state.data_dir)];
++    if let Ok(conn) = state.get_conn() {
++        if let Ok(mut stmt) = conn.prepare("SELECT path FROM library_folders") {
++            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
++                roots.extend(rows.flatten().map(PathBuf::from));
++            }
++        }
++    }
++    roots
++}
++
++async fn file(
++    State(shared): State<Arc<Shared>>,
++    headers: HeaderMap,
++    Query(query): Query<HashMap<String, String>>,
++) -> Response {
++    if let Err(r) = authenticate(&shared, &headers) {
++        return r;
++    }
++    let raw = query.get("p").cloned().unwrap_or_default();
++    let roots = allowed_roots(&shared);
++    let result = tauri::async_runtime::spawn_blocking(move || {
++        let (path, mime) = resolve_image(&roots, &raw)?;
++        let bytes = std::fs::read(path).map_err(|_| FileError::NotFound)?;
++        Ok::<_, FileError>((bytes, mime))
++    })
++    .await;
++    match result {
++        Ok(Ok((bytes, mime))) => (
++            [
++                (header::CONTENT_TYPE, mime),
++                (header::CACHE_CONTROL, "private, max-age=86400"),
++                // Une image SVG ouverte directement ne doit exécuter aucun script.
++                (header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'; sandbox"),
++            ],
++            bytes,
++        )
++            .into_response(),
++        Ok(Err(FileError::BadRequest)) => StatusCode::BAD_REQUEST.into_response(),
++        Ok(Err(FileError::Forbidden)) => StatusCode::FORBIDDEN.into_response(),
++        Ok(Err(FileError::TooLarge)) => StatusCode::PAYLOAD_TOO_LARGE.into_response(),
++        Ok(Err(FileError::NotFound)) | Err(_) => StatusCode::NOT_FOUND.into_response(),
++    }
++}
++
++// ---------------------------------------------------------- interface (statique)
++
++async fn boot_js(State(shared): State<Arc<Shared>>, headers: HeaderMap) -> Response {
++    if let Err(r) = authenticate(&shared, &headers) {
++        return r;
++    }
++    let prefs = shared
++        .prefs
++        .lock()
++        .unwrap_or_else(|p| p.into_inner())
++        .clone();
++    let body = format!("window.__DIFFUSER_PREFS__={prefs};\n{SHIM_JS}");
++    (
++        [(header::CONTENT_TYPE, "application/javascript; charset=utf-8")],
++        body,
++    )
++        .into_response()
++}
++
++/// Insère le script de pont juste après `<head>` (avant tout script de l'app).
++pub(crate) fn inject_boot(html: &[u8]) -> Vec<u8> {
++    const TAG: &str = r#"<script src="/_diffuser/boot.js"></script>"#;
++    let text = String::from_utf8_lossy(html);
++    let lower = text.to_ascii_lowercase();
++    if let Some(start) = lower.find("<head") {
++        if let Some(end) = lower[start..].find('>') {
++            let at = start + end + 1;
++            let mut out = String::with_capacity(text.len() + TAG.len());
++            out.push_str(&text[..at]);
++            out.push_str(TAG);
++            out.push_str(&text[at..]);
++            return out.into_bytes();
++        }
++    }
++    format!("{TAG}{text}").into_bytes()
++}
++
++fn asset_response(mime: &str, body: Vec<u8>, rel: &str) -> Response {
++    let cache = if rel.starts_with("assets/") {
++        "public, max-age=31536000, immutable"
++    } else {
++        "no-cache"
++    };
++    (
++        [
++            (header::CONTENT_TYPE, mime.to_string()),
++            (header::CACHE_CONTROL, cache.to_string()),
++        ],
++        body,
++    )
++        .into_response()
++}
++
++async fn static_files(State(shared): State<Arc<Shared>>, uri: Uri, headers: HeaderMap) -> Response {
++    let path = uri.path().to_string();
++    if path.starts_with("/_diffuser/") {
++        return StatusCode::NOT_FOUND.into_response();
++    }
++    if let Err(unauthorized) = authenticate(&shared, &headers) {
++        // Navigation : page d'appairage ; ressource : 401 (rien de l'app n'est servi).
++        let navigation = path == "/" || !last_segment_has_extension(&path);
++        if !navigation {
++            return unauthorized;
++        }
++        let message = if cookie_token(&headers).is_some() {
++            "Le profil actif du PC a changé ou la session a expiré : saisissez de nouveau le code."
++        } else {
++            ""
++        };
++        return pairing_page(message);
++    }
++    let rel = path.trim_start_matches('/');
++    let rel = if rel.is_empty() { "index.html" } else { rel };
++    if rel.contains("..") {
++        return StatusCode::BAD_REQUEST.into_response();
++    }
++    let resolver = shared.app.asset_resolver();
++    let asset = resolver.get(rel.to_string()).or_else(|| {
++        if last_segment_has_extension(rel) {
++            None
++        } else {
++            resolver.get("index.html".to_string())
++        }
++    });
++    match asset {
++        Some(asset) => {
++            let mime = asset.mime_type.clone();
++            let body: Vec<u8> = if mime.starts_with("text/html") {
++                inject_boot(&asset.bytes)
++            } else {
++                asset.bytes.to_vec()
++            };
++            asset_response(&mime, body, rel)
++        }
++        None => dev_proxy(&shared, rel).await,
++    }
++}
++
++/// Mode développement (`pnpm dev`) : l'interface n'est pas embarquée, on la
++/// relaie depuis le serveur Vite (`devUrl`).
++async fn dev_proxy(shared: &Arc<Shared>, rel: &str) -> Response {
++    let Some(dev) = shared.app.config().build.dev_url.clone() else {
++        return (
++            StatusCode::NOT_FOUND,
++            "Interface introuvable : construisez-la d'abord (pnpm build).",
++        )
++            .into_response();
++    };
++    let Ok(target) = dev.join(rel) else {
++        return StatusCode::BAD_REQUEST.into_response();
++    };
++    let rel_owned = rel.to_string();
++    let fetched = tauri::async_runtime::spawn_blocking(move || {
++        let resp = ureq::get(target.as_str()).call().map_err(|e| e.to_string())?;
++        let mime = resp.content_type().to_string();
++        let mut buf = Vec::new();
++        resp.into_reader()
++            .take(64 * 1024 * 1024)
++            .read_to_end(&mut buf)
++            .map_err(|e| e.to_string())?;
++        Ok::<_, String>((mime, buf))
++    })
++    .await;
++    match fetched {
++        Ok(Ok((mime, body))) => {
++            let body = if mime.starts_with("text/html") { inject_boot(&body) } else { body };
++            let mut res = asset_response(&mime, body, &rel_owned);
++            res.headers_mut()
++                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
++            res
++        }
++        _ => StatusCode::NOT_FOUND.into_response(),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::fs;
++
++    fn temp_tree(tag: &str) -> PathBuf {
++        let dir = std::env::temp_dir().join(format!("avm-diffuser-{tag}-{}", std::process::id()));
++        let _ = fs::remove_dir_all(&dir);
++        fs::create_dir_all(&dir).unwrap();
++        dir
++    }
++
++    #[test]
++    fn resolve_image_accepts_images_inside_a_root() {
++        let root = temp_tree("ok");
++        fs::create_dir_all(root.join("images/movies")).unwrap();
++        let img = root.join("images/movies/1-poster.jpg");
++        fs::write(&img, b"jpg").unwrap();
++        let (path, mime) = resolve_image(&[root.clone()], img.to_str().unwrap()).unwrap();
++        assert_eq!(mime, "image/jpeg");
++        assert!(path.ends_with("1-poster.jpg"));
++        let _ = fs::remove_dir_all(&root);
++    }
++
++    #[test]
++    fn resolve_image_rejects_everything_else() {
++        let root = temp_tree("deny");
++        let outside = temp_tree("outside");
++        fs::write(root.join("aethervault.db"), b"db").unwrap();
++        fs::write(root.join("notes.txt"), b"x").unwrap();
++        fs::write(outside.join("secret.png"), b"png").unwrap();
++        fs::create_dir_all(root.join("vault")).unwrap();
++        fs::write(root.join("vault/a.jpg"), b"x").unwrap();
++        fs::create_dir_all(root.join("Private Album")).unwrap();
++        fs::write(root.join("Private Album/b.jpg"), b"x").unwrap();
++        let roots = [root.clone()];
++        let p = |f: &PathBuf| f.to_str().unwrap().to_string();
++
++        // extension qui n'est pas une image (base de données, texte)
++        assert_eq!(resolve_image(&roots, &p(&root.join("aethervault.db"))), Err(FileError::Forbidden));
++        assert_eq!(resolve_image(&roots, &p(&root.join("notes.txt"))), Err(FileError::Forbidden));
++        // image hors des dossiers autorisés
++        assert_eq!(resolve_image(&roots, &p(&outside.join("secret.png"))), Err(FileError::Forbidden));
++        // dossiers coffre / privé
++        assert_eq!(resolve_image(&roots, &p(&root.join("vault/a.jpg"))), Err(FileError::Forbidden));
++        assert_eq!(resolve_image(&roots, &p(&root.join("Private Album/b.jpg"))), Err(FileError::Forbidden));
++        // évasion par « .. »
++        let escape = format!("{}/../{}/secret.png", root.display(), outside.file_name().unwrap().to_string_lossy());
++        assert_eq!(resolve_image(&roots, &escape), Err(FileError::Forbidden));
++        // chemins invalides
++        assert_eq!(resolve_image(&roots, ""), Err(FileError::BadRequest));
++        assert_eq!(resolve_image(&roots, "relatif/a.jpg"), Err(FileError::BadRequest));
++        assert_eq!(resolve_image(&roots, "/tmp/a\0.jpg"), Err(FileError::BadRequest));
++        assert_eq!(resolve_image(&roots, &p(&root.join("absent.jpg"))), Err(FileError::NotFound));
++        let _ = fs::remove_dir_all(&root);
++        let _ = fs::remove_dir_all(&outside);
++    }
++
++    #[test]
++    fn same_origin_requires_matching_host() {
++        assert!(same_origin(None, Some("192.168.1.20:8780")));
++        assert!(same_origin(Some("http://192.168.1.20:8780"), Some("192.168.1.20:8780")));
++        assert!(!same_origin(Some("http://evil.example"), Some("192.168.1.20:8780")));
++        assert!(!same_origin(Some("http://192.168.1.20:8780"), None));
++    }
++
++    #[test]
++    fn cookie_token_is_extracted() {
++        let mut h = HeaderMap::new();
++        h.insert(header::COOKIE, HeaderValue::from_static("a=1; avm_diffuser=abc123; b=2"));
++        assert_eq!(cookie_token(&h).as_deref(), Some("abc123"));
++        assert_eq!(cookie_token(&HeaderMap::new()), None);
++    }
++
++    #[test]
++    fn device_labels_are_readable() {
++        assert_eq!(device_label("Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit"), "Samsung (Tizen)");
++        assert_eq!(device_label("Mozilla/5.0 (Web0S; Linux/SmartTV) Chrome/79"), "LG (webOS)");
++        assert_eq!(device_label("Mozilla/5.0 (Linux; Android 9; AFTMM Build/PS) Silk"), "Fire TV");
++        assert_eq!(device_label("Mozilla/5.0 (Linux; Android 11; BRAVIA 4K TV) Chrome/90"), "Android TV");
++        assert_eq!(device_label("Mozilla/5.0 (Windows NT 10.0) Chrome/120 Safari/537 Edg/120"), "Edge");
++        assert_eq!(device_label(""), "Navigateur");
++    }
++
++    #[test]
++    fn inject_boot_goes_right_after_head() {
++        let out = String::from_utf8(inject_boot(b"<!doctype html><html><HEAD lang=x><title>t</title></head><body></body></html>")).unwrap();
++        assert!(out.contains("<HEAD lang=x><script src=\"/_diffuser/boot.js\"></script><title>"));
++        let no_head = String::from_utf8(inject_boot(b"<p>hi</p>")).unwrap();
++        assert!(no_head.starts_with("<script src=\"/_diffuser/boot.js\"></script><p>"));
++    }
++
++    #[test]
++    fn extension_detection() {
++        assert!(last_segment_has_extension("/assets/index-abc.js"));
++        assert!(!last_segment_has_extension("/library/12"));
++        assert!(!last_segment_has_extension("/"));
++    }
++}
+diff --git a/apps/desktop/src-tauri/src/diffuser/shim.js b/apps/desktop/src-tauri/src/diffuser/shim.js
+new file mode 100644
+index 0000000..60aa4a8
+--- /dev/null
++++ b/apps/desktop/src-tauri/src/diffuser/shim.js
+@@ -0,0 +1,197 @@
++/* « Diffuser » — pont Tauri → HTTP, chargé avant l'application dans le navigateur
++ * de la télé. L'interface est exactement celle du logiciel : ses appels
++ * `invoke`, `listen`, `convertFileSrc` (API @tauri-apps/api) arrivent ici et
++ * sont envoyés au PC. Les commandes réservées au PC répondent « indisponible ». */
++(function () {
++  "use strict";
++  if (window.__TAURI_INTERNALS__) return;
++
++  var UNAVAILABLE = "Indisponible sur la télé.";
++  var callbacks = {};
++  var nextCallbackId = 1;
++  var listeners = {}; // nom d'événement -> { eventId: callbackId }
++  var nextEventId = 1;
++
++  /* --- Préférences d'interface du PC (thème, sons, barre latérale…) ---------- */
++  try {
++    var prefs = window.__DIFFUSER_PREFS__ || {};
++    Object.keys(prefs).forEach(function (key) {
++      if (typeof prefs[key] === "string") window.localStorage.setItem(key, prefs[key]);
++    });
++  } catch (e) { /* stockage indisponible : l'interface garde ses valeurs par défaut */ }
++
++  document.documentElement.setAttribute("data-diffuser", "1");
++  var style = document.createElement("style");
++  // Pas de boutons réduire / agrandir / fermer : il n'y a pas de fenêtre à piloter.
++  style.textContent = ".avm-window-controls{display:none!important}";
++  (document.head || document.documentElement).appendChild(style);
++
++  /* --- Rappels (callbacks) et événements ------------------------------------- */
++  function transformCallback(callback, once) {
++    var id = nextCallbackId++;
++    callbacks[id] = function (data) {
++      if (once) delete callbacks[id];
++      return callback && callback(data);
++    };
++    return id;
++  }
++  function unregisterCallback(id) { delete callbacks[id]; }
++  function runCallback(id, data) {
++    var cb = callbacks[id];
++    if (cb) cb(data);
++  }
++  function dispatchEvent(name, payload) {
++    var byName = listeners[name];
++    if (!byName) return;
++    Object.keys(byName).forEach(function (eventId) {
++      runCallback(byName[eventId], { event: name, id: Number(eventId), payload: payload });
++    });
++  }
++
++  /* --- Session expirée / profil changé sur le PC : retour à l'appairage ------- */
++  var reloading = false;
++  function backToPairing() {
++    if (reloading) return;
++    var last = Number(window.sessionStorage.getItem("avm-diffuser-reload") || 0);
++    if (Date.now() - last < 5000) return; // évite une boucle de rechargements
++    reloading = true;
++    window.sessionStorage.setItem("avm-diffuser-reload", String(Date.now()));
++    window.location.reload();
++  }
++
++  /* --- Commandes du logiciel (liste blanche côté PC) -------------------------- */
++  function post(cmd, args) {
++    return fetch("/_diffuser/invoke/" + encodeURIComponent(cmd), {
++      method: "POST",
++      credentials: "same-origin",
++      headers: { "content-type": "application/json" },
++      body: JSON.stringify(args || {})
++    }).then(
++      function (res) {
++        if (res.status === 401) {
++          backToPairing();
++          return new Promise(function () {}); // la page se recharge
++        }
++        if (res.status === 200) {
++          if (res.headers.get("x-diffuser-raw")) return res.arrayBuffer();
++          return res.text().then(function (text) { return text ? JSON.parse(text) : null; });
++        }
++        return res.json().then(
++          function (body) {
++            if (res.status === 403) throw (body && body.message) || UNAVAILABLE;
++            throw body && body.error !== undefined ? body.error : "Erreur " + res.status;
++          },
++          function () { throw "Erreur " + res.status; }
++        );
++      },
++      function () { throw "Connexion au PC perdue."; }
++    );
++  }
++
++  /* --- Fenêtre, application, dialogues : valeurs neutres ---------------------- */
++  function windowCommand(name, args) {
++    switch (name) {
++      case "is_visible":
++      case "is_focused":
++      case "is_enabled":
++      case "is_resizable":
++        return true;
++      case "inner_size":
++      case "outer_size": {
++        var ratio = window.devicePixelRatio || 1;
++        return { width: Math.round(window.innerWidth * ratio), height: Math.round(window.innerHeight * ratio) };
++      }
++      case "inner_position":
++      case "outer_position":
++        return { x: 0, y: 0 };
++      case "scale_factor":
++        return window.devicePixelRatio || 1;
++      case "set_fullscreen": {
++        try {
++          if (args && args.value) document.documentElement.requestFullscreen();
++          else if (document.fullscreenElement) document.exitFullscreen();
++        } catch (e) { /* refusé par le navigateur */ }
++        return null;
++      }
++      default:
++        return name.indexOf("is_") === 0 ? false : null;
++    }
++  }
++
++  function pluginInvoke(cmd, args) {
++    var parts = cmd.slice("plugin:".length).split("|");
++    var plugin = parts[0];
++    var name = parts[1] || "";
++    if (plugin === "event") {
++      if (name === "listen") {
++        var eventId = nextEventId++;
++        (listeners[args.event] = listeners[args.event] || {})[eventId] = args.handler;
++        return Promise.resolve(eventId);
++      }
++      if (name === "unlisten") {
++        if (listeners[args.event]) delete listeners[args.event][args.eventId];
++        return Promise.resolve(null);
++      }
++      if (name === "emit" || name === "emit_to") {
++        dispatchEvent(args.event, args.payload); // messages internes à la page
++        return Promise.resolve(null);
++      }
++      return Promise.resolve(null);
++    }
++    if (plugin === "window" || plugin === "webview") return Promise.resolve(windowCommand(name, args));
++    if (plugin === "app") {
++      if (name === "version") return Promise.resolve("web");
++      if (name === "name") return Promise.resolve("AetherVault Media");
++      return Promise.resolve(null);
++    }
++    return Promise.reject(UNAVAILABLE + " (" + cmd + ")");
++  }
++
++  function invoke(cmd, args) {
++    if (cmd.indexOf("plugin:") === 0) return pluginInvoke(cmd, args || {});
++    return post(cmd, args);
++  }
++
++  window.isTauri = true;
++  window.__TAURI_INTERNALS__ = {
++    metadata: {
++      currentWindow: { label: "main" },
++      currentWebview: { windowLabel: "main", label: "main" }
++    },
++    plugins: { path: { sep: "/", delimiter: ":" } },
++    invoke: invoke,
++    transformCallback: transformCallback,
++    unregisterCallback: unregisterCallback,
++    runCallback: runCallback,
++    callbacks: callbacks,
++    convertFileSrc: function (filePath) {
++      return "/_diffuser/file?p=" + encodeURIComponent(filePath);
++    }
++  };
++  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
++    unregisterListener: function (event, eventId) {
++      if (listeners[event]) delete listeners[event][eventId];
++    }
++  };
++
++  /* --- Événements du logiciel (bibliothèque mise à jour, scan terminé…) ------- */
++  var retryDelay = 1000;
++  function connectEvents() {
++    var proto = window.location.protocol === "https:" ? "wss://" : "ws://";
++    var socket;
++    try { socket = new WebSocket(proto + window.location.host + "/_diffuser/events"); }
++    catch (e) { return; }
++    socket.onopen = function () { retryDelay = 1000; };
++    socket.onmessage = function (message) {
++      try {
++        var data = JSON.parse(message.data);
++        if (data && data.event) dispatchEvent(data.event, data.payload);
++      } catch (e) { /* message ignoré */ }
++    };
++    socket.onclose = function () {
++      window.setTimeout(connectEvents, retryDelay);
++      retryDelay = Math.min(retryDelay * 2, 15000);
++    };
++  }
++  connectEvents();
++})();
+diff --git a/apps/desktop/src-tauri/src/lib.rs b/apps/desktop/src-tauri/src/lib.rs
+index 5161a4f..b1404e1 100644
+--- a/apps/desktop/src-tauri/src/lib.rs
++++ b/apps/desktop/src-tauri/src/lib.rs
+@@ -9,2 +9,3 @@ mod commands;
+ mod db;
++mod diffuser;
+ mod domain;
+@@ -77,2 +78,4 @@ pub fn run() {
+         .manage(remote::RemoteManager::default())
++        // 0.8.x — Diffuser : manager du serveur web (interface vers télé / navigateur).
++        .manage(diffuser::DiffuserManager::default())
+         .setup(|app| {
+@@ -196,2 +199,4 @@ pub fn run() {
+             }
++            // 0.8.x — Diffuser : démarrage automatique si l'option est cochée.
++            diffuser::autostart_if_enabled(app.handle());
+             Ok(())
+@@ -462,2 +467,12 @@ pub fn run() {
+             remote::remote_fix_network,
++            // 0.8.x — Diffuser (interface du logiciel sur télé / navigateur web).
++            diffuser::diffuser_start,
++            diffuser::diffuser_stop,
++            diffuser::diffuser_status,
++            diffuser::diffuser_new_code,
++            diffuser::diffuser_list_devices,
++            diffuser::diffuser_disconnect_device,
++            diffuser::diffuser_get_autostart,
++            diffuser::diffuser_set_autostart,
++            diffuser::diffuser_sync_prefs,
+             remote::remote_start,
+diff --git a/apps/desktop/src/auth/AuthGate.tsx b/apps/desktop/src/auth/AuthGate.tsx
+index c8db9b7..9991bdb 100644
+--- a/apps/desktop/src/auth/AuthGate.tsx
++++ b/apps/desktop/src/auth/AuthGate.tsx
+@@ -809,2 +809,5 @@ function TmdbWelcomeModal() {
+ export function AuthGate({ children }: { children: ReactNode }) {
++  // 0.8.x — Diffuser : sur la télé, la session est déjà liée au profil actif du PC
++  // (appairage par code) ; l'écran de connexion n'a pas lieu d'être.
++  const isDiffuserClient = document.documentElement.getAttribute("data-diffuser") === "1";
+   const [stage, setStage] = useState<"intro" | "gate">("intro");
+@@ -821,2 +824,3 @@ export function AuthGate({ children }: { children: ReactNode }) {
+   useEffect(() => {
++    if (isDiffuserClient) return; // la télé n'a pas d'écran de connexion
+     let cancelled = false;
+@@ -833,3 +837,3 @@ export function AuthGate({ children }: { children: ReactNode }) {
+     };
+-  }, []);
++  }, [isDiffuserClient]);
+ 
+@@ -841,2 +845,17 @@ export function AuthGate({ children }: { children: ReactNode }) {
+ 
++  useEffect(() => {
++    if (!isDiffuserClient || stage !== "gate") return;
++    let cancelled = false;
++    invoke<unknown>("get_active_profile")
++      .then(() => {
++        if (!cancelled) authenticated();
++      })
++      .catch((err) => {
++        if (!cancelled) setLoadError(String(err));
++      });
++    return () => {
++      cancelled = true;
++    };
++  }, [isDiffuserClient, stage, authenticated]);
++
+   if (ready)
+@@ -844,3 +863,3 @@ export function AuthGate({ children }: { children: ReactNode }) {
+       <>
+-        <TmdbWelcomeModal />
++        {!isDiffuserClient && <TmdbWelcomeModal />}
+         {children}
+@@ -888,3 +907,3 @@ export function AuthGate({ children }: { children: ReactNode }) {
+               </div>
+-            ) : loginState === null ? (
++            ) : loginState === null || isDiffuserClient ? (
+               <div className="avm-auth__card">
+diff --git a/apps/desktop/src/features/diffuser/DiffuserBridge.tsx b/apps/desktop/src/features/diffuser/DiffuserBridge.tsx
+new file mode 100644
+index 0000000..cb2bd43
+--- /dev/null
++++ b/apps/desktop/src/features/diffuser/DiffuserBridge.tsx
+@@ -0,0 +1,53 @@
++import { useEffect } from "react";
++import { invoke } from "@tauri-apps/api/core";
++
++/** Seules les préférences d'interface du logiciel sont relayées vers la télé. */
++function collectInterfacePrefs(): Record<string, string> {
++  const prefs: Record<string, string> = {};
++  for (let i = 0; i < window.localStorage.length; i++) {
++    const key = window.localStorage.key(i);
++    if (!key) continue;
++    const lower = key.toLowerCase();
++    if (!(lower.startsWith("avm-") || lower.startsWith("avm.") || lower.startsWith("aethervault:"))) continue;
++    const value = window.localStorage.getItem(key);
++    if (value !== null) prefs[key] = value;
++  }
++  return prefs;
++}
++
++/**
++0.8.x — Diffuser : tant que le serveur tourne, envoie au Rust les préférences
++d'interface du PC (thème, barre latérale, sons…) pour que la télé affiche la même
++interface. Montée une seule fois dans la fenêtre principale ; inactive sur la télé.
++*/
++export function DiffuserBridge() {
++  useEffect(() => {
++    if (document.documentElement.getAttribute("data-diffuser") === "1") return;
++    let last = "";
++    let stopped = false;
++    const tick = async () => {
++      try {
++        const status = await invoke<unknown>("diffuser_status");
++        if (stopped) return;
++        if (!status) {
++          last = ""; // le prochain démarrage repart d'un serveur vide
++          return;
++        }
++        const raw = JSON.stringify(collectInterfacePrefs());
++        if (raw !== last) {
++          await invoke("diffuser_sync_prefs", { prefs: raw });
++          last = raw;
++        }
++      } catch {
++        /* Diffuser inactif ou indisponible : rien à relayer */
++      }
++    };
++    void tick();
++    const id = window.setInterval(() => void tick(), 10000);
++    return () => {
++      stopped = true;
++      window.clearInterval(id);
++    };
++  }, []);
++  return null;
++}
+diff --git a/apps/desktop/src/features/diffuser/DiffuserSection.tsx b/apps/desktop/src/features/diffuser/DiffuserSection.tsx
+new file mode 100644
+index 0000000..8281192
+--- /dev/null
++++ b/apps/desktop/src/features/diffuser/DiffuserSection.tsx
+@@ -0,0 +1,300 @@
++import { useCallback, useEffect, useState } from "react";
++import { invoke } from "@tauri-apps/api/core";
++import QRCode from "react-qr-code";
++import { Button } from "@aethervault/ui-kit";
++
++interface DiffuserInfo {
++  url: string;
++  port: number;
++  code: string;
++}
++
++interface DiffuserDevice {
++  id: string;
++  name: string;
++  ip: string;
++  created_at: number;
++  last_seen: number;
++  usable: boolean;
++}
++
++/** Diagnostic réseau du patch 53 (Windows : Wi-Fi « Public » = pare-feu qui bloque la télé). */
++interface NetworkCheck {
++  platform: string;
++  category: string | null;
++  network_name: string | null;
++  needs_fix: boolean;
++}
++
++/** Sur la télé, l'interface est la même mais cette section est réservée au PC. */
++function isDiffuserClient(): boolean {
++  return document.documentElement.getAttribute("data-diffuser") === "1";
++}
++
++function formatCode(code: string): string {
++  return code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code;
++}
++
++function since(timestampSeconds: number): string {
++  const seconds = Math.max(0, Math.round(Date.now() / 1000 - timestampSeconds));
++  if (seconds < 60) return "à l'instant";
++  if (seconds < 3600) return `il y a ${Math.round(seconds / 60)} min`;
++  if (seconds < 86400) return `il y a ${Math.round(seconds / 3600)} h`;
++  return `il y a ${Math.round(seconds / 86400)} j`;
++}
++
++/**
++0.8.x — Paramètres → Diffuser : diffuse l'interface du logiciel vers le navigateur
++d'une télé (ou de tout appareil du réseau local). Activable et désactivable à tout
++moment ; l'accès se fait avec un code à 6 chiffres affiché ici, sur le PC.
++*/
++export function DiffuserSection() {
++  const [info, setInfo] = useState<DiffuserInfo | null>(null);
++  const [devices, setDevices] = useState<DiffuserDevice[]>([]);
++  const [autostart, setAutostart] = useState(false);
++  const [busy, setBusy] = useState(false);
++  const [error, setError] = useState<string | null>(null);
++  const [copied, setCopied] = useState(false);
++  const [net, setNet] = useState<NetworkCheck | null>(null);
++  const [fixing, setFixing] = useState(false);
++  const [fixed, setFixed] = useState(false);
++  const hidden = isDiffuserClient();
++
++  const refresh = useCallback(async () => {
++    try {
++      const status = await invoke<DiffuserInfo | null>("diffuser_status");
++      setInfo(status);
++      setDevices(status ? await invoke<DiffuserDevice[]>("diffuser_list_devices") : []);
++    } catch {
++      setInfo(null);
++      setDevices([]);
++    }
++  }, []);
++
++  useEffect(() => {
++    if (hidden) return;
++    void refresh();
++    invoke<boolean>("diffuser_get_autostart")
++      .then(setAutostart)
++      .catch(() => setAutostart(false));
++  }, [hidden, refresh]);
++
++  // Tant que Diffuser tourne : rafraîchit le code (renouvelé après trop d'essais
++  // ratés) et la liste des appareils connectés.
++  const active = info !== null;
++  useEffect(() => {
++    if (hidden || !active) return;
++    const id = window.setInterval(() => void refresh(), 4000);
++    return () => window.clearInterval(id);
++  }, [hidden, active, refresh]);
++
++  // Vérifie que le réseau laissera passer la télé (même diagnostic que la télécommande).
++  useEffect(() => {
++    if (hidden || !active) {
++      setNet(null);
++      return;
++    }
++    let cancelled = false;
++    invoke<NetworkCheck>("remote_network_check")
++      .then((n) => {
++        if (!cancelled) setNet(n);
++      })
++      .catch(() => {
++        if (!cancelled) setNet(null);
++      });
++    return () => {
++      cancelled = true;
++    };
++  }, [hidden, active]);
++
++  if (hidden) return null;
++
++  const toggle = async (on: boolean) => {
++    setBusy(true);
++    setError(null);
++    setFixed(false);
++    try {
++      if (on) {
++        setInfo(await invoke<DiffuserInfo>("diffuser_start"));
++        await refresh();
++      } else {
++        await invoke("diffuser_stop");
++        setInfo(null);
++        setDevices([]);
++      }
++    } catch (err) {
++      setError(err instanceof Error ? err.message : String(err));
++    } finally {
++      setBusy(false);
++    }
++  };
++
++  const changeAutostart = async (enabled: boolean) => {
++    setAutostart(enabled);
++    try {
++      await invoke("diffuser_set_autostart", { enabled });
++    } catch (err) {
++      setAutostart(!enabled);
++      setError(err instanceof Error ? err.message : String(err));
++    }
++  };
++
++  const newCode = async () => {
++    try {
++      setInfo(await invoke<DiffuserInfo>("diffuser_new_code"));
++    } catch (err) {
++      setError(err instanceof Error ? err.message : String(err));
++    }
++  };
++
++  const disconnect = async (id: string) => {
++    try {
++      await invoke("diffuser_disconnect_device", { id });
++      await refresh();
++    } catch (err) {
++      setError(err instanceof Error ? err.message : String(err));
++    }
++  };
++
++  const copy = async () => {
++    if (!info) return;
++    try {
++      await navigator.clipboard.writeText(info.url);
++      setCopied(true);
++      window.setTimeout(() => setCopied(false), 1500);
++    } catch {
++      setError("Copie impossible.");
++    }
++  };
++
++  const fixNetwork = async () => {
++    setFixing(true);
++    setFixed(false);
++    setError(null);
++    try {
++      setNet(await invoke<NetworkCheck>("remote_fix_network"));
++      setFixed(true);
++    } catch (err) {
++      setError(err instanceof Error ? err.message : String(err));
++    } finally {
++      setFixing(false);
++    }
++  };
++
++  return (
++    <section className="avm-settings-section">
++      <h2>Diffuser</h2>
++      <p className="avm-settings-muted">
++        Affichez AetherVault Media sur votre télé : ouvrez l'adresse ci-dessous dans le navigateur
++        de la télé (même réseau que ce PC) et saisissez le code. L'interface est identique à celle
++        du logiciel, avec votre thème et votre profil actif. Le coffre privé n'est jamais diffusé.
++        Pour l'instant : navigation, fiches, recherche et listes ; la lecture vidéo arrive dans une
++        prochaine version.
++      </p>
++      <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
++        <input
++          type="checkbox"
++          checked={info !== null}
++          disabled={busy}
++          onChange={(e) => void toggle(e.target.checked)}
++        />
++        Activer Diffuser
++      </label>
++      <label style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8 }}>
++        <input
++          type="checkbox"
++          checked={autostart}
++          onChange={(e) => void changeAutostart(e.target.checked)}
++        />
++        Activer automatiquement au lancement du logiciel
++      </label>
++
++      {info && (
++        <div style={{ display: "flex", gap: 18, alignItems: "center", flexWrap: "wrap", marginTop: 14 }}>
++          <div style={{ background: "#fff", padding: 10, borderRadius: 12 }}>
++            <QRCode value={info.url} size={148} />
++          </div>
++          <div style={{ minWidth: 220, flex: 1 }}>
++            <p className="avm-settings-muted" style={{ margin: 0 }}>Adresse à saisir sur la télé</p>
++            <p style={{ margin: "2px 0 8px", fontSize: "1.15rem", wordBreak: "break-all" }}>{info.url}</p>
++            <p className="avm-settings-muted" style={{ margin: 0 }}>Code d'appairage</p>
++            <p
++              style={{
++                margin: "2px 0 10px",
++                fontSize: "2rem",
++                letterSpacing: "0.12em",
++                fontVariantNumeric: "tabular-nums",
++              }}
++            >
++              {formatCode(info.code)}
++            </p>
++            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
++              <Button variant="secondary" onClick={() => void copy()}>
++                {copied ? "Adresse copiée ✓" : "Copier l'adresse"}
++              </Button>
++              <Button variant="secondary" onClick={() => void newCode()}>
++                Nouveau code
++              </Button>
++            </div>
++          </div>
++        </div>
++      )}
++
++      {info && net?.needs_fix && (
++        <div
++          role="alert"
++          style={{
++            marginTop: 14,
++            padding: "10px 12px",
++            borderRadius: 10,
++            border: "1px solid var(--color-warning, #f59f00)",
++          }}
++        >
++          <p style={{ margin: "0 0 8px" }}>
++            <strong>La télé risque de ne pas pouvoir charger la page.</strong> Votre réseau
++            {net.network_name ? ` « ${net.network_name} »` : ""} est classé « Public » : le
++            pare-feu Windows bloque alors les connexions entrantes. S'il s'agit de votre réseau
++            personnel, passez-le en « Privé ».
++          </p>
++          <Button variant="primary" disabled={fixing} onClick={() => void fixNetwork()}>
++            {fixing ? "En attente de l'autorisation Windows…" : "Passer ce réseau en privé"}
++          </Button>
++          <p className="avm-settings-muted">
++            Windows demandera une autorisation administrateur. À ne faire que sur un réseau de
++            confiance (domicile), jamais sur un Wi-Fi public.
++          </p>
++        </div>
++      )}
++      {info && fixed && !net?.needs_fix && (
++        <p className="avm-settings-success">Réseau passé en privé ✓ — rechargez la page sur la télé.</p>
++      )}
++
++      {info && (
++        <div style={{ marginTop: 16 }}>
++          <h3 style={{ margin: "0 0 6px", fontSize: "1rem" }}>Appareils connectés</h3>
++          {devices.length === 0 ? (
++            <p className="avm-settings-muted">Aucun appareil appairé pour le moment.</p>
++          ) : (
++            <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
++              {devices.map((d) => (
++                <li key={d.id} style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
++                  <span style={{ flex: 1, minWidth: 180 }}>
++                    <strong>{d.name}</strong> · {d.ip}
++                    <span className="avm-settings-muted">
++                      {" "}
++                      · {d.usable ? `actif ${since(d.last_seen)}` : "inactif (un autre profil est actif sur le PC)"}
++                    </span>
++                  </span>
++                  <Button variant="secondary" onClick={() => void disconnect(d.id)}>
++                    Déconnecter
++                  </Button>
++                </li>
++              ))}
++            </ul>
++          )}
++        </div>
++      )}
++      {error && <p className="avm-settings-error">{error}</p>}
++    </section>
++  );
++}
+diff --git a/apps/desktop/src/layout/AppShell.tsx b/apps/desktop/src/layout/AppShell.tsx
+index e19dee6..3e7db9c 100644
+--- a/apps/desktop/src/layout/AppShell.tsx
++++ b/apps/desktop/src/layout/AppShell.tsx
+@@ -15,2 +15,3 @@ import { VideoWatchLayout } from "../player/VideoWatchLayout";
+ import { RemoteBridge } from "../features/remote/RemoteBridge";
++import { DiffuserBridge } from "../features/diffuser/DiffuserBridge";
+ import "./layout.css";
+@@ -40,2 +41,4 @@ export function AppShell() {
+      <RemoteBridge />
++      {/* 0.8.x — Diffuser : relaie le thème / les préférences vers la télé. */}
++      <DiffuserBridge />
+       <Sidebar
+diff --git a/apps/desktop/src/pages/SettingsPage.tsx b/apps/desktop/src/pages/SettingsPage.tsx
+index bac532e..4693f1d 100644
+--- a/apps/desktop/src/pages/SettingsPage.tsx
++++ b/apps/desktop/src/pages/SettingsPage.tsx
+@@ -8,2 +8,3 @@ import { AccountSecuritySection } from "../features/profile/AccountSecuritySecti
+ import { RemoteControlSection } from "../features/remote/RemoteControlSection";
++import { DiffuserSection } from "../features/diffuser/DiffuserSection";
+ import {
+@@ -1576,2 +1577,3 @@ export function SettingsPage() {
+ 	  <RemoteControlSection />
++	  <DiffuserSection />
+       <SystemInfoSection />

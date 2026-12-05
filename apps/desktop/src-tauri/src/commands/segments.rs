@@ -180,25 +180,48 @@ pub struct MediaSegmentContext {
     pub segments: Vec<SegmentRecord>,
 }
 
+/// Épisode rattaché à un fichier média. Un FILM n'en a pas : `episode_id` est NULL, ce
+/// qui doit donner `None` (et non l'erreur « Invalid column type Null »).
+fn episode_id_of(conn: &rusqlite::Connection, media_file_id: i64) -> Result<Option<i64>, String> {
+    use rusqlite::OptionalExtension;
+    conn.query_row(
+        "SELECT episode_id FROM media_files WHERE id = ?1",
+        rusqlite::params![media_file_id],
+        |row| row.get::<_, Option<i64>>(0),
+    )
+    .optional()
+    .map(Option::flatten)
+    .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn get_media_segment_context(
     state: State<AppState>,
     media_file_id: i64,
 ) -> Result<MediaSegmentContext, String> {
-    use rusqlite::OptionalExtension;
     let conn = state.get_conn()?;
     ensure(&conn)?;
-        let episode_id: Option<i64> = conn
-        .query_row(
-            "SELECT episode_id FROM media_files WHERE id = ?1",
-            rusqlite::params![media_file_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?;
+    let episode_id = episode_id_of(&conn, media_file_id)?;
     let segments = match episode_id {
         Some(id) => segment_repository::list_for_episode(&conn, id).map_err(|e| e.to_string())?,
         None => Vec::new(),
     };
     Ok(MediaSegmentContext { episode_id, segments })
+}
+#[cfg(test)]
+mod tests {
+    use super::episode_id_of;
+
+    #[test]
+    fn movies_have_no_episode_instead_of_failing() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE media_files (id INTEGER PRIMARY KEY, episode_id INTEGER);
+             INSERT INTO media_files (id, episode_id) VALUES (1, NULL), (2, 42);",
+        )
+        .unwrap();
+        assert_eq!(episode_id_of(&conn, 1), Ok(None), "film : pas d'épisode");
+        assert_eq!(episode_id_of(&conn, 2), Ok(Some(42)));
+        assert_eq!(episode_id_of(&conn, 99), Ok(None), "fichier inconnu");
+    }
 }

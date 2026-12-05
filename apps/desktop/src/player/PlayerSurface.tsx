@@ -8,6 +8,17 @@ interface PlayerSurfaceProps {
   className?: string;
 }
 
+/** 0.8.x — Diffuser : lecteur web (<video>) injecté par le pont de la télé. */
+interface WebPlayerBridge {
+  attach: (host: HTMLElement) => () => void;
+  setFit: (mode: string) => void;
+}
+
+function webPlayer(): WebPlayerBridge | null {
+  if (document.documentElement.getAttribute("data-diffuser") !== "1") return null;
+  return (window as unknown as { __DIFFUSER_PLAYER__?: WebPlayerBridge }).__DIFFUSER_PLAYER__ ?? null;
+}
+
 const VERTEX_SHADER_SOURCE = `attribute vec2 aPosition; attribute vec2 aTexCoord; varying vec2 vTexCoord; void main() { gl_Position = vec4(aPosition, 0.0, 1.0); vTexCoord = aTexCoord; }`;
 const FRAGMENT_SHADER_SOURCE = `precision mediump float; varying vec2 vTexCoord; uniform sampler2D uTexture; uniform vec2 uTexSize; uniform float uMode; vec3 sampleVideo(vec2 uv) { return texture2D(uTexture, uv).rgb; } vec3 sharpen(vec3 c) { vec2 px = 1.0 / uTexSize; vec3 n = sampleVideo(vTexCoord + vec2(0.0, px.y)); vec3 s = sampleVideo(vTexCoord - vec2(0.0, px.y)); vec3 w = sampleVideo(vTexCoord - vec2(px.x, 0.0)); vec3 e = sampleVideo(vTexCoord + vec2(px.x, 0.0)); vec3 blur = (n + s + w + e) * 0.25; return clamp(c + (c - blur) * 0.6, 0.0, 1.0); } vec3 vivid(vec3 c) { float l = dot(c, vec3(0.2126, 0.7152, 0.0722)); c = mix(vec3(l), c, 1.25); c = (c - 0.5) * 1.08 + 0.5; return clamp(c, 0.0, 1.0); } vec3 anime(vec3 c) { vec2 px = 1.0 / uTexSize; vec3 n = sampleVideo(vTexCoord + vec2(0.0, px.y)); vec3 s = sampleVideo(vTexCoord - vec2(0.0, px.y)); vec3 w = sampleVideo(vTexCoord - vec2(px.x, 0.0)); vec3 e = sampleVideo(vTexCoord + vec2(px.x, 0.0)); vec3 blur = (n + s + w + e) * 0.25; c = clamp(c + (c - blur) * 0.45, 0.0, 1.0); float l = dot(c, vec3(0.2126, 0.7152, 0.0722)); c = mix(vec3(l), c, 1.15); return clamp(c, 0.0, 1.0); } void main() { vec3 c = sampleVideo(vTexCoord); if (uMode < 0.5) { gl_FragColor = vec4(c, 1.0); } else if (uMode < 1.5) { gl_FragColor = vec4(sharpen(c), 1.0); } else if (uMode < 2.5) { gl_FragColor = vec4(vivid(c), 1.0); } else { gl_FragColor = vec4(anime(c), 1.0); } }`;
 const SHADER_MODES: Record<string, number> = { off: 0, sharp: 1, vivid: 2, anime: 3 };
@@ -51,6 +62,9 @@ export function PlayerSurface({ className }: PlayerSurfaceProps) {
   // source (cache perdu → « mise en mémoire tampon » + saccade).
   const mediaKey = currentMedia ? `${currentMedia.id}|${currentMedia.path}` : null;
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // 0.8.x — Diffuser : sur la télé, la vidéo est un <video> (pas de canvas WebGL).
+  const isWebClient = webPlayer() !== null;
+  const webHostRef = useRef<HTMLDivElement>(null);
   const shaderModeRef = useRef(0);
   // 0.7.9 : mode d'affichage courant, lu par l'effet de rendu qui le transmet à mpv.
   const displayModeRef = useRef(displayMode);
@@ -98,7 +112,19 @@ export function PlayerSurface({ className }: PlayerSurfaceProps) {
   // « Ajuster »). Un changement de mode est donc transmis au moteur.
   useEffect(() => {
     applyDisplayModeRef.current?.();
+    webPlayer()?.setFit(displayMode);
   }, [displayMode]);
+
+  // 0.8.x — Diffuser : monte l'élément <video> du lecteur web dans la surface.
+  useEffect(() => {
+    if (!mediaKey) return;
+    const host = webHostRef.current;
+    const bridge = webPlayer();
+    if (!host || !bridge) return;
+    const detach = bridge.attach(host);
+    bridge.setFit(displayModeRef.current);
+    return detach;
+  }, [mediaKey]);
 
   useEffect(() => {
     if (!mediaKey) return;
@@ -619,10 +645,18 @@ export function PlayerSurface({ className }: PlayerSurfaceProps) {
   return (
     <div style={{ position: "relative", width: "100%", height: "100%" }}>
       <style>{`@keyframes avm-spin { to { transform: rotate(360deg); } }`}</style>
-      <canvas
-        ref={canvasRef}
-        className={className}
-      />
+      {isWebClient ? (
+        <div
+          ref={webHostRef}
+          className={className}
+          style={{ width: "100%", height: "100%", background: "#000" }}
+        />
+      ) : (
+        <canvas
+          ref={canvasRef}
+          className={className}
+        />
+      )}
       {needsBuffering && (
         <div
           style={{

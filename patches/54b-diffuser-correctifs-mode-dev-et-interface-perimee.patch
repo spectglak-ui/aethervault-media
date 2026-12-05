@@ -1,0 +1,232 @@
+diff --git a/apps/desktop/src-tauri/src/diffuser/mod.rs b/apps/desktop/src-tauri/src/diffuser/mod.rs
+index 6dfbaaf..8740eb1 100644
+--- a/apps/desktop/src-tauri/src/diffuser/mod.rs
++++ b/apps/desktop/src-tauri/src/diffuser/mod.rs
+@@ -45,6 +45,8 @@ pub(crate) struct Shared {
+ 
+ pub struct Running {
+     port: u16,
++    /// `Some(false)` : l'interface embarquée ne connaît pas Diffuser (build périmé).
++    frontend_ok: Option<bool>,
+     task: tauri::async_runtime::JoinHandle<()>,
+     shared: Arc<Shared>,
+     listen_ids: Vec<tauri::EventId>,
+@@ -58,6 +60,9 @@ pub struct DiffuserInfo {
+     pub url: String,
+     pub port: u16,
+     pub code: String,
++    /// `Some(false)` : l'interface embarquée dans ce logiciel est plus ancienne
++    /// que Diffuser (à reconstruire). `None` : non vérifiable (mode développement).
++    pub frontend_ok: Option<bool>,
+ }
+ 
+ #[derive(Serialize, Clone)]
+@@ -83,9 +88,39 @@ fn info_of(running: &Running) -> DiffuserInfo {
+         url: format!("http://{}:{}/", ip, running.port),
+         port: running.port,
+         code: running.shared.auth.code(),
++        frontend_ok: running.frontend_ok,
+     }
+ }
+ 
++/// Repère dans le code de l'interface (côté React) la prise en charge de Diffuser.
++const FRONTEND_MARKER: &[u8] = b"data-diffuser";
++
++pub(crate) fn contains_marker(bytes: &[u8]) -> bool {
++    bytes.windows(FRONTEND_MARKER.len()).any(|w| w == FRONTEND_MARKER)
++}
++
++/// Vérifie que l'interface EMBARQUÉE contient la prise en charge de Diffuser.
++/// Une build d'interface antérieure au patch afficherait sur la télé un écran de
++/// connexion inutilisable : on le détecte ici pour le signaler clairement.
++/// `None` quand rien n'est embarqué (mode développement : l'interface vient de Vite).
++fn frontend_supports_diffuser(app: &AppHandle) -> Option<bool> {
++    let resolver = app.asset_resolver();
++    let scripts: Vec<String> = resolver
++        .iter()
++        .map(|(path, _)| path.to_string())
++        .filter(|path| path.ends_with(".js"))
++        .collect();
++    if scripts.is_empty() {
++        return None;
++    }
++    Some(scripts.into_iter().any(|path| {
++        resolver
++            .get(path)
++            .map(|asset| contains_marker(&asset.bytes))
++            .unwrap_or(false)
++    }))
++}
++
+ fn load_sessions(app: &AppHandle) -> Vec<auth::Session> {
+     let state = app.state::<AppState>();
+     let Ok(conn) = state.get_conn() else { return Vec::new() };
+@@ -153,7 +188,11 @@ pub async fn start(app: &AppHandle) -> Result<DiffuserInfo, String> {
+         )
+         .await;
+     });
+-    let running = Running { port, task, shared, listen_ids };
++    let frontend_ok = frontend_supports_diffuser(app);
++    if frontend_ok == Some(false) {
++        log::warn!("[diffuser] l'interface embarquée est antérieure à Diffuser : reconstruisez-la (pnpm build)");
++    }
++    let running = Running { port, frontend_ok, task, shared, listen_ids };
+     let info = info_of(&running);
+     *guard = Some(running);
+     log::info!("[diffuser] activé sur le port {port}");
+@@ -379,6 +418,13 @@ mod tests {
+         assert!(sanitize_prefs("[1,2]").is_err());
+     }
+ 
++    #[test]
++    fn marker_is_found_only_in_up_to_date_bundles() {
++        assert!(contains_marker(b"...document.documentElement.getAttribute(\"data-diffuser\")==="));
++        assert!(!contains_marker(b"...getLoginState().then(setLoginState)..."));
++        assert!(!contains_marker(b""));
++    }
++
+     #[test]
+     fn port_range_is_dedicated_to_diffuser() {
+         // Distinct de la télécommande mobile (8765-8775).
+diff --git a/apps/desktop/src-tauri/src/diffuser/server.rs b/apps/desktop/src-tauri/src/diffuser/server.rs
+index e5e5bc2..c94d121 100644
+--- a/apps/desktop/src-tauri/src/diffuser/server.rs
++++ b/apps/desktop/src-tauri/src/diffuser/server.rs
+@@ -536,6 +536,7 @@ async fn static_files(State(shared): State<Arc<Shared>>, uri: Uri, headers: Head
+     if rel.contains("..") {
+         return StatusCode::BAD_REQUEST.into_response();
+     }
++    let query = uri.query().map(str::to_string);
+     let resolver = shared.app.asset_resolver();
+     let asset = resolver.get(rel.to_string()).or_else(|| {
+         if last_segment_has_extension(rel) {
+@@ -554,13 +555,23 @@ async fn static_files(State(shared): State<Arc<Shared>>, uri: Uri, headers: Head
+             };
+             asset_response(&mime, body, rel)
+         }
+-        None => dev_proxy(&shared, rel).await,
++        None => dev_proxy(&shared, rel, query.as_deref()).await,
++    }
++}
++
++/// Adresse à relayer vers le serveur Vite : chemin ET chaîne de requête.
++/// Sans la chaîne (`?import`, `?v=…`, `?t=…`…), Vite renvoie autre chose que les
++/// modules attendus et la page reste blanche.
++pub(crate) fn dev_target(dev: &tauri::Url, rel: &str, query: Option<&str>) -> Option<tauri::Url> {
++    match query {
++        Some(q) if !q.is_empty() => dev.join(&format!("{rel}?{q}")).ok(),
++        _ => dev.join(rel).ok(),
+     }
+ }
+ 
+ /// Mode développement (`pnpm dev`) : l'interface n'est pas embarquée, on la
+ /// relaie depuis le serveur Vite (`devUrl`).
+-async fn dev_proxy(shared: &Arc<Shared>, rel: &str) -> Response {
++async fn dev_proxy(shared: &Arc<Shared>, rel: &str, query: Option<&str>) -> Response {
+     let Some(dev) = shared.app.config().build.dev_url.clone() else {
+         return (
+             StatusCode::NOT_FOUND,
+@@ -568,7 +579,7 @@ async fn dev_proxy(shared: &Arc<Shared>, rel: &str) -> Response {
+         )
+             .into_response();
+     };
+-    let Ok(target) = dev.join(rel) else {
++    let Some(target) = dev_target(&dev, rel, query) else {
+         return StatusCode::BAD_REQUEST.into_response();
+     };
+     let rel_owned = rel.to_string();
+@@ -687,6 +698,21 @@ mod tests {
+         assert!(no_head.starts_with("<script src=\"/_diffuser/boot.js\"></script><p>"));
+     }
+ 
++    #[test]
++    fn dev_target_keeps_the_query_string() {
++        let dev = tauri::Url::parse("http://localhost:1420").unwrap();
++        assert_eq!(
++            dev_target(&dev, "src/logo.png", Some("import")).unwrap().as_str(),
++            "http://localhost:1420/src/logo.png?import"
++        );
++        assert_eq!(
++            dev_target(&dev, "node_modules/.vite/deps/react.js", Some("v=5e5e305e")).unwrap().as_str(),
++            "http://localhost:1420/node_modules/.vite/deps/react.js?v=5e5e305e"
++        );
++        assert_eq!(dev_target(&dev, "index.html", None).unwrap().as_str(), "http://localhost:1420/index.html");
++        assert_eq!(dev_target(&dev, "index.html", Some("")).unwrap().as_str(), "http://localhost:1420/index.html");
++    }
++
+     #[test]
+     fn extension_detection() {
+         assert!(last_segment_has_extension("/assets/index-abc.js"));
+diff --git a/apps/desktop/src-tauri/src/diffuser/shim.js b/apps/desktop/src-tauri/src/diffuser/shim.js
+index 60aa4a8..d2c6f77 100644
+--- a/apps/desktop/src-tauri/src/diffuser/shim.js
++++ b/apps/desktop/src-tauri/src/diffuser/shim.js
+@@ -59,6 +59,20 @@
+     window.location.reload();
+   }
+ 
++  /* --- Interface périmée : une build antérieure à Diffuser demande l'écran de
++   *     connexion (get_login_state), jamais appelé par l'interface à jour. ------- */
++  function showStaleNotice() {
++    if (document.getElementById("avm-diffuser-stale")) return;
++    var box = document.createElement("div");
++    box.id = "avm-diffuser-stale";
++    box.setAttribute("role", "alert");
++    box.style.cssText = "position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;" +
++      "background:#07080d;color:#eef0f7;font:16px/1.5 system-ui,sans-serif;text-align:center;padding:24px";
++    box.textContent = "L'interface installée sur le PC est plus ancienne que la fonction Diffuser. " +
++      "Sur le PC : reconstruisez l'interface (pnpm build), puis relancez AetherVault Media.";
++    (document.body || document.documentElement).appendChild(box);
++  }
++
+   /* --- Commandes du logiciel (liste blanche côté PC) -------------------------- */
+   function post(cmd, args) {
+     return fetch("/_diffuser/invoke/" + encodeURIComponent(cmd), {
+@@ -78,7 +92,10 @@
+         }
+         return res.json().then(
+           function (body) {
+-            if (res.status === 403) throw (body && body.message) || UNAVAILABLE;
++            if (res.status === 403) {
++              if (cmd === "get_login_state") showStaleNotice();
++              throw (body && body.message) || UNAVAILABLE;
++            }
+             throw body && body.error !== undefined ? body.error : "Erreur " + res.status;
+           },
+           function () { throw "Erreur " + res.status; }
+diff --git a/apps/desktop/src/features/diffuser/DiffuserSection.tsx b/apps/desktop/src/features/diffuser/DiffuserSection.tsx
+index 8281192..cebd535 100644
+--- a/apps/desktop/src/features/diffuser/DiffuserSection.tsx
++++ b/apps/desktop/src/features/diffuser/DiffuserSection.tsx
+@@ -7,6 +7,8 @@ interface DiffuserInfo {
+   url: string;
+   port: number;
+   code: string;
++  /** false : l'interface embarquée dans le logiciel est plus ancienne que Diffuser. */
++  frontend_ok: boolean | null;
+ }
+ 
+ interface DiffuserDevice {
+@@ -240,6 +242,22 @@ export function DiffuserSection() {
+         </div>
+       )}
+ 
++      {info && info.frontend_ok === false && (
++        <div
++          role="alert"
++          style={{
++            marginTop: 14,
++            padding: "10px 12px",
++            borderRadius: 10,
++            border: "1px solid var(--color-danger, #e03131)",
++          }}
++        >
++          <strong>L'interface embarquée dans ce logiciel est plus ancienne que Diffuser.</strong>{" "}
++          La télé afficherait un écran de connexion inutilisable. Reconstruisez l'interface (
++          <code>pnpm build</code>), puis relancez le logiciel.
++        </div>
++      )}
++
+       {info && net?.needs_fix && (
+         <div
+           role="alert"

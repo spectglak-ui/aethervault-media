@@ -6,6 +6,7 @@ import type { AppStatus, VaultStatus } from "@aethervault/shared-types";
 import { Button, IconButton, useTheme } from "@aethervault/ui-kit";
 import { AccountSecuritySection } from "../features/profile/AccountSecuritySection";
 import { RemoteControlSection } from "../features/remote/RemoteControlSection";
+import { DiffuserSection } from "../features/diffuser/DiffuserSection";
 import {
   AnimatedBackdropLibrarySection,
   HeroTrailerSection,
@@ -1574,6 +1575,7 @@ export function SettingsPage() {
       <SecuritySection />
       <ExperimentalPlayerSection />
 	  <RemoteControlSection />
+	  <DiffuserSection />
       <SystemInfoSection />
     </div>
   );

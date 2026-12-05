@@ -1,13 +1,9 @@
 //! Génération automatique de vignettes d'aperçu pour les épisodes
 //! (Étape 6d) : une image JPEG ~480 px extraite de chaque fichier vidéo
-//! rattaché à un épisode, générée après l'appariement Metadata Service
-//! (donc « au scan »), stockée sur disque dans
+//! rattaché à un épisode, stockée sur disque dans
 //! `<data_dir>/thumbnails/episodes/episode_<id>.jpg` et référencée par la
 //! colonne `episodes.still_path` (migration 0004 — cohérent doc §9 :
 //! images sur disque, chemins en base, jamais de BLOB).
-//!
-//! Cadrage produit : catégories Séries et Anime uniquement (filtre dans
-//! `commands::library::match_library_metadata`).
 //!
 //! Architecture : instance libmpv DÉDIÉE par fichier (jamais le handle de
 //! lecture du Playback Engine Bridge — une lecture en cours ne doit pas
@@ -15,20 +11,19 @@
 //! principe que `sw_render.rs` mais pour UNE seule image, encodée en JPEG
 //! par le crate `image`.
 //!
-//! CONFIGURATION PROUVÉE EN TEST RÉEL (Séries + Anime générés sans échec)
-//! — les deux lignes ci-dessous sont INDISPENSABLES, toutes les versions
-//! qui les ont perdues ont gelé ou échoué en test réel :
+//! CONFIGURATION PROUVÉE EN TEST RÉEL — les deux lignes ci-dessous sont
+//! INDISPENSABLES, toutes les versions qui les ont perdues ont gelé ou
+//! échoué en test réel :
 //!   1. `pause=yes` : une seule image suffit, et le cœur mpv idle rend
-//!       `terminate_destroy` rapide au nettoyage ;
+//!      `terminate_destroy` rapide au nettoyage ;
 //!   2. `seek 0 relative` juste après l'installation du callback de
 //!      réveil : sans ce seek, mpv considère la frame comme déjà
 //!      « présentée » et ne réveille JAMAIS le nouveau contexte de rendu
 //!      (même mécanisme que le correctif « image figée du PiP » de
-//!       `sw_render.rs`).
+//!      `sw_render.rs`).
 //!
-//! 0.6.5 (correctif vignettes manquantes) : stratégie multi-positions
-//! de seek avec repli automatique. Timeout proportionnel à la taille du
-//! fichier (2s de base + 1s par 100 Mo).
+//! 0.6.5 : stratégie multi-positions de seek avec repli automatique.
+//! Timeout proportionnel à la taille du fichier (8 s de base + 1 s/100 Mo).
 //!
 //! Vignettes NOIRES (Anime, Séries) — deux défauts corrigés :
 //!   1. la durée était lue JUSTE après `loadfile`, avant que le fichier soit
@@ -36,9 +31,9 @@
 //!      ratio sur 1 s — donc la même image de début (fondu, logo sur noir) à
 //!      chaque tentative. On attend maintenant que la durée soit connue ;
 //!   2. la première image obtenue était gardée sans jamais être regardée.
-//!      Les images noires ou unies sont maintenant écartées (`frame_stats`)
-//!      et la capture passe à la position suivante (25 %, 40 %, 10 %, 55 %,
-//!      70 %…), en gardant la meilleure image si aucune n'est claire.
+//!      Les images noires ou unies sont écartées (`frame_stats`) et la
+//!      capture passe à la position suivante (25 %, 40 %, 10 %, 55 %, 70 %…),
+//!      en gardant la meilleure image si aucune n'est claire.
 //! Les vignettes DÉJÀ générées et noires sont régénérées une fois par
 //! bibliothèque (`repair_dark_stills`).
 //!
@@ -47,10 +42,22 @@
 //! mémorise la dernière étape franchie pour nommer précisément tout gel
 //! futur. Le thread gelé est abandonné (fuite tolérée, cas exceptionnel).
 //!
-//! Barre de progression du scan : émission de `library:scan-progress`
-//! (phase "thumbnails", traités/total + fichier courant) throttlée à
-//! ~150 ms ; l'événement final `phase: "done"` est émis par
-//! `commands::library` à la fin de toute la chaîne.
+//! 0.8.1 (patch 62) : le chemin NOMINAL des vignettes d'épisodes est
+//! désormais TMDB (`services::metadata::tmdb::enrich_episode_stills`) —
+//! une requête HTTP par saison, zéro lecture du disque des médias. Ce
+//! module reste indispensable pour trois usages :
+//!   1. le COFFRE PRIVÉ (`extract_jpeg_bytes`, images chiffrées en BLOB,
+//!      aucune API en ligne possible) ;
+//!   2. le SECOURS LOCAL PARESSEUX d'une Saison (`generate_for_season`),
+//!      déclenché à l'ouverture de la page de la Saison pour les seuls
+//!      épisodes que TMDB n'a pas illustrés — jamais en lot au scan ;
+//!   3. le filet de sécurité « aucune clé TMDB configurée » et le
+//!      rattrapage manuel (`generate_missing`).
+//!
+//! Barre de progression : `library:scan-progress` (phase "thumbnails",
+//! traités/total + fichier courant) throttlée à ~150 ms ; l'événement final
+//! `phase: "done"` est émis par `commands::library` en fin de chaîne.
+
 use super::playback_engine::mpv_ffi::{self, MpvFunctions};
 use crate::db::repositories::episode_repository;
 use crate::db::DbPool;
@@ -66,10 +73,11 @@ use tauri::{AppHandle, Emitter};
 const THUMB_WIDTH: usize = 480;
 const JPEG_QUALITY: u8 = 80;
 
-/// Positions de seek à essayer (en secondes ou ratio de la durée). Le début d'un épisode est
-/// souvent noir (fondu, logo du studio) et l'ouverture/générique n'est pas représentative : on
-/// commence à 25 % (récit), puis 40 %, 10 %, 55 %, 70 %, et seulement ensuite les positions
-/// courtes (30 s, 1 s, première image) pour les médias très courts ou sans durée fiable.
+/// Positions de seek à essayer. Le début d'un épisode est souvent noir
+/// (fondu, logo) et le générique n'est pas représentatif : on commence à
+/// 25 % (récit), puis 40 %, 10 %, 55 %, 70 %, et seulement ensuite les
+/// positions courtes (30 s, 1 s, première image) pour les médias très
+/// courts ou sans durée fiable.
 const SEEK_POSITIONS: &[SeekPosition] = &[
     SeekPosition::Ratio(0.25),
     SeekPosition::Ratio(0.40),
@@ -81,7 +89,7 @@ const SEEK_POSITIONS: &[SeekPosition] = &[
     SeekPosition::Absolute(0.0),
 ];
 
-/// Timeout de base pour un fichier (augmenté proportionnellement à la taille)
+/// Timeout de base pour un fichier (augmenté proportionnellement à la taille).
 const BASE_TIMEOUT: Duration = Duration::from_secs(8);
 const TIMEOUT_PER_100MB: Duration = Duration::from_secs(1);
 
@@ -104,7 +112,7 @@ pub struct ThumbnailSummary {
     pub failed: u32,
 }
 
-/// Position de seek : soit absolue (secondes), soit relative (ratio de la durée)
+/// Position de seek : soit absolue (secondes), soit relative (ratio de la durée).
 #[derive(Clone, Copy, Debug)]
 enum SeekPosition {
     Absolute(f64),
@@ -122,16 +130,16 @@ struct AlignedPage {
     _bytes: [u8; 64],
 }
 
-// Garde-fou compile-time : le cast `Vec<AlignedPage>` -> `*mut u8` et le calcul
-// `page_count = octets / MPV_SW_ALIGNMENT` ne sont valides que si un bloc fait
-// exactement MPV_SW_ALIGNMENT octets ET est aligné sur MPV_SW_ALIGNMENT.
+// Garde-fou compile-time : le cast `Vec<AlignedPage>` -> `*mut u8` et le
+// calcul `page_count = octets / MPV_SW_ALIGNMENT` ne sont valides que si un
+// bloc fait exactement MPV_SW_ALIGNMENT octets ET est aligné dessus.
 const _: () = assert!(
     std::mem::size_of::<AlignedPage>() == MPV_SW_ALIGNMENT
         && std::mem::align_of::<AlignedPage>() == MPV_SW_ALIGNMENT
 );
 
-/// Réveil du thread par mpv — même contrat strict que dans
-/// `sw_render.rs` : le callback C ne rappelle JAMAIS dans l'API mpv.
+/// Réveil du thread par mpv — même contrat strict que dans `sw_render.rs` :
+/// le callback C ne rappelle JAMAIS dans l'API mpv.
 struct WakeState {
     mutex: Mutex<()>,
     condvar: Condvar,
@@ -139,6 +147,8 @@ struct WakeState {
 }
 
 extern "C" fn wake_trampoline(ctx: *mut c_void) {
+    // ⚠️ `&*(…)` et NON `&(…)` : on déréférence le pointeur brut pour
+    // emprunter la structure WakeState, pas le pointeur lui-même.
     let state = unsafe { &*(ctx as *const WakeState) };
     state.dirty.store(true, Ordering::Release);
     let _guard = state.mutex.lock().unwrap_or_else(|p| p.into_inner());
@@ -149,7 +159,6 @@ extern "C" fn no_op_wake_trampoline(_ctx: *mut c_void) {}
 
 /// Garde RAII : `mpv_terminate_destroy` sur tous les chemins de sortie.
 struct HandleGuard<'a>(&'a MpvFunctions, *mut c_void);
-
 impl Drop for HandleGuard<'_> {
     fn drop(&mut self) {
         unsafe { (self.0.terminate_destroy)(self.1) }
@@ -158,7 +167,6 @@ impl Drop for HandleGuard<'_> {
 
 /// Garde RAII : `mpv_render_context_free` sur tous les chemins de sortie.
 struct RenderCtxGuard<'a>(&'a MpvFunctions, *mut mpv_ffi::mpv_render_context);
-
 impl Drop for RenderCtxGuard<'_> {
     fn drop(&mut self) {
         unsafe { (self.0.render_context_free)(self.1) }
@@ -205,7 +213,11 @@ fn command(functions: &MpvFunctions, mpv: *mut c_void, args: &[&str]) -> Result<
 }
 
 /// Attend (jusqu'à `max_wait`) que mpv connaisse la durée du fichier ouvert.
-fn wait_for_duration(functions: &MpvFunctions, mpv: *mut c_void, max_wait: Duration) -> Option<f64> {
+fn wait_for_duration(
+    functions: &MpvFunctions,
+    mpv: *mut c_void,
+    max_wait: Duration,
+) -> Option<f64> {
     let start = Instant::now();
     loop {
         if let Some(d) = get_property_double(functions, mpv, "duration").filter(|d| *d > 0.0) {
@@ -236,7 +248,7 @@ fn get_property_double(functions: &MpvFunctions, mpv: *mut c_void, name: &str) -
     }
 }
 
-/// Calcule le timeout adapté à la taille du fichier
+/// Calcule le timeout adapté à la taille du fichier.
 fn compute_timeout(path: &str) -> Duration {
     match std::fs::metadata(path) {
         Ok(metadata) => {
@@ -249,10 +261,10 @@ fn compute_timeout(path: &str) -> Duration {
 }
 
 /// Extrait UNE image du fichier à la position donnée, rendue en logiciel à
-/// `THUMB_WIDTH` de large. Renvoie `(largeur, hauteur, pixels RGB8
-/// compacts)`. Aucune ressource mpv ne survit à cet appel : handle et
-/// contexte de rendu sont détruits sur tous les chemins (gardes RAII +
-/// désenregistrement du callback).
+/// `THUMB_WIDTH` de large. Renvoie `(largeur, hauteur, pixels RGB8 compacts)`.
+/// Aucune ressource mpv ne survit à cet appel : handle et contexte de rendu
+/// sont détruits sur tous les chemins (gardes RAII + désenregistrement du
+/// callback).
 fn grab_one_frame(
     functions: &MpvFunctions,
     path: &str,
@@ -271,13 +283,12 @@ fn grab_one_frame(
         set_stage(&stage, "set_options");
         set_option(functions, mpv, "vo", "libmpv")?;
         set_option(functions, mpv, "ao", "null")?;
-        // Décodage logiciel : configuration des vignettes réussies en
-        // test réel ; le décodage matériel a été suspecté de gels.
+        // Décodage logiciel : configuration des vignettes réussies en test
+        // réel ; le décodage matériel a été suspecté de gels.
         set_option(functions, mpv, "hwdec", "no")?;
-        // ⚠️ LIGNE PROUVÉE n°1 (ne JAMAIS la retirer) : voir tête de
-        // fichier.
+        // ⚠️ LIGNE PROUVÉE n°1 (ne JAMAIS la retirer) : voir tête de fichier.
         set_option(functions, mpv, "pause", "yes")?;
-        
+
         set_stage(&stage, "mpv_initialize");
         let rc = (functions.initialize)(mpv);
         if rc < 0 {
@@ -287,23 +298,25 @@ fn grab_one_frame(
         set_stage(&stage, "loadfile");
         command(functions, mpv, &["loadfile", path, "replace"])?;
 
-        // Calcule la position de seek absolue
+        // Calcule la position de seek absolue.
         let seek_seconds = match seek_pos {
             SeekPosition::Absolute(secs) => secs,
             SeekPosition::Ratio(ratio) => {
-                // La durée n'existe qu'une fois le fichier ouvert : on l'attend (bornée), sinon
-                // toutes les positions en ratio retombaient sur 1 s (vignettes noires).
-                let duration = wait_for_duration(functions, mpv, timeout.min(Duration::from_secs(5)))
-                    .unwrap_or(0.0);
+                // La durée n'existe qu'une fois le fichier ouvert : on
+                // l'attend (bornée), sinon toutes les positions en ratio
+                // retombaient sur 1 s (vignettes noires).
+                let duration =
+                    wait_for_duration(functions, mpv, timeout.min(Duration::from_secs(5)))
+                        .unwrap_or(0.0);
                 if duration > 0.0 {
                     duration * ratio
                 } else {
-                    1.0 // Fallback si durée inconnue
+                    1.0 // Repli si durée inconnue
                 }
             }
         };
 
-        // Seek à la position calculée
+        // Seek à la position calculée.
         let seek_str = format!("{:.3}", seek_seconds);
         set_stage(&stage, "seek");
         command(functions, mpv, &["seek", &seek_str, "absolute"])?;
@@ -336,9 +349,9 @@ fn grab_one_frame(
         set_stage(&stage, "update_callback");
         (functions.render_context_set_update_callback)(render_ctx, wake_trampoline, wake_ctx);
 
-        // ⚠️ LIGNE PROUVÉE n°2 (ne JAMAIS la retirer) : force mpv à
-        // présenter la frame cible au nouveau contexte de rendu — sans
-        // elle, aucune image n'arrive jamais. Voir tête de fichier.
+        // ⚠️ LIGNE PROUVÉE n°2 (ne JAMAIS la retirer) : force mpv à présenter
+        // la frame cible au nouveau contexte de rendu — sans elle, aucune
+        // image n'arrive jamais. Voir tête de fichier.
         set_stage(&stage, "seek_0_relative");
         let _ = command(functions, mpv, &["seek", "0", "relative"]);
 
@@ -361,15 +374,12 @@ fn grab_one_frame(
                 wake.dirty.store(false, Ordering::Release);
 
                 // VOLONTAIREMENT AUCUN appel `wait_event` ici : régression
-                // constatée en test réel (gels « attente_frame » sur le
-                // scan privé) — sur un handle en pause, ce pompage se
-                // bloque indéfiniment sur ce build de libmpv. Le réveil
-                // passe uniquement par le callback mpv (Condvar), comme le
-                // thread de rendu de production (sw_render.rs) qui ne
-                // pompe jamais les événements. Pour une extraction bornée
-                // à ~10 s, une file d'événements qui se remplit est sans
-                // conséquence.
-
+                // constatée en test réel (gels « attente_frame » sur le scan
+                // privé) — sur un handle en pause, ce pompage se bloque
+                // indéfiniment sur ce build de libmpv. Le réveil passe
+                // uniquement par le callback mpv (Condvar), comme le thread
+                // de rendu de production (sw_render.rs) qui ne pompe jamais
+                // les événements.
                 let flags = (functions.render_context_update)(render_ctx);
                 if flags & mpv_ffi::RENDER_UPDATE_FRAME == 0 {
                     continue;
@@ -383,7 +393,8 @@ fn grab_one_frame(
                 let height = ((width as f64 / aspect) as usize).clamp(2, width) & !1;
                 let stride = align_up(width * BYTES_PER_PIXEL, MPV_SW_ALIGNMENT);
                 let page_count = (stride * height + MPV_SW_ALIGNMENT - 1) / MPV_SW_ALIGNMENT;
-                let mut pages = vec![AlignedPage { _bytes: [0u8; MPV_SW_ALIGNMENT] }; page_count.max(1)];
+                let mut pages =
+                    vec![AlignedPage { _bytes: [0u8; MPV_SW_ALIGNMENT] }; page_count.max(1)];
                 let base = pages.as_mut_ptr() as *mut u8;
                 let mut sw_size: [c_int; 2] = [width as c_int, height as c_int];
                 let mut stride_value = stride;
@@ -412,7 +423,9 @@ fn grab_one_frame(
                 let render_rc =
                     (functions.render_context_render)(render_ctx, render_params.as_mut_ptr());
                 if render_rc < 0 {
-                    return Err(format!("mpv_render_context_render a échoué (code {render_rc})"));
+                    return Err(format!(
+                        "mpv_render_context_render a échoué (code {render_rc})"
+                    ));
                 }
 
                 // Compactage rgb0 -> rgb8 (on jette le 4e octet garbage).
@@ -486,9 +499,9 @@ pub fn frame_stats(rgb: &[u8]) -> FrameStats {
     }
 }
 
-/// Image acceptable comme vignette : ni noire (fondu, écran noir de début d'épisode) ni
-/// uniforme (écran plat noir, blanc ou d'une seule couleur). Une scène de nuit, sombre mais
-/// avec du détail, reste acceptée.
+/// Image acceptable comme vignette : ni noire (fondu, écran noir de début
+/// d'épisode) ni uniforme (écran plat noir, blanc ou d'une seule couleur).
+/// Une scène de nuit, sombre mais avec du détail, reste acceptée.
 pub fn frame_is_usable(stats: &FrameStats) -> bool {
     let black = stats.mean_luma < 16.0 && stats.bright_ratio < 0.05;
     let flat = stats.std_dev < 6.0;
@@ -510,7 +523,8 @@ impl FrameChooser {
         Self { best: None }
     }
 
-    /// Propose une image : `true` si elle est acceptable (inutile d'essayer d'autres positions).
+    /// Propose une image : `true` si elle est acceptable (inutile d'essayer
+    /// d'autres positions).
     pub fn offer(&mut self, width: usize, height: usize, rgb: Vec<u8>) -> bool {
         let stats = frame_stats(&rgb);
         let usable = frame_is_usable(&stats);
@@ -526,7 +540,8 @@ impl FrameChooser {
     }
 }
 
-/// Une vignette JPEG déjà enregistrée est-elle noire/unie ? `None` si elle est illisible.
+/// Une vignette JPEG déjà enregistrée est-elle noire/unie ? `None` si elle
+/// est illisible.
 pub fn dark_still_bytes(jpeg: &[u8]) -> Option<bool> {
     let image = image::load_from_memory(jpeg).ok()?.to_rgb8();
     Some(!frame_is_usable(&frame_stats(image.as_raw())))
@@ -535,10 +550,12 @@ pub fn dark_still_bytes(jpeg: &[u8]) -> Option<bool> {
 /// Marque (par bibliothèque) le contrôle des vignettes noires déjà effectué.
 const DARK_CHECK_MARKER: &str = ".dark-check-v1";
 
-/// Vignettes DÉJÀ générées mais noires (anciennes captures à 1 s) ou dont le fichier a disparu :
-/// retirées de la base pour être régénérées par `generate_missing`. Une seule fois par
-/// bibliothèque (marqueur dans le dossier des vignettes). Ne touche que les images de ce dossier :
-/// une image venue d'ailleurs (TMDB) n'est jamais supprimée. Renvoie le nombre retirées.
+/// Vignettes DÉJÀ générées mais noires (anciennes captures à 1 s) ou dont le
+/// fichier a disparu : retirées de la base pour être régénérées par
+/// `generate_missing`. Une seule fois par bibliothèque (marqueur dans le
+/// dossier des vignettes). Ne touche que les images de CE dossier : une
+/// image venue d'ailleurs (TMDB, dans `thumbnails/episodes_tmdb`) n'est
+/// jamais supprimée. Renvoie le nombre retirées.
 fn repair_dark_stills(conn: &rusqlite::Connection, dir: &std::path::Path, library_id: i64) -> u32 {
     let marker = dir.join(format!("{DARK_CHECK_MARKER}-lib{library_id}"));
     if marker.exists() {
@@ -575,8 +592,9 @@ fn repair_dark_stills(conn: &rusqlite::Connection, dir: &std::path::Path, librar
 
 // ---- Vignettes : images noires (fin) ----
 
-/// Essaie plusieurs positions de seek jusqu'à obtenir une image acceptable (ni noire ni unie) ;
-/// si aucune ne l'est, garde la meilleure. Échoue seulement si AUCUNE image n'a pu être obtenue.
+/// Essaie plusieurs positions de seek jusqu'à obtenir une image acceptable
+/// (ni noire ni unie) ; si aucune ne l'est, garde la meilleure. Échoue
+/// seulement si AUCUNE image n'a pu être obtenue.
 fn grab_one_frame_with_retries(
     functions: &MpvFunctions,
     path: &str,
@@ -591,7 +609,6 @@ fn grab_one_frame_with_retries(
             .unwrap_or_default()
     };
     let mut chooser = FrameChooser::new();
-
     for (i, &seek_pos) in SEEK_POSITIONS.iter().enumerate() {
         set_stage(&stage, "tentative");
         match grab_one_frame(functions, path, seek_pos, stage.clone(), timeout) {
@@ -621,7 +638,6 @@ fn grab_one_frame_with_retries(
             }
         }
     }
-
     match chooser.into_best() {
         Some(frame) => {
             log::warn!(
@@ -643,19 +659,17 @@ fn grab_one_frame_guarded(
     path: String,
     stage: Stage,
 ) -> Result<(usize, usize, Vec<u8>), String> {
-    // 0.6.5 : calcul du timeout AVANT le spawn — `path` est déplacé dans
-    // la closure et ne serait plus disponible après.
-    // Plus de positions possibles (image noire → autre position) : le budget global suit.
+    // 0.6.5 : calcul du timeout AVANT le spawn — `path` est déplacé dans la
+    // closure et ne serait plus disponible après. Plus de positions
+    // possibles (image noire → autre position) : le budget global suit.
     let timeout = compute_timeout(&path)
         + Duration::from_secs(5)
         + Duration::from_secs(2 * (SEEK_POSITIONS.len() as u64 - 1));
-    
     let (tx, rx) = std::sync::mpsc::channel();
     let stage_for_thread = stage.clone();
     std::thread::spawn(move || {
         let _ = tx.send(grab_one_frame_with_retries(&functions, &path, stage_for_thread));
     });
-    
     match rx.recv_timeout(timeout) {
         Ok(result) => result,
         Err(_) => {
@@ -668,8 +682,8 @@ fn grab_one_frame_guarded(
 }
 
 /// Étape 6d-privé : même extracteur prouvé, mais le JPEG est encodé EN
-/// MÉMOIRE et renvoyé en octets — jamais écrit en clair sur le disque :
-/// le coffre stocke ses aperçus chiffrés en BLOB dans vault.db (§6.4 bis).
+/// MÉMOIRE et renvoyé en octets — jamais écrit en clair sur le disque : le
+/// coffre stocke ses aperçus chiffrés en BLOB dans vault.db (§6.4 bis).
 pub fn extract_jpeg_bytes(
     functions: Arc<MpvFunctions>,
     path: String,
@@ -697,11 +711,16 @@ fn save_jpeg(
         .map_err(|e| e.to_string())
 }
 
-/// Génère les vignettes manquantes de tous les épisodes d'une
-/// bibliothèque ayant un fichier média rattaché. Séquentiel, dans le
-/// thread d'arrière-plan appelant (jamais le thread UI). Émet
-/// `library:scan-progress` (phase "thumbnails") throttlé à ~150 ms pour
-/// la barre du frontend.
+/// Génère les vignettes manquantes de tous les épisodes d'une bibliothèque
+/// ayant un fichier média rattaché. Séquentiel, dans le thread
+/// d'arrière-plan appelant (jamais le thread UI). Émet
+/// `library:scan-progress` (phase "thumbnails") throttlé à ~150 ms pour la
+/// barre du frontend.
+///
+/// 0.8.1 (patch 62) : ce lot complet n'est plus le chemin nominal — TMDB
+/// l'a remplacé dans la chaîne de scan. Il reste le filet de sécurité
+/// « aucune clé TMDB configurée » et l'outil de rattrapage manuel
+/// (`generate_episode_thumbnails`).
 pub fn generate_missing(
     app: &AppHandle,
     pool: &DbPool,
@@ -740,9 +759,7 @@ pub fn generate_missing(
         "[vignettes] bibliothèque {library_id} : {} épisode(s) à traiter.",
         targets.len()
     );
-    let dir = std::path::Path::new(data_dir)
-        .join("thumbnails")
-        .join("episodes");
+    let dir = std::path::Path::new(data_dir).join("thumbnails").join("episodes");
     if let Err(e) = std::fs::create_dir_all(&dir) {
         log::error!("[vignettes] impossible de créer {} : {e}", dir.display());
         return;
@@ -750,10 +767,9 @@ pub fn generate_missing(
     let total = targets.len() as u64;
     let mut processed: u64 = 0;
     let mut last_emit: Option<Instant> = None;
-
-    // Signale IMMÉDIATEMENT le changement de phase au frontend : sans
-    // cela, l'interface reste sur « Appariement » pendant toute la
-    // première tentative, donnant l'impression d'un blocage.
+    // Signale IMMÉDIATEMENT le changement de phase au frontend : sans cela,
+    // l'interface reste sur « Appariement » pendant toute la première
+    // tentative, donnant l'impression d'un blocage.
     let _ = app.emit(
         "library:scan-progress",
         serde_json::json!({
@@ -764,13 +780,12 @@ pub fn generate_missing(
             "current": "",
         }),
     );
-
     let mut generated = 0u32;
     let mut failed = 0u32;
     for (episode_id, path) in targets {
-        // Progression affichée AVANT la tentative : le nom du fichier
-        // change à chaque épisode même si la tentative échoue —
-        // l'interface ne donne jamais l'impression de geler.
+        // Progression affichée AVANT la tentative : le nom du fichier change
+        // à chaque épisode même si la tentative échoue — l'interface ne
+        // donne jamais l'impression de geler.
         let now = Instant::now();
         let should_emit = last_emit
             .map(|previous| now.duration_since(previous) >= PROGRESS_INTERVAL)
@@ -792,9 +807,8 @@ pub fn generate_missing(
                 }),
             );
         }
-
-        // UN SEUL traitement par épisode, toujours via le filet de
-        // sécurité — jamais d'appel direct à `grab_one_frame` ici.
+        // UN SEUL traitement par épisode, toujours via le filet de sécurité
+        // — jamais d'appel direct à `grab_one_frame` ici.
         if !std::path::Path::new(&path).exists() {
             failed += 1;
         } else {
@@ -830,7 +844,6 @@ pub fn generate_missing(
         }
         processed += 1;
     }
-
     // Tick final forcé : processed == total, barre pleine avant "done".
     let _ = app.emit(
         "library:scan-progress",
@@ -842,19 +855,112 @@ pub fn generate_missing(
             "current": "",
         }),
     );
-
     log::info!(
         "[vignettes] bibliothèque {library_id} : {generated} vignette(s) générée(s), {failed} échec(s)."
     );
-
     let _ = app.emit(
         "library:episode-thumbnails",
-        ThumbnailSummary {
-            library_id,
-            generated,
-            failed,
-        },
+        ThumbnailSummary { library_id, generated, failed },
     );
+}
+
+/// 0.8.1 (patch 62, option B) — secours LOCAL paresseux : génère les
+/// vignettes encore manquantes d'UNE Saison, à la demande (ouverture de la
+/// page de la Saison), jamais en lot au scan.
+///
+/// Volontairement SÉQUENTIEL et sans file de workers : quelques épisodes
+/// tout au plus, sur un disque externe mécanique — un seul fichier à la
+/// fois est le bon régime. Réutilise l'extracteur prouvé
+/// (`grab_one_frame_guarded`, avec son filet de sécurité et son traceur
+/// d'étape) et le même encodage JPEG que le chemin en lot.
+///
+/// Écrit dans le dossier de l'extracteur local (`thumbnails/episodes`),
+/// PAS dans celui de TMDB (`thumbnails/episodes_tmdb`) : les deux sources
+/// restent séparées, et `repair_dark_stills` continue de ne contrôler que
+/// les images produites ici.
+///
+/// Appelée par `commands::library::fetch_season_stills` APRÈS la passe
+/// TMDB : ne traite donc que les épisodes que TMDB n'a pas illustrés
+/// (animes mal découpés, films compilations, titre non apparié).
+/// Renvoie `(générées, échecs)`.
+pub fn generate_for_season(
+    pool: &DbPool,
+    data_dir: &str,
+    functions: Option<Arc<MpvFunctions>>,
+    season_id: i64,
+) -> (u32, u32) {
+    let Some(functions) = functions else {
+        log::info!(
+            "[vignettes] saison {season_id} : libmpv indisponible — secours local sauté."
+        );
+        return (0, 0);
+    };
+    let Ok(conn) = pool.get() else {
+        log::warn!(
+            "[vignettes] saison {season_id} : connexion base indisponible — secours local sauté."
+        );
+        return (0, 0);
+    };
+    let targets = match episode_repository::missing_still_paths_by_season(&conn, season_id) {
+        Ok(targets) => targets,
+        Err(e) => {
+            log::warn!("[vignettes] saison {season_id} : cibles du secours local illisibles : {e}");
+            return (0, 0);
+        }
+    };
+    if targets.is_empty() {
+        return (0, 0);
+    }
+    let dir = std::path::Path::new(data_dir).join("thumbnails").join("episodes");
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        log::warn!("[vignettes] impossible de créer {} : {e}", dir.display());
+        return (0, 0);
+    }
+    log::info!(
+        "[vignettes] saison {season_id} : {} épisode(s) sans image en ligne — secours local.",
+        targets.len()
+    );
+    let mut generated = 0u32;
+    let mut failed = 0u32;
+    for (episode_id, path) in targets {
+        if !std::path::Path::new(&path).exists() {
+            failed += 1;
+            continue;
+        }
+        let stage: Stage = Arc::new(Mutex::new("départ"));
+        match grab_one_frame_guarded(functions.clone(), path.clone(), stage) {
+            Ok((width, height, rgb)) => {
+                let dest = dir.join(format!("episode_{episode_id}.jpg"));
+                match save_jpeg(&rgb, width, height, &dest) {
+                    Ok(()) => {
+                        let dest_str = dest.to_string_lossy().to_string();
+                        if episode_repository::update_still_path(&conn, episode_id, &dest_str)
+                            .is_ok()
+                        {
+                            generated += 1;
+                        } else {
+                            log::warn!(
+                                "[vignettes] épisode {episode_id} : image créée mais base non mise à jour."
+                            );
+                            failed += 1;
+                        }
+                    }
+                    Err(e) => {
+                        log::warn!("[vignettes] épisode {episode_id} : échec JPEG : {e}");
+                        failed += 1;
+                    }
+                }
+            }
+            Err(e) => {
+                log::warn!("[vignettes] épisode {episode_id} ({path}) : {e}");
+                failed += 1;
+            }
+        }
+    }
+    log::info!(
+        "[vignettes] saison {season_id} : {generated} vignette(s) locale(s), {failed} échec(s)."
+    );
+    (generated, failed)
 }
 
 #[cfg(test)]
@@ -1046,9 +1152,10 @@ mod repair_tests {
         let noire = dir.join("episode_1.jpg");
         let claire = dir.join("episode_2.jpg");
         let absente = dir.join("episode_3.jpg"); // jamais écrite
-        let externe_dir = std::env::temp_dir().join(format!("avm-stills-externe-{}", std::process::id()));
+        let externe_dir =
+            std::env::temp_dir().join(format!("avm-stills-externe-{}", std::process::id()));
         std::fs::create_dir_all(&externe_dir).unwrap();
-        let externe = externe_dir.join("tmdb_still.jpg"); // image « TMDB » noire hors du dossier : intouchable
+        let externe = externe_dir.join("tmdb_still.jpg"); // image « TMDB » noire hors dossier : intouchable
         std::fs::write(&noire, black()).unwrap();
         std::fs::write(&claire, bright()).unwrap();
         std::fs::write(&externe, black()).unwrap();
@@ -1056,7 +1163,6 @@ mod repair_tests {
         add_episode(&conn, 2, &claire);
         add_episode(&conn, 3, &absente);
         add_episode(&conn, 4, &externe);
-
         assert_eq!(repair_dark_stills(&conn, &dir, 1), 2, "la noire et l'absente");
         assert_eq!(still_of(&conn, 1), None);
         assert!(!noire.exists(), "le fichier noir est supprimé");
@@ -1065,9 +1171,12 @@ mod repair_tests {
         assert_eq!(still_of(&conn, 3), None);
         assert!(still_of(&conn, 4).is_some(), "une image hors du dossier des vignettes n'est jamais touchée");
         assert!(externe.exists());
-
         // Les retirées redeviennent des cibles de génération.
-        let missing: Vec<i64> = episode_repository::missing_still_paths(&conn, 1).unwrap().into_iter().map(|m| m.0).collect();
+        let missing: Vec<i64> = episode_repository::missing_still_paths(&conn, 1)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.0)
+            .collect();
         assert_eq!(missing, vec![1, 3]);
         let _ = std::fs::remove_dir_all(dir);
         let _ = std::fs::remove_dir_all(externe_dir);
@@ -1082,7 +1191,11 @@ mod repair_tests {
         assert_eq!(repair_dark_stills(&conn, &dir, 1), 1);
         // Une vignette noire régénérée ensuite (meilleure image disponible) ne sera pas rejetée en boucle.
         std::fs::write(&noire, black()).unwrap();
-        conn.execute("UPDATE episodes SET still_path = ?1 WHERE id = 1", [noire.to_string_lossy().to_string()]).unwrap();
+        conn.execute(
+            "UPDATE episodes SET still_path = ?1 WHERE id = 1",
+            [noire.to_string_lossy().to_string()],
+        )
+        .unwrap();
         assert_eq!(repair_dark_stills(&conn, &dir, 1), 0, "marqueur présent : rien à refaire");
         assert!(still_of(&conn, 1).is_some());
         // Une autre bibliothèque a son propre marqueur.

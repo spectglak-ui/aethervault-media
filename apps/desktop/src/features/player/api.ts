@@ -56,15 +56,25 @@ export const playerApi = {
       "get_playback_progress",
       { mediaFileId }
     ),
+  // Les paramètres Rust s'appellent `position_seconds` / `duration_seconds` : côté JS,
+  // Tauri attend donc `positionSeconds` / `durationSeconds`.
   saveProgress: (mediaFileId: number, position: number, duration: number) =>
-    invoke<void>("save_playback_progress", { mediaFileId, position, duration }),
+    invoke<void>("save_playback_progress", {
+      mediaFileId,
+      positionSeconds: position,
+      durationSeconds: duration,
+    }),
   getPrivateProgress: (mediaFileId: number) =>
     invoke<{ position_seconds: number; duration_seconds: number } | null>(
       "get_private_playback_progress",
       { mediaFileId }
     ),
   savePrivateProgress: (mediaFileId: number, position: number, duration: number) =>
-    invoke<void>("save_private_playback_progress", { mediaFileId, position, duration }),
+    invoke<void>("save_private_playback_progress", {
+      mediaFileId,
+      positionSeconds: position,
+      durationSeconds: duration,
+    }),
   attachSurface: (channel: Channel<ArrayBuffer | number[]>, width: number, height: number) =>
     invoke<void>("player_attach_surface", { channel, width, height }),
   ackFrame: () => invoke<void>("player_ack_frame"),

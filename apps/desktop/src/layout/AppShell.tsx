@@ -13,6 +13,7 @@ import { VideoWatchLayout } from "../player/VideoWatchLayout";
 // 0.8.x — pont télécommande mobile (actions WS → navigation/lecteur,
 // état lecteur → WS). Rendu nul : purement logique.
 import { RemoteBridge } from "../features/remote/RemoteBridge";
+import { DiffuserBridge } from "../features/diffuser/DiffuserBridge";
 import "./layout.css";
 
 export function AppShell() {
@@ -38,6 +39,8 @@ export function AppShell() {
     >
       {/* 0.8.x — télécommande mobile : montée une seule fois, fenêtre main. */}
      <RemoteBridge />
+      {/* 0.8.x — Diffuser : relaie le thème / les préférences vers la télé. */}
+      <DiffuserBridge />
       <Sidebar
         collapsed={collapsed}
         canToggle={!isForced}

@@ -1,0 +1,997 @@
+diff --git a/apps/desktop/src-tauri/src/diffuser/dispatch.rs b/apps/desktop/src-tauri/src/diffuser/dispatch.rs
+index 9f402b2..81246df 100644
+--- a/apps/desktop/src-tauri/src/diffuser/dispatch.rs
++++ b/apps/desktop/src-tauri/src/diffuser/dispatch.rs
+@@ -55,6 +55,10 @@ pub const ALLOWED_COMMANDS: &[&str] = &[
+     "watchlist_set_status",
+     "get_title_resume_target",
+     "get_playback_progress",
++    // lecture : la progression et l'historique du profil actif (écriture de SES propres données)
++    "save_playback_progress",
++    "record_watch",
++    "get_post_shader",
+     "list_continue_watching",
+     "list_similar_titles",
+     // statistiques de visionnage (lecture seule)
+@@ -206,7 +210,12 @@ mod tests {
+             "diffuser_", "friends_", "share_", "nas_", "window_", "player_", "visualizer_",
+             "reading_", "tv_", "detect_", "rematch_", "match_", "generate_", "change_",
+         ];
++        // Écritures légitimes d'un spectateur sur SES données de visionnage.
++        const VIEWER_WRITES: &[&str] = &["save_playback_progress"];
+         for name in ALLOWED_COMMANDS {
++            if VIEWER_WRITES.contains(name) {
++                continue;
++            }
+             for prefix in FORBIDDEN_PREFIXES {
+                 assert!(
+                     !name.starts_with(prefix),
+diff --git a/apps/desktop/src-tauri/src/diffuser/media.rs b/apps/desktop/src-tauri/src/diffuser/media.rs
+new file mode 100644
+index 0000000..0dd86c9
+--- /dev/null
++++ b/apps/desktop/src-tauri/src/diffuser/media.rs
+@@ -0,0 +1,218 @@
++//! « Diffuser » — lecture directe : envoi des fichiers de la bibliothèque avec
++//! requêtes partielles (`Range`), ce qui permet au navigateur d'avancer dans la
++//! vidéo sans tout télécharger.
++//!
++//! Sécurité : le navigateur ne peut demander QUE un fichier que le scan de la
++//! bibliothèque a enregistré (`media_files.path`), jamais un chemin arbitraire ;
++//! le coffre privé a ses propres tables et n'est donc jamais joignable ici.
++use std::fs::File;
++use std::io::{Read, Seek, SeekFrom};
++use std::path::Path;
++
++use tauri::{AppHandle, Manager};
++
++use crate::state::AppState;
++
++/// Taille maximale d'une réponse partielle. Un navigateur redemande la suite
++/// tout seul : on évite ainsi de charger un fichier de plusieurs Go en mémoire.
++pub const MAX_CHUNK: u64 = 8 * 1024 * 1024;
++
++#[derive(Debug, PartialEq, Eq)]
++pub enum RangeSpec {
++    /// Octets `start..=end` (déjà bornés à la taille du fichier et à `MAX_CHUNK`).
++    Partial { start: u64, end: u64 },
++    /// Début demandé au-delà de la fin du fichier (réponse 416).
++    Unsatisfiable,
++}
++
++/// Interprète l'en-tête `Range` (une seule plage : `a-b`, `a-` ou `-n`).
++/// Sans en-tête, on sert le début du fichier : un lecteur vidéo enchaîne ensuite
++/// avec ses propres requêtes partielles.
++pub fn parse_range(header: Option<&str>, total: u64) -> RangeSpec {
++    if total == 0 {
++        return RangeSpec::Unsatisfiable;
++    }
++    let last = total - 1;
++    let clamp = |start: u64, end: u64| RangeSpec::Partial {
++        start,
++        end: end.min(last).min(start.saturating_add(MAX_CHUNK - 1)),
++    };
++    let Some(raw) = header else { return clamp(0, last) };
++    let Some(spec) = raw.trim().strip_prefix("bytes=") else { return clamp(0, last) };
++    let first = spec.split(',').next().unwrap_or("").trim();
++    let Some((a, b)) = first.split_once('-') else { return clamp(0, last) };
++    match (a.trim(), b.trim()) {
++        // « -n » : les n derniers octets
++        ("", n) => match n.parse::<u64>() {
++            Ok(n) if n > 0 => clamp(total.saturating_sub(n), last),
++            _ => RangeSpec::Unsatisfiable,
++        },
++        (a, "") => match a.parse::<u64>() {
++            Ok(start) if start <= last => clamp(start, last),
++            _ => RangeSpec::Unsatisfiable,
++        },
++        (a, b) => match (a.parse::<u64>(), b.parse::<u64>()) {
++            (Ok(start), Ok(end)) if start <= last && end >= start => clamp(start, end),
++            (Ok(start), Ok(_)) if start <= last => RangeSpec::Unsatisfiable,
++            _ => RangeSpec::Unsatisfiable,
++        },
++    }
++}
++
++pub fn media_mime(ext: &str) -> Option<&'static str> {
++    match ext.to_ascii_lowercase().as_str() {
++        "mp4" | "m4v" => Some("video/mp4"),
++        "webm" => Some("video/webm"),
++        "mkv" => Some("video/x-matroska"),
++        "mov" => Some("video/quicktime"),
++        "avi" => Some("video/x-msvideo"),
++        "ts" | "m2ts" | "mts" => Some("video/mp2t"),
++        "mpg" | "mpeg" => Some("video/mpeg"),
++        "ogv" => Some("video/ogg"),
++        "mp3" => Some("audio/mpeg"),
++        "flac" => Some("audio/flac"),
++        "m4a" => Some("audio/mp4"),
++        "aac" => Some("audio/aac"),
++        "ogg" | "oga" | "opus" => Some("audio/ogg"),
++        "wav" => Some("audio/wav"),
++        _ => None,
++    }
++}
++
++#[derive(Debug, PartialEq, Eq)]
++pub enum MediaError {
++    BadRequest,
++    /// Chemin inconnu de la bibliothèque, ou type de fichier non multimédia.
++    Forbidden,
++    NotFound,
++    RangeNotSatisfiable { total: u64 },
++}
++
++pub struct MediaChunk {
++    pub bytes: Vec<u8>,
++    pub start: u64,
++    pub end: u64,
++    pub total: u64,
++    pub mime: &'static str,
++}
++
++/// Lit `len` octets à partir de `start`.
++pub fn read_range(path: &Path, start: u64, len: u64) -> std::io::Result<Vec<u8>> {
++    let mut file = File::open(path)?;
++    file.seek(SeekFrom::Start(start))?;
++    let mut buf = Vec::with_capacity(len as usize);
++    file.take(len).read_to_end(&mut buf)?;
++    Ok(buf)
++}
++
++/// Le chemin est-il un fichier enregistré par le scan d'une bibliothèque ?
++fn is_library_file(app: &AppHandle, path: &str) -> bool {
++    let state = app.state::<AppState>();
++    let Ok(conn) = state.get_conn() else { return false };
++    conn.query_row(
++        "SELECT 1 FROM media_files WHERE path = ?1 LIMIT 1",
++        [path],
++        |_| Ok(()),
++    )
++    .is_ok()
++}
++
++pub fn serve(app: &AppHandle, raw_path: &str, range: Option<&str>) -> Result<MediaChunk, MediaError> {
++    if raw_path.is_empty() || raw_path.len() > 4096 || raw_path.contains('\0') {
++        return Err(MediaError::BadRequest);
++    }
++    let path = Path::new(raw_path);
++    let mime = path
++        .extension()
++        .and_then(|e| e.to_str())
++        .and_then(media_mime)
++        .ok_or(MediaError::Forbidden)?;
++    if !is_library_file(app, raw_path) {
++        return Err(MediaError::Forbidden);
++    }
++    let total = std::fs::metadata(path).map_err(|_| MediaError::NotFound)?.len();
++    match parse_range(range, total) {
++        RangeSpec::Unsatisfiable if total == 0 => Ok(MediaChunk { bytes: Vec::new(), start: 0, end: 0, total: 0, mime }),
++        RangeSpec::Unsatisfiable => Err(MediaError::RangeNotSatisfiable { total }),
++        RangeSpec::Partial { start, end } => {
++            let bytes = read_range(path, start, end - start + 1).map_err(|_| MediaError::NotFound)?;
++            Ok(MediaChunk { bytes, start, end, total, mime })
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const MB: u64 = 1024 * 1024;
++
++    #[test]
++    fn open_ended_range_is_capped_to_one_chunk() {
++        // « bytes=0- » est ce que demande un <video> : on répond par morceaux.
++        assert_eq!(
++            parse_range(Some("bytes=0-"), 100 * MB),
++            RangeSpec::Partial { start: 0, end: MAX_CHUNK - 1 }
++        );
++        assert_eq!(
++            parse_range(Some("bytes=50000000-"), 100 * MB),
++            RangeSpec::Partial { start: 50_000_000, end: 50_000_000 + MAX_CHUNK - 1 }
++        );
++    }
++
++    #[test]
++    fn small_files_are_served_whole() {
++        assert_eq!(parse_range(Some("bytes=0-"), 1000), RangeSpec::Partial { start: 0, end: 999 });
++        assert_eq!(parse_range(None, 1000), RangeSpec::Partial { start: 0, end: 999 });
++        assert_eq!(parse_range(Some("bytes=10-19"), 1000), RangeSpec::Partial { start: 10, end: 19 });
++        // fin au-delà de la taille : bornée
++        assert_eq!(parse_range(Some("bytes=990-5000"), 1000), RangeSpec::Partial { start: 990, end: 999 });
++    }
++
++    #[test]
++    fn suffix_range_returns_the_tail() {
++        // les lecteurs MP4 lisent souvent la fin du fichier (atome « moov »)
++        assert_eq!(parse_range(Some("bytes=-100"), 1000), RangeSpec::Partial { start: 900, end: 999 });
++        assert_eq!(parse_range(Some("bytes=-5000"), 1000), RangeSpec::Partial { start: 0, end: 999 });
++        assert_eq!(parse_range(Some("bytes=-0"), 1000), RangeSpec::Unsatisfiable);
++    }
++
++    #[test]
++    fn invalid_or_out_of_bounds_ranges_are_rejected() {
++        assert_eq!(parse_range(Some("bytes=1000-"), 1000), RangeSpec::Unsatisfiable);
++        assert_eq!(parse_range(Some("bytes=2000-3000"), 1000), RangeSpec::Unsatisfiable);
++        assert_eq!(parse_range(Some("bytes=20-10"), 1000), RangeSpec::Unsatisfiable);
++        assert_eq!(parse_range(Some("bytes=a-b"), 1000), RangeSpec::Unsatisfiable);
++        assert_eq!(parse_range(Some("bytes=0-"), 0), RangeSpec::Unsatisfiable);
++        // plusieurs plages : on ne sert que la première
++        assert_eq!(parse_range(Some("bytes=0-9, 20-29"), 1000), RangeSpec::Partial { start: 0, end: 9 });
++        // en-tête inconnu : début du fichier
++        assert_eq!(parse_range(Some("items=0-9"), 1000), RangeSpec::Partial { start: 0, end: 999 });
++    }
++
++    #[test]
++    fn read_range_reads_exactly_the_requested_bytes() {
++        let dir = std::env::temp_dir().join(format!("avm-diffuser-media-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&dir);
++        std::fs::create_dir_all(&dir).unwrap();
++        let file = dir.join("clip.mp4");
++        let data: Vec<u8> = (0..=255u8).cycle().take(5000).collect();
++        std::fs::write(&file, &data).unwrap();
++        assert_eq!(read_range(&file, 0, 4).unwrap(), vec![0, 1, 2, 3]);
++        assert_eq!(read_range(&file, 250, 10).unwrap(), data[250..260].to_vec());
++        assert_eq!(read_range(&file, 4990, 100).unwrap(), data[4990..5000].to_vec());
++        assert!(read_range(&dir.join("absent.mp4"), 0, 1).is_err());
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn only_media_extensions_have_a_mime() {
++        assert_eq!(media_mime("MKV"), Some("video/x-matroska"));
++        assert_eq!(media_mime("mp4"), Some("video/mp4"));
++        assert_eq!(media_mime("flac"), Some("audio/flac"));
++        assert_eq!(media_mime("db"), None);
++        assert_eq!(media_mime("txt"), None);
++        assert_eq!(media_mime("exe"), None);
++        assert_eq!(media_mime(""), None);
++    }
++}
+diff --git a/apps/desktop/src-tauri/src/diffuser/mod.rs b/apps/desktop/src-tauri/src/diffuser/mod.rs
+index 8740eb1..83cda50 100644
+--- a/apps/desktop/src-tauri/src/diffuser/mod.rs
++++ b/apps/desktop/src-tauri/src/diffuser/mod.rs
+@@ -13,6 +13,7 @@
+ //!   suivants.
+ mod auth;
+ mod dispatch;
++mod media;
+ mod server;
+ 
+ use std::net::SocketAddr;
+diff --git a/apps/desktop/src-tauri/src/diffuser/player.js b/apps/desktop/src-tauri/src/diffuser/player.js
+new file mode 100644
+index 0000000..dd9f537
+--- /dev/null
++++ b/apps/desktop/src-tauri/src/diffuser/player.js
+@@ -0,0 +1,220 @@
++/* « Diffuser » — lecteur web : reproduit côté navigateur les commandes `player_*`
++ * du moteur libmpv (et ses événements `player-state`) avec un élément <video>.
++ * L'interface du lecteur (barre de contrôle, file de lecture, reprise, « Vu »…)
++ * est donc EXACTEMENT celle du logiciel : elle ne sait pas qu'elle parle à un
++ * navigateur. Lecture directe uniquement (le fichier tel quel, avec Range) ;
++ * remux / transcodage des formats non pris en charge : patchs suivants. */
++(function () {
++  "use strict";
++  var D = window.__DIFFUSER__;
++  if (!D) return;
++
++  var video = document.createElement("video");
++  video.setAttribute("playsinline", "");
++  video.setAttribute("webkit-playsinline", "");
++  video.preload = "auto";
++  video.controls = false;
++  video.style.cssText = "width:100%;height:100%;display:block;background:#000;object-fit:contain";
++
++  var wantPlay = false;
++  var hasSource = false;
++  var pendingSeek = null;
++  var lastTick = 0;
++  var lastBuffered = 0;
++  var FIT = { contain: "contain", cover: "cover", stretch: "fill", original: "none" };
++
++  function emit(partial) {
++    partial.ended = !!partial.ended;
++    D.emit("player-state", partial);
++  }
++
++  function bufferedEnd() {
++    try {
++      var t = video.currentTime;
++      var b = video.buffered;
++      for (var i = 0; i < b.length; i++) {
++        if (t >= b.start(i) - 0.25 && t <= b.end(i) + 0.25) return b.end(i);
++      }
++    } catch (e) { /* aucune plage */ }
++    return 0;
++  }
++
++  function errorMessage() {
++    var code = video.error && video.error.code;
++    if (code === 4) {
++      return "Ce navigateur ne sait pas lire ce fichier en lecture directe (format ou codec non pris en charge). " +
++        "Le transcodage automatique arrive dans une prochaine version.";
++    }
++    if (code === 3) return "Le fichier est endommagé ou illisible par ce navigateur.";
++    if (code === 2) return "Connexion au PC perdue pendant la lecture.";
++    return "Lecture interrompue.";
++  }
++
++  /* --- Événements de l'élément <video> → `player-state` ------------------------- */
++  video.addEventListener("loadedmetadata", function () {
++    if (isFinite(video.duration)) emit({ duration_seconds: video.duration });
++    if (pendingSeek !== null) {
++      try { video.currentTime = pendingSeek; } catch (e) { /* trop tôt */ }
++      pendingSeek = null;
++    }
++  });
++  video.addEventListener("durationchange", function () {
++    if (isFinite(video.duration)) emit({ duration_seconds: video.duration });
++  });
++  video.addEventListener("timeupdate", function () {
++    var now = Date.now();
++    if (now - lastTick < 250) return;
++    lastTick = now;
++    var payload = { position_seconds: video.currentTime };
++    var buffered = bufferedEnd();
++    if (buffered !== lastBuffered) { payload.buffered_seconds = buffered; lastBuffered = buffered; }
++    emit(payload);
++  });
++  video.addEventListener("progress", function () {
++    var buffered = bufferedEnd();
++    if (buffered !== lastBuffered) { lastBuffered = buffered; emit({ buffered_seconds: buffered }); }
++  });
++  video.addEventListener("play", function () { emit({ playing: true }); });
++  video.addEventListener("pause", function () {
++    if (!video.ended && hasSource) emit({ playing: false });
++  });
++  video.addEventListener("waiting", function () { emit({ buffering: true }); });
++  video.addEventListener("playing", function () { emit({ buffering: false, playing: true }); });
++  video.addEventListener("canplay", function () { emit({ buffering: false }); });
++  video.addEventListener("seeked", function () { emit({ position_seconds: video.currentTime }); });
++  video.addEventListener("ended", function () {
++    emit({ ended: true, playing: false, position_seconds: isFinite(video.duration) ? video.duration : video.currentTime });
++  });
++  video.addEventListener("error", function () {
++    if (!hasSource) return;
++    emit({ error: errorMessage(), playing: false, buffering: false });
++  });
++
++  /* --- Contrôle -------------------------------------------------------------------- */
++  function tryPlay() {
++    var p;
++    try { p = video.play(); } catch (e) { return; }
++    if (p && p.catch) {
++      p.catch(function (err) {
++        // Lecture automatique refusée (aucune touche pressée sur cette page) : l'interface
++        // affiche « pause », un appui sur OK relance la lecture.
++        if (err && err.name === "NotAllowedError") emit({ playing: false });
++      });
++    }
++  }
++
++  function unload() {
++    wantPlay = false;
++    hasSource = false;
++    pendingSeek = null;
++    lastBuffered = 0;
++    try { video.pause(); } catch (e) { /* rien */ }
++    video.removeAttribute("src");
++    try { video.load(); } catch (e) { /* rien */ }
++  }
++
++  function load(path) {
++    unload();
++    hasSource = true;
++    wantPlay = true;
++    video.src = D.mediaUrl(path);
++    try { video.load(); } catch (e) { /* rien */ }
++    tryPlay();
++  }
++
++  function seekTo(seconds) {
++    var target = Math.max(0, Number(seconds) || 0);
++    if (video.readyState === 0) { pendingSeek = target; return; }
++    try { video.currentTime = target; } catch (e) { pendingSeek = target; }
++    emit({ position_seconds: target });
++  }
++
++  function audioTracks() {
++    var list = [];
++    var tracks = video.audioTracks;
++    if (!tracks) return list;
++    for (var i = 0; i < tracks.length; i++) {
++      list.push({ id: i, lang: tracks[i].language || null, title: tracks[i].label || null, selected: !!tracks[i].enabled });
++    }
++    return list;
++  }
++
++  var UNSUPPORTED = "Cette fonction n'est pas disponible sur la télé pour l'instant.";
++  var OK = function () { return Promise.resolve(null); };
++
++  function command(cmd, a) {
++    switch (cmd) {
++      case "player_load":
++      case "player_load_mode": load(String(a.path || "")); return OK();
++      case "player_stop":
++      case "player_unload": unload(); emit({ playing: false, buffering: false }); return OK();
++      case "player_set_paused":
++        wantPlay = !a.paused;
++        if (a.paused) { try { video.pause(); } catch (e) { /* rien */ } } else tryPlay();
++        return OK();
++      case "player_seek": seekTo(a.seconds); return OK();
++      case "player_set_volume": {
++        var v = Number(a.volume);
++        if (v > 1) v = v / 100;
++        video.volume = Math.min(1, Math.max(0, isNaN(v) ? 1 : v));
++        return OK();
++      }
++      case "player_set_muted": video.muted = !!a.muted; return OK();
++      case "player_set_rate": video.playbackRate = Math.min(4, Math.max(0.25, Number(a.rate) || 1)); return OK();
++      case "player_set_display_mode": video.style.objectFit = FIT[a.mode] || "contain"; return OK();
++      case "player_list_tracks": return Promise.resolve({ audio: audioTracks(), subtitles: [] });
++      case "player_set_audio_track": {
++        var tracks = video.audioTracks;
++        if (tracks) for (var i = 0; i < tracks.length; i++) tracks[i].enabled = i === Number(a.trackId);
++        return OK();
++      }
++      case "player_set_subtitle_track":
++      case "player_attach_surface":
++      case "player_resize_surface":
++      case "player_ack_frame":
++      case "player_redraw":
++      case "player_set_render_scale":
++      case "player_preview_audio_effects":
++      case "player_prefetch":
++      case "player_set_preferred_quality": return OK();
++      case "player_list_qualities": return Promise.resolve([]);
++      case "player_find_trailer": return Promise.resolve(null);
++      case "player_capture_screenshot":
++      case "player_pull_frame":
++      case "player_extract_media":
++      case "player_load_url":
++      case "player_load_url_quality": return Promise.reject(UNSUPPORTED);
++      default: return undefined;
++    }
++  }
++
++  // Sans objet sur une télé : fenêtre flottante du lecteur, « activité » partagée avec les amis.
++  var NO_OP = { close_player_window: 1, update_activity: 1, clear_activity: 1 };
++
++  D.register(function (cmd, args) {
++    if (NO_OP[cmd]) return OK();
++    return cmd.indexOf("player_") === 0 ? command(cmd, args) : undefined;
++  });
++
++  /* --- Pont avec l'interface (PlayerSurface) et la navigation ------------------------ */
++  window.__DIFFUSER_PLAYER__ = {
++    element: video,
++    // Insère la vidéo dans le conteneur fourni ; renvoie la fonction de retrait.
++    attach: function (host) {
++      host.appendChild(video);
++      // Retirer un <video> du document le met en pause : on reprend si la lecture était voulue.
++      if (hasSource && wantPlay) tryPlay();
++      return function () { if (video.parentNode === host) host.removeChild(video); };
++    },
++    setFit: function (mode) { video.style.objectFit = FIT[mode] || "contain"; },
++    isActive: function () { return hasSource && !!video.parentNode; },
++    isPaused: function () { return video.paused; },
++    togglePlay: function () {
++      if (video.paused) { wantPlay = true; tryPlay(); } else { wantPlay = false; video.pause(); }
++    },
++    seekBy: function (delta) {
++      var end = isFinite(video.duration) ? video.duration : Infinity;
++      seekTo(Math.min(end, video.currentTime + delta));
++    }
++  };
++})();
+diff --git a/apps/desktop/src-tauri/src/diffuser/server.rs b/apps/desktop/src-tauri/src/diffuser/server.rs
+index c94d121..024d0f1 100644
+--- a/apps/desktop/src-tauri/src/diffuser/server.rs
++++ b/apps/desktop/src-tauri/src/diffuser/server.rs
+@@ -28,10 +28,13 @@ use tauri::Manager;
+ use tokio::sync::broadcast::error::RecvError;
+ 
+ use super::auth::{PairError, Session, COOKIE_NAME, SESSION_MAX_AGE_SECS};
++use super::media::{self, MediaError};
+ use super::{dispatch, Shared};
+ use crate::state::AppState;
+ 
+ const SHIM_JS: &str = include_str!("shim.js");
++const PLAYER_JS: &str = include_str!("player.js");
++const TVNAV_JS: &str = include_str!("tvnav.js");
+ const PAIRING_HTML: &str = include_str!("pairing.html");
+ const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
+ const MAX_ARGS_BYTES: usize = 256 * 1024;
+@@ -43,6 +46,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
+         .route("/_diffuser/invoke/{cmd}", post(invoke_cmd))
+         .route("/_diffuser/events", get(events_ws))
+         .route("/_diffuser/file", get(file))
++        .route("/_diffuser/media", get(media_file))
+         .route("/_diffuser/boot.js", get(boot_js))
+         .fallback(get(static_files))
+         .layer(middleware::from_fn_with_state(shared.clone(), guard))
+@@ -460,6 +464,54 @@ async fn file(
+     }
+ }
+ 
++// ------------------------------------------------------------ lecture directe
++
++async fn media_file(
++    State(shared): State<Arc<Shared>>,
++    headers: HeaderMap,
++    Query(query): Query<HashMap<String, String>>,
++) -> Response {
++    if let Err(r) = authenticate(&shared, &headers) {
++        return r;
++    }
++    let raw = query.get("p").cloned().unwrap_or_default();
++    let range = headers
++        .get(header::RANGE)
++        .and_then(|v| v.to_str().ok())
++        .map(str::to_string);
++    let app = shared.app.clone();
++    let result = tauri::async_runtime::spawn_blocking(move || media::serve(&app, &raw, range.as_deref())).await;
++    match result {
++        Ok(Ok(chunk)) => {
++            let status = if chunk.total == 0 { StatusCode::OK } else { StatusCode::PARTIAL_CONTENT };
++            let mut res = (
++                status,
++                [
++                    (header::CONTENT_TYPE, chunk.mime.to_string()),
++                    (header::ACCEPT_RANGES, "bytes".to_string()),
++                    (header::CACHE_CONTROL, "private, no-store".to_string()),
++                ],
++                chunk.bytes,
++            )
++                .into_response();
++            if chunk.total > 0 {
++                if let Ok(value) = HeaderValue::from_str(&format!("bytes {}-{}/{}", chunk.start, chunk.end, chunk.total)) {
++                    res.headers_mut().insert(header::CONTENT_RANGE, value);
++                }
++            }
++            res
++        }
++        Ok(Err(MediaError::BadRequest)) => StatusCode::BAD_REQUEST.into_response(),
++        Ok(Err(MediaError::Forbidden)) => StatusCode::FORBIDDEN.into_response(),
++        Ok(Err(MediaError::RangeNotSatisfiable { total })) => (
++            StatusCode::RANGE_NOT_SATISFIABLE,
++            [(header::CONTENT_RANGE, format!("bytes */{total}"))],
++        )
++            .into_response(),
++        Ok(Err(MediaError::NotFound)) | Err(_) => StatusCode::NOT_FOUND.into_response(),
++    }
++}
++
+ // ---------------------------------------------------------- interface (statique)
+ 
+ async fn boot_js(State(shared): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+@@ -471,7 +523,7 @@ async fn boot_js(State(shared): State<Arc<Shared>>, headers: HeaderMap) -> Respo
+         .lock()
+         .unwrap_or_else(|p| p.into_inner())
+         .clone();
+-    let body = format!("window.__DIFFUSER_PREFS__={prefs};\n{SHIM_JS}");
++    let body = format!("window.__DIFFUSER_PREFS__={prefs};\n{SHIM_JS}\n{PLAYER_JS}\n{TVNAV_JS}");
+     (
+         [(header::CONTENT_TYPE, "application/javascript; charset=utf-8")],
+         body,
+diff --git a/apps/desktop/src-tauri/src/diffuser/shim.js b/apps/desktop/src-tauri/src/diffuser/shim.js
+index d2c6f77..71e3b81 100644
+--- a/apps/desktop/src-tauri/src/diffuser/shim.js
++++ b/apps/desktop/src-tauri/src/diffuser/shim.js
+@@ -164,8 +164,22 @@
+     return Promise.reject(UNAVAILABLE + " (" + cmd + ")");
+   }
+ 
++  /* --- Modules du pont (lecteur web, navigation télécommande…) ---------------- */
++  var handlers = [];
++  window.__DIFFUSER__ = {
++    emit: dispatchEvent,
++    mediaUrl: function (path) { return "/_diffuser/media?p=" + encodeURIComponent(path); },
++    // Un module enregistre une fonction (cmd, args) → Promise | undefined : si elle
++    // renvoie une Promise, la commande est traitée localement (sans passer par le PC).
++    register: function (handler) { handlers.push(handler); }
++  };
++
+   function invoke(cmd, args) {
+     if (cmd.indexOf("plugin:") === 0) return pluginInvoke(cmd, args || {});
++    for (var i = 0; i < handlers.length; i++) {
++      var local = handlers[i](cmd, args || {});
++      if (local !== undefined) return local;
++    }
+     return post(cmd, args);
+   }
+ 
+diff --git a/apps/desktop/src-tauri/src/diffuser/tvnav.js b/apps/desktop/src-tauri/src/diffuser/tvnav.js
+new file mode 100644
+index 0000000..fbd1973
+--- /dev/null
++++ b/apps/desktop/src-tauri/src/diffuser/tvnav.js
+@@ -0,0 +1,292 @@
++/* « Diffuser » — navigation à la télécommande (flèches, OK, Retour, touches média)
++ * et mise à l'échelle 1080p / 4K. L'interface du logiciel est faite pour la souris :
++ * on lui ajoute un déplacement spatial du focus, sans rien changer à son code. */
++(function () {
++  "use strict";
++  var doc = document;
++  var root = doc.documentElement;
++  var PLAYER = function () { return window.__DIFFUSER_PLAYER__; };
++
++  /* --- Mise à l'échelle ---------------------------------------------------------------
++   * Réglable : ?scale=1.25 dans l'adresse, ou touches + / − (ou rouge / vert), mémorisé. */
++  var SCALE_KEY = "avm-diffuser-scale";
++  var scale = 1;
++  function storedScale() {
++    var fromUrl = Number(new URLSearchParams(window.location.search).get("scale"));
++    if (fromUrl > 0) return fromUrl;
++    try { var s = Number(window.localStorage.getItem(SCALE_KEY)); if (s > 0) return s; } catch (e) { /* rien */ }
++    return 0;
++  }
++  function autoScale() {
++    // Le logiciel est dessiné pour une fenêtre d'environ 1280 px : sur un grand écran de
++    // télé, on grossit l'ensemble (comme la mise à l'échelle de Windows).
++    var w = window.innerWidth || 1280;
++    return w >= 1700 ? Math.min(2, w / 1280) : 1;
++  }
++  function applyScale(z) {
++    scale = Math.round(Math.min(3, Math.max(0.75, z)) * 100) / 100;
++    root.style.zoom = scale === 1 ? "" : String(scale);
++    root.style.setProperty("--avm-zoom", String(scale));
++    root.classList.remove("avm-vh-fix");
++    // Selon le navigateur, `zoom` multiplie aussi les hauteurs en `vh` : la coquille
++    // dépasserait de l'écran. On le mesure plutôt que de le supposer.
++    window.requestAnimationFrame(function () {
++      if (scale !== 1 && root.scrollHeight - window.innerHeight > 4) root.classList.add("avm-vh-fix");
++    });
++  }
++  function changeScale(delta) {
++    applyScale(scale + delta);
++    try { window.localStorage.setItem(SCALE_KEY, String(scale)); } catch (e) { /* rien */ }
++  }
++  function initScale() { applyScale(storedScale() || autoScale()); }
++
++  /* --- Style du focus ------------------------------------------------------------------- */
++  var style = doc.createElement("style");
++  style.textContent =
++    ".avm-tvfocus{outline:3px solid #00c2ff!important;outline-offset:3px!important;" +
++    "box-shadow:0 0 0 8px rgba(0,194,255,.25)!important}" +
++    "html[data-diffuser] :focus{outline:none}" +
++    "html.avm-vh-fix .avm-shell{height:calc(100vh / var(--avm-zoom,1))!important}";
++  (doc.head || root).appendChild(style);
++
++  var focused = null;
++  doc.addEventListener("focusin", function (e) {
++    if (focused) focused.classList.remove("avm-tvfocus");
++    var t = e.target;
++    focused = t && t.classList && t !== doc.body && t !== root ? t : null;
++    if (focused) focused.classList.add("avm-tvfocus");
++  }, true);
++  doc.addEventListener("focusout", function () {
++    if (focused) focused.classList.remove("avm-tvfocus");
++    focused = null;
++  }, true);
++
++  /* --- Éléments sur lesquels on peut se placer ---------------------------------------- */
++  var SEL =
++    'a[href],button,input:not([type=hidden]),select,textarea,summary,[contenteditable=true],' +
++    '[tabindex]:not([tabindex="-1"]),[data-avm-nav],[role=button],[role=link],[role=tab],' +
++    '[role=menuitem],[role=checkbox],[role=switch],[role=option],[onclick]';
++  var CLICKABLE_TAGS = "div,li,article,section,img,label,span,figure,h2,h3";
++
++  function isUsable(el) {
++    if (el.disabled || el.getAttribute("aria-disabled") === "true" || el.hasAttribute("inert")) return false;
++    var r = el.getBoundingClientRect();
++    if (r.width < 6 || r.height < 6) return false;
++    var cs = window.getComputedStyle(el);
++    return cs.visibility !== "hidden" && cs.display !== "none" && cs.pointerEvents !== "none" && cs.opacity !== "0";
++  }
++
++  function openDialog() {
++    var dialogs = doc.querySelectorAll('[role=dialog],[aria-modal=true],dialog[open]');
++    for (var i = dialogs.length - 1; i >= 0; i--) if (isUsable(dialogs[i])) return dialogs[i];
++    return null;
++  }
++
++  function collect() {
++    var scope = openDialog() || doc;
++    var found = [];
++    var set = new Set();
++    scope.querySelectorAll(SEL).forEach(function (el) { if (isUsable(el)) { set.add(el); found.push(el); } });
++    // Éléments « cliquables » sans balise adaptée (cartes React avec onClick) : curseur « main ».
++    scope.querySelectorAll(CLICKABLE_TAGS).forEach(function (el) {
++      if (set.has(el)) return;
++      var p = el.parentElement;
++      if (window.getComputedStyle(el).cursor !== "pointer") return;
++      if (p && window.getComputedStyle(p).cursor === "pointer") return; // on garde l'élément le plus extérieur
++      if (isUsable(el)) { el.setAttribute("data-avm-nav", "1"); set.add(el); found.push(el); }
++    });
++    // Un élément contenu dans un autre élément cible ne compte pas (on garde le conteneur).
++    return found.filter(function (el) {
++      for (var p = el.parentElement; p; p = p.parentElement) if (set.has(p)) return false;
++      return true;
++    });
++  }
++
++  /* --- Déplacement spatial --------------------------------------------------------------- */
++  function overlap(a1, a2, b1, b2) { return Math.max(0, Math.min(a2, b2) - Math.max(a1, b1)); }
++
++  function score(dir, a, b, loose) {
++    var EDGE = loose ? 0.5 : 0; // 0 : strictement au-delà du bord ; sinon fraction de la taille tolérée
++    var ax = a.left + a.width / 2, ay = a.top + a.height / 2;
++    var bx = b.left + b.width / 2, by = b.top + b.height / 2;
++    var primary, orth, ov;
++    if (dir === "right") { primary = bx - ax; orth = Math.abs(by - ay); ov = overlap(a.top, a.bottom, b.top, b.bottom); if (b.left < a.right - (loose ? a.width * EDGE : 4)) return Infinity; }
++    else if (dir === "left") { primary = ax - bx; orth = Math.abs(by - ay); ov = overlap(a.top, a.bottom, b.top, b.bottom); if (b.right > a.left + (loose ? a.width * EDGE : 4)) return Infinity; }
++    else if (dir === "down") { primary = by - ay; orth = Math.abs(bx - ax); ov = overlap(a.left, a.right, b.left, b.right); if (b.top < a.bottom - (loose ? a.height * EDGE : 4)) return Infinity; }
++    else { primary = ay - by; orth = Math.abs(bx - ax); ov = overlap(a.left, a.right, b.left, b.right); if (b.bottom > a.top + (loose ? a.height * EDGE : 4)) return Infinity; }
++    if (primary <= 1) return Infinity;
++    return primary + orth * 2 - Math.min(ov, 400) * 0.5;
++  }
++
++  function focusElement(el) {
++    if (!el.matches('a[href],button,input,select,textarea,summary,[tabindex]')) el.setAttribute("tabindex", "-1");
++    try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
++    var r = el.getBoundingClientRect();
++    if (r.top < 0 || r.bottom > window.innerHeight || r.left < 0 || r.right > window.innerWidth) {
++      try { el.scrollIntoView({ block: "center", inline: "center" }); } catch (e) { el.scrollIntoView(); }
++    }
++  }
++
++  function scrollTowards(dir) {
++    var dy = dir === "down" ? 1 : dir === "up" ? -1 : 0;
++    var dx = dir === "right" ? 1 : dir === "left" ? -1 : 0;
++    var step = Math.round(window.innerHeight * 0.6);
++    var node = doc.activeElement;
++    for (var p = node && node !== doc.body ? node.parentElement : null; p; p = p.parentElement) {
++      var cs = window.getComputedStyle(p);
++      var canY = dy && /(auto|scroll)/.test(cs.overflowY) && p.scrollHeight > p.clientHeight + 2;
++      var canX = dx && /(auto|scroll)/.test(cs.overflowX) && p.scrollWidth > p.clientWidth + 2;
++      if (canY || canX) { p.scrollBy(dx * step, dy * step); return; }
++    }
++    window.scrollBy(dx * step, dy * step);
++  }
++
++  function move(dir) {
++    var list = collect();
++    if (!list.length) return scrollTowards(dir);
++    var current = doc.activeElement;
++    if (!current || current === doc.body || list.indexOf(current) < 0) {
++      // Pas de focus sur un élément connu : on commence par l'entrée active de la barre
++      // latérale, sinon par l'élément visible le plus proche du coin haut-gauche.
++      var anchor = current && current !== doc.body && current.closest ? current.closest("[data-avm-nav]") : null;
++      if (anchor && list.indexOf(anchor) >= 0) return focusElement(anchor);
++      var active = doc.querySelector('.avm-sidebar [aria-current],.avm-sidebar a.active,.avm-sidebar [class*="--active"]');
++      if (active && list.indexOf(active) >= 0) return focusElement(active);
++      var best0 = null, bestD = Infinity;
++      list.forEach(function (el) {
++        var r = el.getBoundingClientRect();
++        if (r.bottom <= 0 || r.top >= window.innerHeight || r.right <= 0 || r.left >= window.innerWidth) return;
++        var dist = r.left * r.left + r.top * r.top;
++        if (dist < bestD) { bestD = dist; best0 = el; }
++      });
++      return focusElement(best0 || list[0]);
++    }
++    var from = current.getBoundingClientRect();
++    var best = null;
++    // Passe 1 : éléments entièrement situés dans la direction ; passe 2 (secours) : tolérance de chevauchement.
++    for (var pass = 0; pass < 2 && !best; pass++) {
++      var bestScore = Infinity;
++      for (var i = 0; i < list.length; i++) {
++        if (list[i] === current) continue;
++        var s = score(dir, from, list[i].getBoundingClientRect(), pass === 1);
++        if (s < bestScore) { bestScore = s; best = list[i]; }
++      }
++    }
++    if (best) focusElement(best); else scrollTowards(dir);
++  }
++
++  /* --- Lecteur vidéo ----------------------------------------------------------------------- */
++  function revealControls() {
++    var target = doc.getElementById("avm-player-fullscreen-root") || doc.querySelector(".avm-player");
++    if (!target) return;
++    target.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: 10, clientY: 10 }));
++  }
++  function playerActive() { var p = PLAYER(); return !!(p && p.isActive()); }
++  function inControls(el) { return !!(el && el.closest && el.closest(".avm-player__controls-wrap")); }
++  function closePlayer() {
++    var stop = doc.querySelector('[aria-label="Fermer le lecteur"],[data-avm-action="stop"]');
++    if (stop) { stop.click(); return true; }
++    var back = doc.querySelector('button[title="Retour à la page précédente"]');
++    if (back) { back.click(); return true; }
++    return false;
++  }
++
++  /* --- Clavier ---------------------------------------------------------------------------------- */
++  var TEXT_TYPES = /^(text|search|email|password|number|url|tel)$/;
++  function isTextField(el) {
++    if (!el || !el.tagName) return false;
++    if (el.isContentEditable) return true;
++    if (el.tagName === "TEXTAREA") return true;
++    return el.tagName === "INPUT" && TEXT_TYPES.test(el.type || "text");
++  }
++  function direction(e) {
++    switch (e.key) {
++      case "ArrowRight": return "right";
++      case "ArrowLeft": return "left";
++      case "ArrowDown": return "down";
++      case "ArrowUp": return "up";
++    }
++    return null;
++  }
++  function isBack(e) {
++    var k = e.keyCode;
++    return e.key === "BrowserBack" || e.key === "GoBack" || k === 461 || k === 10009 ||
++      (e.key === "Backspace" && !isTextField(e.target));
++  }
++
++  doc.addEventListener("keydown", function (e) {
++    if (e.ctrlKey || e.altKey || e.metaKey) return;
++    var t = e.target;
++    var k = e.keyCode;
++    var consume = function () { e.preventDefault(); e.stopPropagation(); };
++
++    // Échelle : + / − ou touches de couleur (rouge 403 / vert 404).
++    if (e.key === "+" || e.key === "=" || k === 404) { consume(); return changeScale(0.1); }
++    if (e.key === "-" || k === 403) { consume(); return changeScale(-0.1); }
++
++    var active = playerActive();
++    if (active) revealControls();
++
++    // Touches média.
++    if (e.key === "MediaPlayPause" || k === 179 || k === 415 || k === 19) { if (active) { consume(); PLAYER().togglePlay(); } return; }
++    if (e.key === "MediaStop" || k === 413) { if (active) { consume(); closePlayer(); } return; }
++    if (e.key === "MediaRewind" || k === 412) { if (active) { consume(); PLAYER().seekBy(-30); } return; }
++    if (e.key === "MediaFastForward" || k === 417) { if (active) { consume(); PLAYER().seekBy(30); } return; }
++
++    // Retour.
++    if (isBack(e)) {
++      consume();
++      if (doc.fullscreenElement) { try { doc.exitFullscreen(); } catch (err) { /* rien */ } return; }
++      var dialog = openDialog();
++      if (dialog) {
++        var close = dialog.querySelector('[aria-label*="ermer" i],[title*="ermer" i],[data-avm-action="close"]');
++        if (close) { close.click(); return; }
++        doc.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", keyCode: 27, bubbles: true }));
++        return;
++      }
++      if (active && closePlayer()) return;
++      if (window.history.length > 1) window.history.back();
++      return;
++    }
++    if (e.key === "Escape") return; // l'interface gère elle-même Échap (fermer un menu…)
++
++    var dir = direction(e);
++    if (dir) {
++      // Champ de saisie : flèches gauche / droite déplacent le curseur, sauf en bout de texte.
++      if (isTextField(t) && (dir === "left" || dir === "right")) {
++        var atStart = t.selectionStart === 0 && t.selectionEnd === 0;
++        var atEnd = t.selectionStart === (t.value || "").length && t.selectionEnd === t.selectionStart;
++        if (!((dir === "left" && atStart) || (dir === "right" && atEnd))) return;
++      }
++      // Curseur de réglage (volume, progression) : gauche / droite le modifient.
++      if (t && t.tagName === "INPUT" && t.type === "range" && (dir === "left" || dir === "right")) return;
++      if (t && t.tagName === "SELECT") return;
++
++      // Lecteur ouvert, focus hors de la barre de contrôle : gauche / droite = reculer / avancer.
++      if (active && !inControls(t)) {
++        consume();
++        if (dir === "left") PLAYER().seekBy(-10);
++        else if (dir === "right") PLAYER().seekBy(10);
++        else { var first = doc.querySelector(".avm-player__controls-wrap button"); if (first) focusElement(first); }
++        return;
++      }
++      consume();
++      return move(dir);
++    }
++
++    if (e.key === "Enter" || e.key === " ") {
++      if (active && !inControls(t) && (!t || t === doc.body || !t.matches || !t.matches("button,a[href],input,select,textarea"))) {
++        consume();
++        return PLAYER().togglePlay();
++      }
++      // OK sur un élément rendu « cliquable » par nos soins (pas de bouton natif) : on clique.
++      if (e.key === "Enter" && t && t.matches && t.hasAttribute("data-avm-nav") && !t.matches("button,a[href],input,select,textarea,summary")) {
++        consume();
++        t.click();
++      }
++    }
++  }, true);
++
++  initScale();
++  window.addEventListener("resize", function () { if (!storedScale()) applyScale(autoScale()); });
++})();
+diff --git a/apps/desktop/src/features/diffuser/DiffuserSection.tsx b/apps/desktop/src/features/diffuser/DiffuserSection.tsx
+index cebd535..88b655a 100644
+--- a/apps/desktop/src/features/diffuser/DiffuserSection.tsx
++++ b/apps/desktop/src/features/diffuser/DiffuserSection.tsx
+@@ -190,8 +190,9 @@ export function DiffuserSection() {
+         Affichez AetherVault Media sur votre télé : ouvrez l'adresse ci-dessous dans le navigateur
+         de la télé (même réseau que ce PC) et saisissez le code. L'interface est identique à celle
+         du logiciel, avec votre thème et votre profil actif. Le coffre privé n'est jamais diffusé.
+-        Pour l'instant : navigation, fiches, recherche et listes ; la lecture vidéo arrive dans une
+-        prochaine version.
++        La télécommande de la télé (flèches, OK, Retour) suffit pour naviguer. Lecture directe des
++        fichiers que le navigateur de la télé sait lire ; le transcodage des autres formats
++        (MKV/H.265 non pris en charge, audio AC3/DTS…) arrive dans une prochaine version.
+       </p>
+       <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
+         <input
+diff --git a/apps/desktop/src/player/PlayerSurface.tsx b/apps/desktop/src/player/PlayerSurface.tsx
+index e88ca75..7f6f041 100644
+--- a/apps/desktop/src/player/PlayerSurface.tsx
++++ b/apps/desktop/src/player/PlayerSurface.tsx
+@@ -8,6 +8,17 @@ interface PlayerSurfaceProps {
+   className?: string;
+ }
+ 
++/** 0.8.x — Diffuser : lecteur web (<video>) injecté par le pont de la télé. */
++interface WebPlayerBridge {
++  attach: (host: HTMLElement) => () => void;
++  setFit: (mode: string) => void;
++}
++
++function webPlayer(): WebPlayerBridge | null {
++  if (document.documentElement.getAttribute("data-diffuser") !== "1") return null;
++  return (window as unknown as { __DIFFUSER_PLAYER__?: WebPlayerBridge }).__DIFFUSER_PLAYER__ ?? null;
++}
++
+ const VERTEX_SHADER_SOURCE = `attribute vec2 aPosition; attribute vec2 aTexCoord; varying vec2 vTexCoord; void main() { gl_Position = vec4(aPosition, 0.0, 1.0); vTexCoord = aTexCoord; }`;
+ const FRAGMENT_SHADER_SOURCE = `precision mediump float; varying vec2 vTexCoord; uniform sampler2D uTexture; uniform vec2 uTexSize; uniform float uMode; vec3 sampleVideo(vec2 uv) { return texture2D(uTexture, uv).rgb; } vec3 sharpen(vec3 c) { vec2 px = 1.0 / uTexSize; vec3 n = sampleVideo(vTexCoord + vec2(0.0, px.y)); vec3 s = sampleVideo(vTexCoord - vec2(0.0, px.y)); vec3 w = sampleVideo(vTexCoord - vec2(px.x, 0.0)); vec3 e = sampleVideo(vTexCoord + vec2(px.x, 0.0)); vec3 blur = (n + s + w + e) * 0.25; return clamp(c + (c - blur) * 0.6, 0.0, 1.0); } vec3 vivid(vec3 c) { float l = dot(c, vec3(0.2126, 0.7152, 0.0722)); c = mix(vec3(l), c, 1.25); c = (c - 0.5) * 1.08 + 0.5; return clamp(c, 0.0, 1.0); } vec3 anime(vec3 c) { vec2 px = 1.0 / uTexSize; vec3 n = sampleVideo(vTexCoord + vec2(0.0, px.y)); vec3 s = sampleVideo(vTexCoord - vec2(0.0, px.y)); vec3 w = sampleVideo(vTexCoord - vec2(px.x, 0.0)); vec3 e = sampleVideo(vTexCoord + vec2(px.x, 0.0)); vec3 blur = (n + s + w + e) * 0.25; c = clamp(c + (c - blur) * 0.45, 0.0, 1.0); float l = dot(c, vec3(0.2126, 0.7152, 0.0722)); c = mix(vec3(l), c, 1.15); return clamp(c, 0.0, 1.0); } void main() { vec3 c = sampleVideo(vTexCoord); if (uMode < 0.5) { gl_FragColor = vec4(c, 1.0); } else if (uMode < 1.5) { gl_FragColor = vec4(sharpen(c), 1.0); } else if (uMode < 2.5) { gl_FragColor = vec4(vivid(c), 1.0); } else { gl_FragColor = vec4(anime(c), 1.0); } }`;
+ const SHADER_MODES: Record<string, number> = { off: 0, sharp: 1, vivid: 2, anime: 3 };
+@@ -51,6 +62,9 @@ export function PlayerSurface({ className }: PlayerSurfaceProps) {
+   // source (cache perdu → « mise en mémoire tampon » + saccade).
+   const mediaKey = currentMedia ? `${currentMedia.id}|${currentMedia.path}` : null;
+   const canvasRef = useRef<HTMLCanvasElement>(null);
++  // 0.8.x — Diffuser : sur la télé, la vidéo est un <video> (pas de canvas WebGL).
++  const isWebClient = webPlayer() !== null;
++  const webHostRef = useRef<HTMLDivElement>(null);
+   const shaderModeRef = useRef(0);
+   // 0.7.9 : mode d'affichage courant, lu par l'effet de rendu qui le transmet à mpv.
+   const displayModeRef = useRef(displayMode);
+@@ -98,8 +112,20 @@ export function PlayerSurface({ className }: PlayerSurfaceProps) {
+   // « Ajuster »). Un changement de mode est donc transmis au moteur.
+   useEffect(() => {
+     applyDisplayModeRef.current?.();
++    webPlayer()?.setFit(displayMode);
+   }, [displayMode]);
+ 
++  // 0.8.x — Diffuser : monte l'élément <video> du lecteur web dans la surface.
++  useEffect(() => {
++    if (!mediaKey) return;
++    const host = webHostRef.current;
++    const bridge = webPlayer();
++    if (!host || !bridge) return;
++    const detach = bridge.attach(host);
++    bridge.setFit(displayModeRef.current);
++    return detach;
++  }, [mediaKey]);
++
+   useEffect(() => {
+     if (!mediaKey) return;
+     const canvas = canvasRef.current;
+@@ -619,10 +645,18 @@ export function PlayerSurface({ className }: PlayerSurfaceProps) {
+   return (
+     <div style={{ position: "relative", width: "100%", height: "100%" }}>
+       <style>{`@keyframes avm-spin { to { transform: rotate(360deg); } }`}</style>
+-      <canvas
+-        ref={canvasRef}
+-        className={className}
+-      />
++      {isWebClient ? (
++        <div
++          ref={webHostRef}
++          className={className}
++          style={{ width: "100%", height: "100%", background: "#000" }}
++        />
++      ) : (
++        <canvas
++          ref={canvasRef}
++          className={className}
++        />
++      )}
+       {needsBuffering && (
+         <div
+           style={{

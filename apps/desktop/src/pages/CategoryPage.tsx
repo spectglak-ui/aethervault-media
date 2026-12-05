@@ -37,63 +37,78 @@ import { countActiveFilters, emptyQuery, isQueryActive } from "../features/searc
 import "./pages.css";
 
 /**
- * Grille des Titres d'une catégorie (doc §6.3) — le niveau "Films",
- * "Séries", "Anime" ou "Documentaires" de la navigation (§6.7). Plusieurs
- * bibliothèques peuvent alimenter la même catégorie (doc §6.1) : cette
- * page les agrège en une seule liste de Titres, sans jamais demander à
- * l'utilisateur de choisir une bibliothèque au préalable — c'est
- * précisément ce que permet le modèle Catégorie plutôt que l'ancien
- * `media_type` par bibliothèque.
- *
- * Étape 6d : la section « Bibliothèques » affiche une mini barre de
- * progression (`ScanProgressBar`) à côté du bouton « Scanner » de chaque
- * bibliothèque — pilotée par `library:scan-progress`, invisible au repos.
- *
- * Étape 7 (lot 4) : la petite bannière horizontale est remplacée par un
- * fond d'écran de page (bannière de la catégorie personnalisée, ou à
- * défaut affiche du premier titre, assombrie), changé/réinitialisé via
- * les deux boutons de la barre d'actions (même logique `custom_images`
- * qu'avant, seul le rendu change).
- *
- * Étape 8 : bouton « Roulette » (🎰) — tire un titre au hasard dans la
- * catégorie avec une animation de défilement de 5 s (voir
- * `TitleRoulette`), puis propose « Lecture » / « Rejouer » sans jamais
- * lancer la lecture automatiquement.
- */
+  Grille des Titres d'une catégorie (doc §6.3) — le niveau "Films",
+  "Séries", "Anime" ou "Documentaires" de la navigation (§6.7). Plusieurs
+  bibliothèques peuvent alimenter la même catégorie (doc §6.1) : cette
+  page les agrège en une seule liste de Titres, sans jamais demander à
+  l'utilisateur de choisir une bibliothèque au préalable.
+
+  Étape 7 (lot 4) : fond d'écran de page (bannière de catégorie
+  personnalisée, ou à défaut affiche du premier titre, assombrie).
+
+  Étape 8 : bouton « Roulette » — tire un titre au hasard avec une
+  animation de défilement, puis propose « Lecture » / « Rejouer ».
+
+  0.8.1 (patch 60) — C'EST CETTE PAGE QUI DÉCLENCHE LE SCAN.
+  Le watcher ne fait plus que marquer les bibliothèques « nouveautés en
+  attente » ; le scan global de démarrage a disparu. Ici :
+    1. à l'ouverture de la catégorie, on demande un scan ciblé — la
+       première visite de la session fait un parcours de réconciliation
+       (fichiers ajoutés logiciel fermé), les suivantes ne touchent plus
+       le disque tant que rien n'a bougé ;
+    2. tant que la page est affichée, `library:changes-pending` relance un
+       scan ciblé si la bibliothèque concernée appartient à CETTE
+       catégorie (anti-rafale 400 ms) ;
+    3. le bouton « Scanner » est remonté dans l'en-tête : un seul bouton
+       pour toute la catégorie (`force = true`), les bibliothèques sont
+       traitées une par une côté backend. Les barres de progression
+       individuelles restent dans la section « Bibliothèques » en bas.
+*/
 export function CategoryPage() {
   const { key } = useParams<{ key: string }>();
   const navigate = useNavigate();
+
   // FONCTIONNALITÉ : masque le fond statique de CETTE page quand le fond
-  // animé global est actif, plutôt que de compter sur l'empilement
-  // z-index (voir le hook pour le pourquoi).
+  // animé global est actif, plutôt que de compter sur l'empilement z-index.
   const animatedBackdropActive = useAnimatedBackdropActive();
   const hideCategoryBackdrop = useCategoryBackdropHidden();
+
   const [category, setCategory] = useState<Category | null | undefined>(undefined);
   const [titles, setTitles] = useState<TitleSummary[] | null>(null);
+
   // Notes personnelles et watchlist du profil actif, en une requête pour toute la grille.
   const userStates = useTitleUserStates(titles ? titles.map((t) => t.id) : null);
-  // Statut de visionnage automatique (À voir / En cours / Vu), recalculé à chaque lecture.
+  // Statut de visionnage automatique (À voir / En cours / Vu).
   const watchStates = useTitleWatchStates(titles ? titles.map((t) => t.id) : null);
+
   const [libraries, setLibraries] = useState<Library[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<TitleSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
+
   const [rouletteOpen, setRouletteOpen] = useState(false);
-  // Filtres de recherche de la catégorie (mêmes critères que la recherche
-  // globale : genre, année, acteur, réalisateur, saga, résolution, codec,
-  // langue). `filteredIds` = null tant qu'aucun filtre n'est actif.
+
+  // 0.8.1 (patch 60) : bouton « Scanner » de l'en-tête. L'état ne couvre que
+  // l'appel IPC (la commande rend la main immédiatement) ; le suivi réel du
+  // travail est assuré par les `ScanProgressBar` de la section Bibliothèques.
+  const [scanning, setScanning] = useState(false);
+
+  // Filtres de recherche de la catégorie. `filteredIds` = null tant qu'aucun
+  // filtre n'est actif.
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [filters, setFilters] = useState<TitleSearchQuery>(() => emptyQuery());
   const [filteredIds, setFilteredIds] = useState<Set<number> | null>(null);
   const facets = useFacetCounts(category ? [category.key] : [], filtersOpen && !!category);
   const activeFilters = countActiveFilters(filters);
   const filtersActive = isQueryActive(filters);
+
   const { play } = usePlayer();
 
   const refresh = useCallback(() => {
@@ -126,6 +141,42 @@ export function CategoryPage() {
     setFiltersOpen(false);
   }, [key]);
 
+  const categoryId = category?.id;
+
+  // 0.8.1 (patch 60) — DÉCLENCHEMENT À L'OUVERTURE de la catégorie.
+  // Première visite de la session : parcours de réconciliation pour
+  // rattraper les fichiers ajoutés pendant que le logiciel était fermé.
+  // Visites suivantes : le backend ne fait RIEN tant que le watcher n'a
+  // signalé aucune nouveauté — aucun accès disque inutile.
+  useEffect(() => {
+    if (categoryId === undefined) return;
+    void libraryApi.scanCategoryPending(categoryId, false).catch(() => {});
+  }, [categoryId]);
+
+  // 0.8.1 (patch 60) — tant que la page est AFFICHÉE, les nouveautés
+  // signalées par le watcher déclenchent un scan ciblé. Une bibliothèque
+  // d'une autre catégorie ne provoque rien ici : sa page s'en chargera.
+  useEffect(() => {
+    if (categoryId === undefined) return;
+    let timer: number | undefined;
+    const unlisten = listen<{ library_id: number }>("library:changes-pending", (event) => {
+      const belongs = libraries.some(
+        (lib) => lib.id === event.payload.library_id && lib.category_id === categoryId
+      );
+      if (!belongs) return;
+      // Anti-rafale : le watcher peut signaler plusieurs bibliothèques coup
+      // sur coup ; un seul appel suffit, le backend les prend toutes.
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        void libraryApi.scanCategoryPending(categoryId, false).catch(() => {});
+      }, 400);
+    });
+    return () => {
+      window.clearTimeout(timer);
+      unlisten.then((stop) => stop());
+    };
+  }, [categoryId, libraries]);
+
   // Filtres actifs → le moteur de recherche renvoie les Titres de CETTE
   // catégorie qui correspondent ; la grille n'affiche que ceux-là.
   useEffect(() => {
@@ -150,9 +201,8 @@ export function CategoryPage() {
     };
   }, [category, filters, filtersActive]);
 
-  // Le Metadata Service tourne en tâche de fond juste après chaque scan
-  // (voir commands::library::trigger_scan côté Rust) : ces deux événements
-  // suffisent à garder la grille à jour sans action manuelle.
+  // Le Metadata Service tourne en tâche de fond après chaque scan : ces deux
+  // événements suffisent à garder la grille à jour sans action manuelle.
   useEffect(() => {
     const unlistenScan = listen("library:scan-complete", () => refresh());
     const unlistenMatch = listen("library:metadata-matched", () => refresh());
@@ -161,6 +211,20 @@ export function CategoryPage() {
       unlistenMatch.then((stop) => stop());
     };
   }, [refresh]);
+
+  // 0.8.1 (patch 60) — bouton « Scanner » de l'en-tête : force le scan de
+  // TOUTES les bibliothèques de la catégorie, une par une côté backend.
+  const handleScanCategory = async () => {
+    if (categoryId === undefined) return;
+    setScanning(true);
+    try {
+      await libraryApi.scanCategoryPending(categoryId, true);
+    } catch (err) {
+      console.warn("[category] scan impossible :", err);
+    } finally {
+      setScanning(false);
+    }
+  };
 
   const handleDeleteTitle = async () => {
     if (!deleteTarget) return;
@@ -224,6 +288,7 @@ export function CategoryPage() {
   if (category === undefined) {
     return <p>Chargement…</p>;
   }
+
   if (category === null) {
     return (
       <EmptyState
@@ -235,10 +300,8 @@ export function CategoryPage() {
 
   const categoryLibraries = libraries.filter((lib) => lib.category_id === category.id);
 
-  // Fond d'écran de page : bannière de la catégorie si elle existe
-  // (personnalisée ou automatique), sinon repli sur l'affiche du premier
-  // titre pour que la page ne reste pas nue. Retirez le `?? …` si vous
-  // préférez un fond uniquement quand une bannière existe.
+  // Fond d'écran de page : bannière de la catégorie si elle existe, sinon
+  // repli sur l'affiche du premier titre pour que la page ne reste pas nue.
   const wallpaper =
     assetUrl(category.banner) ??
     assetUrl(titles && titles.length > 0 ? titles[0].poster : undefined);
@@ -249,13 +312,14 @@ export function CategoryPage() {
     await categoryApi.setBanner(category.id, sourcePath);
     refresh();
   };
+
   const handleResetWallpaper = async () => {
     await categoryApi.setBanner(category.id, null);
     refresh();
   };
 
   /** Roulette (Étape 8) : « Lecture » — film : lecture directe ; série :
-   * ouvre la page du Titre pour choisir saison/épisode. */
+      ouvre la page du Titre pour choisir saison/épisode. */
   const handleRoulettePlay = async (title: TitleSummary) => {
     setRouletteOpen(false);
     try {
@@ -271,13 +335,11 @@ export function CategoryPage() {
     navigate(`/category/${category.key}/title/${title.id}`);
   };
 
-    return (
+  return (
     <div className="avm-category-page">
-      {/* 0.5.4 — fond de page en couche FIXE plein-fenêtre : couvre TOUTE
-          la fenêtre (derrière sidebar/barre du haut) et passe DERRIÈRE le
-          contenu (z-index 0 vs 1) — indispensable au thème Transparent.
-          FONCTIONNALITÉ : masqué quand le fond animé est actif, pour
-          qu'il ne reste jamais visible par-dessus. */}
+      {/* 0.5.4 — fond de page en couche FIXE plein-fenêtre : couvre TOUTE la
+          fenêtre et passe DERRIÈRE le contenu. Masqué quand le fond animé
+          global est actif. */}
       {wallpaper && !animatedBackdropActive && !hideCategoryBackdrop && (
         <div
           aria-hidden="true"
@@ -303,10 +365,7 @@ export function CategoryPage() {
           />
         </div>
       )}
-      {/* FONCTIONNALITÉ : zIndex 1 → 3, pour laisser le fond animé global
-          (z-index 1 quand actif, voir styles/global.css) passer par-dessus
-          le fond statique de CETTE page (ci-dessus, resté à 0) sans jamais
-          couvrir ce contenu. */}
+
       <div className="avm-category-page__content" style={{ position: "relative", zIndex: 3 }}>
         <ModernPageHeader
           icon={categoryIcon(category.key, 26)}
@@ -372,6 +431,20 @@ export function CategoryPage() {
                 </div>
               ) : (
                 <div style={{ display: "flex", gap: 8 }}>
+                  {/* 0.8.1 (patch 60) : bouton manuel REMONTÉ depuis la
+                      section « Bibliothèques » du bas. Un seul bouton pour
+                      toute la catégorie ; le backend enchaîne ses
+                      bibliothèques une par une. */}
+                  {categoryLibraries.length > 0 && (
+                    <Button
+                      variant="secondary"
+                      onClick={() => void handleScanCategory()}
+                      disabled={scanning}
+                    >
+                      <RefreshCw size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
+                      {scanning ? "Scan…" : "Scanner"}
+                    </Button>
+                  )}
                   {titles !== null && titles.length > 0 && (
                     <Button variant="secondary" onClick={toggleSelectionMode}>
                       <CheckSquare size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
@@ -387,13 +460,16 @@ export function CategoryPage() {
             </div>
           }
         />
+
         {bulkError && <p className="avm-settings-error">{bulkError}</p>}
+
         {titles !== null && titles.length === 0 && (
           <EmptyState
             title="Aucun titre pour l'instant"
             description="Ajoutez une bibliothèque et lancez un scan pour commencer à remplir cette catégorie."
           />
         )}
+
         {titles !== null && titles.length > 0 && (
           <div className={`avm-filtered-layout${filtersOpen ? " avm-filtered-layout--open" : ""}`}>
             {filtersOpen && (
@@ -429,36 +505,37 @@ export function CategoryPage() {
                   description="Retirez un filtre ou réinitialisez-les pour revoir toute la catégorie."
                 />
               )}
-          <div className="avm-category-grid avm-category-grid--posters">
-            {(visibleTitles ?? titles).map((title) => (
-              <Card
-                key={title.id}
-                title={title.name}
-                subtitle={title.year ? String(title.year) : undefined}
-                image={assetUrl(title.poster)}
-                onClick={
-                  selectionMode ? undefined : () => navigate(`/category/${category.key}/title/${title.id}`)
-                }
-                selectable={selectionMode}
-                selected={selectedIds.has(title.id)}
-                onToggleSelect={() => toggleSelected(title.id)}
-                onDelete={
-                  selectionMode
-                    ? undefined
-                    : () => {
-                        setDeleteError(null);
-                        setDeleteTarget(title);
-                      }
-                }
-                deleteLabel={`Supprimer « ${title.name} »`}
-              >
-                <TitleUserBadges state={userStates[title.id]} watch={watchStates[title.id]} />
-              </Card>
-            ))}
-          </div>
+              <div className="avm-category-grid avm-category-grid--posters">
+                {(visibleTitles ?? titles).map((title) => (
+                  <Card
+                    key={title.id}
+                    title={title.name}
+                    subtitle={title.year ? String(title.year) : undefined}
+                    image={assetUrl(title.poster)}
+                    onClick={
+                      selectionMode ? undefined : () => navigate(`/category/${category.key}/title/${title.id}`)
+                    }
+                    selectable={selectionMode}
+                    selected={selectedIds.has(title.id)}
+                    onToggleSelect={() => toggleSelected(title.id)}
+                    onDelete={
+                      selectionMode
+                        ? undefined
+                        : () => {
+                            setDeleteError(null);
+                            setDeleteTarget(title);
+                          }
+                    }
+                    deleteLabel={`Supprimer « ${title.name} »`}
+                  >
+                    <TitleUserBadges state={userStates[title.id]} watch={watchStates[title.id]} />
+                  </Card>
+                ))}
+              </div>
             </div>
           </div>
         )}
+
         {categoryLibraries.length > 0 && (
           <section className="avm-category-libraries">
             <h2>Bibliothèques</h2>
@@ -467,14 +544,11 @@ export function CategoryPage() {
                 <li key={lib.id} className="avm-media-list__item">
                   <span>{lib.name}</span>
                   <div className="avm-media-list__badges">
-                    {/* Étape 6d : barre de progression du scan (invisible au
-                        repos, apparaît pendant scan → appariement → vignettes
-                        et disparaît au signal "done"). */}
+                    {/* Barre de progression du scan (invisible au repos,
+                        apparaît pendant scan → appariement → vignettes →
+                        sonde, disparaît au signal "done"). Le déclenchement
+                        est désormais en haut de page (patch 60). */}
                     <ScanProgressBar libraryId={lib.id} />
-                    <Button variant="ghost" onClick={() => libraryApi.scan(lib.id)}>
-                      <RefreshCw size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-                      Scanner
-                    </Button>
                     <Button variant="ghost" onClick={() => navigate(`/libraries/${lib.id}`)}>
                       Gérer
                     </Button>
@@ -484,6 +558,7 @@ export function CategoryPage() {
             </ul>
           </section>
         )}
+
         <Modal
           open={deleteTarget !== null}
           onClose={() => setDeleteTarget(null)}
@@ -507,6 +582,7 @@ export function CategoryPage() {
             </Button>
           </div>
         </Modal>
+
         <Modal
           open={bulkDeleteOpen}
           onClose={() => setBulkDeleteOpen(false)}
@@ -529,12 +605,14 @@ export function CategoryPage() {
             </Button>
           </div>
         </Modal>
+
         <CreateLibraryModal
           open={modalOpen}
           categoryId={category.id}
           onClose={() => setModalOpen(false)}
           onCreated={refresh}
         />
+
         {rouletteOpen && titles !== null && titles.length > 0 && (
           <TitleRoulette
             titles={titles}

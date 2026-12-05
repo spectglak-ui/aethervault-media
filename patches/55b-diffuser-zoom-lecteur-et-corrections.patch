@@ -1,0 +1,407 @@
+diff --git a/apps/desktop/src-tauri/src/commands/segments.rs b/apps/desktop/src-tauri/src/commands/segments.rs
+index 1304c2a..9921f20 100644
+--- a/apps/desktop/src-tauri/src/commands/segments.rs
++++ b/apps/desktop/src-tauri/src/commands/segments.rs
+@@ -180,25 +180,48 @@ pub struct MediaSegmentContext {
+     pub segments: Vec<SegmentRecord>,
+ }
+ 
++/// Épisode rattaché à un fichier média. Un FILM n'en a pas : `episode_id` est NULL, ce
++/// qui doit donner `None` (et non l'erreur « Invalid column type Null »).
++fn episode_id_of(conn: &rusqlite::Connection, media_file_id: i64) -> Result<Option<i64>, String> {
++    use rusqlite::OptionalExtension;
++    conn.query_row(
++        "SELECT episode_id FROM media_files WHERE id = ?1",
++        rusqlite::params![media_file_id],
++        |row| row.get::<_, Option<i64>>(0),
++    )
++    .optional()
++    .map(Option::flatten)
++    .map_err(|e| e.to_string())
++}
++
+ #[tauri::command]
+ pub fn get_media_segment_context(
+     state: State<AppState>,
+     media_file_id: i64,
+ ) -> Result<MediaSegmentContext, String> {
+-    use rusqlite::OptionalExtension;
+     let conn = state.get_conn()?;
+     ensure(&conn)?;
+-        let episode_id: Option<i64> = conn
+-        .query_row(
+-            "SELECT episode_id FROM media_files WHERE id = ?1",
+-            rusqlite::params![media_file_id],
+-            |row| row.get(0),
+-        )
+-        .optional()
+-        .map_err(|e| e.to_string())?;
++    let episode_id = episode_id_of(&conn, media_file_id)?;
+     let segments = match episode_id {
+         Some(id) => segment_repository::list_for_episode(&conn, id).map_err(|e| e.to_string())?,
+         None => Vec::new(),
+     };
+     Ok(MediaSegmentContext { episode_id, segments })
+-}
+\ No newline at end of file
++}
++#[cfg(test)]
++mod tests {
++    use super::episode_id_of;
++
++    #[test]
++    fn movies_have_no_episode_instead_of_failing() {
++        let conn = rusqlite::Connection::open_in_memory().unwrap();
++        conn.execute_batch(
++            "CREATE TABLE media_files (id INTEGER PRIMARY KEY, episode_id INTEGER);
++             INSERT INTO media_files (id, episode_id) VALUES (1, NULL), (2, 42);",
++        )
++        .unwrap();
++        assert_eq!(episode_id_of(&conn, 1), Ok(None), "film : pas d'épisode");
++        assert_eq!(episode_id_of(&conn, 2), Ok(Some(42)));
++        assert_eq!(episode_id_of(&conn, 99), Ok(None), "fichier inconnu");
++    }
++}
+diff --git a/apps/desktop/src-tauri/src/db/repositories/playback_repository.rs b/apps/desktop/src-tauri/src/db/repositories/playback_repository.rs
+index 7cbfe5e..12a87c1 100644
+--- a/apps/desktop/src-tauri/src/db/repositories/playback_repository.rs
++++ b/apps/desktop/src-tauri/src/db/repositories/playback_repository.rs
+@@ -292,24 +292,58 @@ pub fn similar_titles(
+     limit: i64,
+ ) -> rusqlite::Result<Vec<(i64, i64, String, String, Option<String>, Option<i64>, i64)>> {
+     let mut stmt = conn.prepare(
+-        "SELECT t.id, t.category_id, t.kind, t.name, t.poster_path, t.year,
+-                (SELECT COUNT(*) FROM title_genres a
+-                   JOIN title_genres b ON a.genre_id = b.genre_id
+-                 WHERE a.title_id = t.id AND b.title_id = ?1) * 3
+-              + (SELECT COUNT(*) FROM title_credits a
+-                   JOIN title_credits b ON a.person_id = b.person_id
+-                 WHERE a.title_id = t.id AND b.title_id = ?1) * 2
+-              + (SELECT COUNT(*) FROM title_studios a
+-                   JOIN title_studios b ON a.studio_id = b.studio_id
+-                 WHERE a.title_id = t.id AND b.title_id = ?1) AS score
+-         FROM titles t
+-         WHERE t.id != ?1
+-         HAVING score > 0
+-         ORDER BY score DESC, t.rating DESC NULLS LAST
++        // `HAVING` sans `GROUP BY` est refusé par SQLite ≥ 3.39 (« HAVING clause on a
++        // non-aggregate query ») : le score est calculé dans une sous-requête, puis filtré.
++        "SELECT id, category_id, kind, name, poster_path, year, score FROM (
++           SELECT t.id AS id, t.category_id AS category_id, t.kind AS kind, t.name AS name,
++                  t.poster_path AS poster_path, t.year AS year, t.rating AS rating,
++                  (SELECT COUNT(*) FROM title_genres a
++                     JOIN title_genres b ON a.genre_id = b.genre_id
++                   WHERE a.title_id = t.id AND b.title_id = ?1) * 3
++                + (SELECT COUNT(*) FROM title_credits a
++                     JOIN title_credits b ON a.person_id = b.person_id
++                   WHERE a.title_id = t.id AND b.title_id = ?1) * 2
++                + (SELECT COUNT(*) FROM title_studios a
++                     JOIN title_studios b ON a.studio_id = b.studio_id
++                   WHERE a.title_id = t.id AND b.title_id = ?1) AS score
++           FROM titles t
++           WHERE t.id != ?1
++         )
++         WHERE score > 0
++         ORDER BY score DESC, rating DESC NULLS LAST
+          LIMIT ?2",
+     )?;
+     let rows = stmt.query_map(rusqlite::params![title_id, limit], |row| {
+         Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?))
+     })?;
+     rows.collect()
+-}
+\ No newline at end of file
++}
++#[cfg(test)]
++mod similar_titles_tests {
++    use super::*;
++
++    #[test]
++    fn similar_titles_do_not_use_having_without_group_by() {
++        let conn = Connection::open_in_memory().unwrap();
++        conn.execute_batch(
++            "CREATE TABLE titles (id INTEGER PRIMARY KEY, category_id INTEGER, kind TEXT, name TEXT,
++                                  poster_path TEXT, year INTEGER, rating REAL);
++             CREATE TABLE title_genres (title_id INTEGER, genre_id INTEGER);
++             CREATE TABLE title_credits (title_id INTEGER, person_id INTEGER);
++             CREATE TABLE title_studios (title_id INTEGER, studio_id INTEGER);
++             INSERT INTO titles VALUES (1,1,'movie','Dune',NULL,2021,8.0),
++                                       (2,1,'movie','Blade Runner 2049',NULL,2017,8.1),
++                                       (3,1,'movie','Cuisine',NULL,2019,6.0),
++                                       (4,1,'movie','Arrival',NULL,2016,NULL);
++             INSERT INTO title_genres VALUES (1,10),(2,10),(4,10),(3,99);
++             INSERT INTO title_credits VALUES (1,5),(4,5);",
++        )
++        .unwrap();
++        let rows = similar_titles(&conn, 1, 10).expect("la requête ne doit plus échouer");
++        let ids: Vec<i64> = rows.iter().map(|r| r.0).collect();
++        // Arrival : 1 genre commun (3) + 1 crédit commun (2) = 5 ; Blade Runner : 3 ; Cuisine : 0 (exclu)
++        assert_eq!(ids, vec![4, 2]);
++        assert_eq!(rows[0].6, 5);
++        assert!(similar_titles(&conn, 1, 1).unwrap().len() == 1, "la limite est respectée");
++    }
++}
+diff --git a/apps/desktop/src-tauri/src/diffuser/mod.rs b/apps/desktop/src-tauri/src/diffuser/mod.rs
+index 83cda50..006e387 100644
+--- a/apps/desktop/src-tauri/src/diffuser/mod.rs
++++ b/apps/desktop/src-tauri/src/diffuser/mod.rs
+@@ -93,11 +93,14 @@ fn info_of(running: &Running) -> DiffuserInfo {
+     }
+ }
+ 
+-/// Repère dans le code de l'interface (côté React) la prise en charge de Diffuser.
+-const FRONTEND_MARKER: &[u8] = b"data-diffuser";
+-
+-pub(crate) fn contains_marker(bytes: &[u8]) -> bool {
+-    bytes.windows(FRONTEND_MARKER.len()).any(|w| w == FRONTEND_MARKER)
++/// Repères, dans le code de l'interface (côté React), de chaque morceau qui dépend de
++/// Diffuser : ils doivent TOUS se retrouver dans l'interface embarquée.
++/// - `data-diffuser` : écran de connexion contourné sur la télé (patch 54) ;
++/// - `__DIFFUSER_PLAYER__` : surface vidéo du lecteur web (patch 55).
++const FRONTEND_MARKERS: &[&[u8]] = &[b"data-diffuser", b"__DIFFUSER_PLAYER__"];
++
++pub(crate) fn contains_marker(bytes: &[u8], marker: &[u8]) -> bool {
++    !marker.is_empty() && bytes.windows(marker.len()).any(|w| w == marker)
+ }
+ 
+ /// Vérifie que l'interface EMBARQUÉE contient la prise en charge de Diffuser.
+@@ -114,12 +117,16 @@ fn frontend_supports_diffuser(app: &AppHandle) -> Option<bool> {
+     if scripts.is_empty() {
+         return None;
+     }
+-    Some(scripts.into_iter().any(|path| {
+-        resolver
+-            .get(path)
+-            .map(|asset| contains_marker(&asset.bytes))
+-            .unwrap_or(false)
+-    }))
++    let mut missing: Vec<&[u8]> = FRONTEND_MARKERS.to_vec();
++    for path in scripts {
++        if let Some(asset) = resolver.get(path) {
++            missing.retain(|marker| !contains_marker(&asset.bytes, marker));
++        }
++        if missing.is_empty() {
++            return Some(true);
++        }
++    }
++    Some(false)
+ }
+ 
+ fn load_sessions(app: &AppHandle) -> Vec<auth::Session> {
+@@ -420,10 +427,16 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn marker_is_found_only_in_up_to_date_bundles() {
+-        assert!(contains_marker(b"...document.documentElement.getAttribute(\"data-diffuser\")==="));
+-        assert!(!contains_marker(b"...getLoginState().then(setLoginState)..."));
+-        assert!(!contains_marker(b""));
++    fn markers_are_found_only_in_up_to_date_bundles() {
++        let login = b"...document.documentElement.getAttribute(\"data-diffuser\")===";
++        let player = b"...window.__DIFFUSER_PLAYER__??null...";
++        assert!(contains_marker(login, FRONTEND_MARKERS[0]));
++        assert!(contains_marker(player, FRONTEND_MARKERS[1]));
++        // une interface du patch 54 (sans surface vidéo web) ne contient pas le 2e repère
++        assert!(!contains_marker(login, FRONTEND_MARKERS[1]));
++        assert!(!contains_marker(b"...getLoginState().then(setLoginState)...", FRONTEND_MARKERS[0]));
++        assert!(!contains_marker(b"", FRONTEND_MARKERS[0]));
++        assert!(!contains_marker(login, b""));
+     }
+ 
+     #[test]
+diff --git a/apps/desktop/src-tauri/src/diffuser/player.js b/apps/desktop/src-tauri/src/diffuser/player.js
+index dd9f537..26911ad 100644
+--- a/apps/desktop/src-tauri/src/diffuser/player.js
++++ b/apps/desktop/src-tauri/src/diffuser/player.js
+@@ -18,6 +18,10 @@
+ 
+   var wantPlay = false;
+   var hasSource = false;
++  var isVideoFile = false;
++  var warnedAudio = false;
++  var warnedVideo = false;
++  var VIDEO_EXT = /\.(mp4|m4v|mkv|webm|mov|avi|ts|m2ts|mts|mpg|mpeg|ogv)$/i;
+   var pendingSeek = null;
+   var lastTick = 0;
+   var lastBuffered = 0;
+@@ -106,6 +110,9 @@
+   function unload() {
+     wantPlay = false;
+     hasSource = false;
++    isVideoFile = false;
++    warnedAudio = false;
++    warnedVideo = false;
+     pendingSeek = null;
+     lastBuffered = 0;
+     try { video.pause(); } catch (e) { /* rien */ }
+@@ -117,11 +124,35 @@
+     unload();
+     hasSource = true;
+     wantPlay = true;
++    isVideoFile = VIDEO_EXT.test(path);
+     video.src = D.mediaUrl(path);
+     try { video.load(); } catch (e) { /* rien */ }
+     tryPlay();
++    // Une vidéo démarrée sans surface d'affichage = interface du PC antérieure à ce lecteur
++    // (build non reconstruit) : on le dit au lieu de laisser un écran noir.
++    var started = video.src;
++    window.setTimeout(function () {
++      if (hasSource && isVideoFile && video.src === started && !video.parentNode && D.stale) D.stale();
++    }, 2500);
+   }
+ 
++  // Diagnostic : le navigateur ouvre le fichier mais n'en décode qu'une partie
++  // (typiquement audio AC3 / DTS, ou vidéo H.265 sans décodeur) → on explique.
++  window.setInterval(function () {
++    if (!hasSource || video.paused || video.currentTime < 2) return;
++    if (!warnedAudio && !video.muted && video.volume > 0 &&
++        typeof video.webkitAudioDecodedByteCount === "number" && video.webkitAudioDecodedByteCount === 0) {
++      warnedAudio = true;
++      D.notice("Pas de son : ce navigateur ne sait pas décoder la piste audio de ce fichier (AC3, DTS…). " +
++        "Le transcodage audio arrive dans une prochaine version.");
++    }
++    if (!warnedVideo && isVideoFile && video.readyState >= 2 && video.videoWidth === 0) {
++      warnedVideo = true;
++      emit({ error: "Ce navigateur ne sait pas décoder la vidéo de ce fichier (H.265 ?). " +
++        "Le transcodage arrive dans une prochaine version.", playing: false });
++    }
++  }, 1500);
++
+   function seekTo(seconds) {
+     var target = Math.max(0, Number(seconds) || 0);
+     if (video.readyState === 0) { pendingSeek = target; return; }
+diff --git a/apps/desktop/src-tauri/src/diffuser/shim.js b/apps/desktop/src-tauri/src/diffuser/shim.js
+index 71e3b81..27d1975 100644
+--- a/apps/desktop/src-tauri/src/diffuser/shim.js
++++ b/apps/desktop/src-tauri/src/diffuser/shim.js
+@@ -73,6 +73,25 @@
+     (document.body || document.documentElement).appendChild(box);
+   }
+ 
++  /* Message court, en bas à gauche, qui disparaît seul (ex. « pas de son dans ce fichier »). */
++  var noticeTimer = 0;
++  function showNotice(text, ms) {
++    var box = document.getElementById("avm-diffuser-notice");
++    if (!box) {
++      box = document.createElement("div");
++      box.id = "avm-diffuser-notice";
++      box.setAttribute("role", "status");
++      box.style.cssText = "position:fixed;left:24px;bottom:96px;max-width:min(560px,80vw);z-index:2147483646;" +
++        "background:rgba(18,20,29,.96);color:#eef0f7;border:1px solid #7c5cff;border-radius:12px;" +
++        "padding:12px 16px;font:15px/1.45 system-ui,sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.5)";
++      (document.body || document.documentElement).appendChild(box);
++    }
++    box.textContent = text;
++    box.style.display = "block";
++    window.clearTimeout(noticeTimer);
++    noticeTimer = window.setTimeout(function () { box.style.display = "none"; }, ms || 9000);
++  }
++
+   /* --- Commandes du logiciel (liste blanche côté PC) -------------------------- */
+   function post(cmd, args) {
+     return fetch("/_diffuser/invoke/" + encodeURIComponent(cmd), {
+@@ -168,6 +187,8 @@
+   var handlers = [];
+   window.__DIFFUSER__ = {
+     emit: dispatchEvent,
++    notice: showNotice,
++    stale: showStaleNotice,
+     mediaUrl: function (path) { return "/_diffuser/media?p=" + encodeURIComponent(path); },
+     // Un module enregistre une fonction (cmd, args) → Promise | undefined : si elle
+     // renvoie une Promise, la commande est traitée localement (sans passer par le PC).
+diff --git a/apps/desktop/src-tauri/src/diffuser/tvnav.js b/apps/desktop/src-tauri/src/diffuser/tvnav.js
+index fbd1973..3bb9016 100644
+--- a/apps/desktop/src-tauri/src/diffuser/tvnav.js
++++ b/apps/desktop/src-tauri/src/diffuser/tvnav.js
+@@ -18,21 +18,23 @@
+     return 0;
+   }
+   function autoScale() {
+-    // Le logiciel est dessiné pour une fenêtre d'environ 1280 px : sur un grand écran de
+-    // télé, on grossit l'ensemble (comme la mise à l'échelle de Windows).
++    // Le logiciel est dessiné pour une fenêtre d'environ 1280 × 780 px : sur un grand écran de
++    // télé, on grossit l'ensemble (comme la mise à l'échelle de Windows) SANS dépasser ce que
++    // la hauteur permet, sinon la barre latérale ne tient plus à l'écran.
+     var w = window.innerWidth || 1280;
+-    return w >= 1700 ? Math.min(2, w / 1280) : 1;
++    var h = window.innerHeight || 780;
++    return w >= 1700 ? Math.max(1, Math.min(2, w / 1280, h / 780)) : 1;
++  }
++  // Hauteur de la fenêtre exprimée dans l'unité zoomée : `--avm-vh` remplace `100vh`, que
++  // Chrome / Edge / Brave multiplient par le zoom (la coquille dépasserait alors de l'écran).
++  function syncViewportHeight() {
++    root.style.setProperty("--avm-vh", Math.round((window.innerHeight || 780) / scale) + "px");
+   }
+   function applyScale(z) {
+     scale = Math.round(Math.min(3, Math.max(0.75, z)) * 100) / 100;
+     root.style.zoom = scale === 1 ? "" : String(scale);
+     root.style.setProperty("--avm-zoom", String(scale));
+-    root.classList.remove("avm-vh-fix");
+-    // Selon le navigateur, `zoom` multiplie aussi les hauteurs en `vh` : la coquille
+-    // dépasserait de l'écran. On le mesure plutôt que de le supposer.
+-    window.requestAnimationFrame(function () {
+-      if (scale !== 1 && root.scrollHeight - window.innerHeight > 4) root.classList.add("avm-vh-fix");
+-    });
++    syncViewportHeight();
+   }
+   function changeScale(delta) {
+     applyScale(scale + delta);
+@@ -46,7 +48,16 @@
+     ".avm-tvfocus{outline:3px solid #00c2ff!important;outline-offset:3px!important;" +
+     "box-shadow:0 0 0 8px rgba(0,194,255,.25)!important}" +
+     "html[data-diffuser] :focus{outline:none}" +
+-    "html.avm-vh-fix .avm-shell{height:calc(100vh / var(--avm-zoom,1))!important}";
++    // Règles de l'application écrites avec `100vh` : réécrites avec la hauteur zoomée.
++    "html[data-diffuser] .avm-shell{height:var(--avm-vh)!important}" +
++    "html[data-diffuser] .avm-reading-book,html[data-diffuser] .avm-detached-player-placeholder," +
++    "html[data-diffuser] .avm-detached-player{height:var(--avm-vh)!important}" +
++    "html[data-diffuser] .afy-shell{min-height:var(--avm-vh)!important}" +
++    "html[data-diffuser] .afy-main{max-height:var(--avm-vh)!important}" +
++    "html[data-diffuser] .avm-topbar__filters-panel{max-height:calc(var(--avm-vh) - 100px)!important}" +
++    "html[data-diffuser] .avm-filtered-layout__filters{max-height:calc(var(--avm-vh) - 140px)!important}" +
++    "html[data-diffuser] .avm-mh-rail{max-height:calc(var(--avm-vh) - 92px)!important}" +
++    "html[data-diffuser] .afq__panel{max-height:calc(var(--avm-vh) - 64px)!important}";
+   (doc.head || root).appendChild(style);
+ 
+   var focused = null;
+@@ -288,5 +299,7 @@
+   }, true);
+ 
+   initScale();
+-  window.addEventListener("resize", function () { if (!storedScale()) applyScale(autoScale()); });
++  window.addEventListener("resize", function () {
++    if (storedScale()) syncViewportHeight(); else applyScale(autoScale());
++  });
+ })();
+diff --git a/apps/desktop/src/features/player/api.ts b/apps/desktop/src/features/player/api.ts
+index ea19f08..8694810 100644
+--- a/apps/desktop/src/features/player/api.ts
++++ b/apps/desktop/src/features/player/api.ts
+@@ -56,15 +56,25 @@ export const playerApi = {
+       "get_playback_progress",
+       { mediaFileId }
+     ),
++  // Les paramètres Rust s'appellent `position_seconds` / `duration_seconds` : côté JS,
++  // Tauri attend donc `positionSeconds` / `durationSeconds`.
+   saveProgress: (mediaFileId: number, position: number, duration: number) =>
+-    invoke<void>("save_playback_progress", { mediaFileId, position, duration }),
++    invoke<void>("save_playback_progress", {
++      mediaFileId,
++      positionSeconds: position,
++      durationSeconds: duration,
++    }),
+   getPrivateProgress: (mediaFileId: number) =>
+     invoke<{ position_seconds: number; duration_seconds: number } | null>(
+       "get_private_playback_progress",
+       { mediaFileId }
+     ),
+   savePrivateProgress: (mediaFileId: number, position: number, duration: number) =>
+-    invoke<void>("save_private_playback_progress", { mediaFileId, position, duration }),
++    invoke<void>("save_private_playback_progress", {
++      mediaFileId,
++      positionSeconds: position,
++      durationSeconds: duration,
++    }),
+   attachSurface: (channel: Channel<ArrayBuffer | number[]>, width: number, height: number) =>
+     invoke<void>("player_attach_surface", { channel, width, height }),
+   ackFrame: () => invoke<void>("player_ack_frame"),

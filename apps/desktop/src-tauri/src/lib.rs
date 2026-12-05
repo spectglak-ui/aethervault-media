@@ -7,6 +7,7 @@
 //! `domain/` et `services/`, sans modifier la structure de ce point d'entrée.
 mod commands;
 mod db;
+mod diffuser;
 mod domain;
 mod remote;
 mod security;
@@ -75,6 +76,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         // 0.8.x — télécommande mobile : manager du serveur local (axum + WS).
         .manage(remote::RemoteManager::default())
+        // 0.8.x — Diffuser : manager du serveur web (interface vers télé / navigateur).
+        .manage(diffuser::DiffuserManager::default())
         .setup(|app| {
             let handle = app.handle().clone();
             // Répertoire de données de l'application (ex. %APPDATA%\com.aethervault.media
@@ -128,12 +131,22 @@ pub fn run() {
                     let _ = window.center();
                 }
             }
-            let scanning_libraries = std::sync::Arc::new(std::sync::Mutex::new(
+                        let scanning_libraries = std::sync::Arc::new(std::sync::Mutex::new(
                 std::collections::HashSet::new(),
             ));
-            let watcher =
-                services::watcher::start(pool.clone(), handle.clone(), scanning_libraries.clone())
-                    .expect("impossible de démarrer la surveillance des dossiers (Filesystem Watcher)");
+            // 0.8.1 (patch 60) : registre des nouveautés en attente, partagé
+            // entre le watcher (qui MARQUE) et les pages de catégorie (qui
+            // DÉCLENCHENT). Plus aucun scan global au démarrage : les
+            // fichiers ajoutés logiciel fermé sont rattrapés à la première
+            // ouverture de la catégorie concernée dans la session.
+            let scan_activity = services::auto_scan::new_activity();
+            let watcher = services::watcher::start(
+                pool.clone(),
+                handle.clone(),
+                scanning_libraries.clone(),
+                scan_activity.clone(),
+            )
+            .expect("impossible de démarrer la surveillance des dossiers (Filesystem Watcher)");
             // Playback Engine Bridge (Étape 3b) : démarré une fois pour
             // toute la durée de vie de l'application, indépendamment de
             // toute fenêtre — voir `services::playback_engine`.
@@ -155,6 +168,7 @@ pub fn run() {
                 data_dir: data_dir.to_string_lossy().to_string(),
                 watcher,
                 scanning_libraries,
+                scan_activity,
                 playback_engine,
                 metadata_service,
                 // Étape 6c-ii : plus d'admin auto-activé au démarrage — le frontend
@@ -194,6 +208,8 @@ pub fn run() {
                     log::info!("[vaulttube] auto-sync démarré au lancement");
                 }
             }
+            // 0.8.x — Diffuser : démarrage automatique si l'option est cochée.
+            diffuser::autostart_if_enabled(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -340,6 +356,11 @@ pub fn run() {
             commands::reading::reading_reset_all_progress,
             commands::library::list_libraries,
             commands::library::generate_episode_thumbnails,
+			commands::library::list_libraries,
+            commands::library::generate_episode_thumbnails,
+            commands::library::fetch_season_stills,
+			commands::library::scan_category_pending,
+            commands::library::create_library,
             commands::library::create_library,
             commands::library::delete_library,
             commands::library::list_library_folders,
@@ -460,6 +481,18 @@ pub fn run() {
             // 0.8.x — télécommande mobile (serveur local + appairage QR).
             remote::remote_network_check,
             remote::remote_fix_network,
+            // 0.8.x — Diffuser (interface du logiciel sur télé / navigateur web).
+            diffuser::diffuser_start,
+            diffuser::diffuser_stop,
+            diffuser::diffuser_status,
+            diffuser::diffuser_new_code,
+            diffuser::diffuser_list_devices,
+            diffuser::diffuser_disconnect_device,
+            diffuser::diffuser_get_autostart,
+            diffuser::diffuser_set_autostart,
+            diffuser::diffuser_sync_prefs,
+            diffuser::diffuser_ffmpeg_status,
+            diffuser::diffuser_ffmpeg_install,
             remote::remote_start,
             remote::remote_stop,
             remote::remote_status,

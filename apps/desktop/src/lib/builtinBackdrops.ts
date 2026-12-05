@@ -22,6 +22,8 @@ export const BUILTIN_IMAGES: readonly BuiltinBackdrop[] = [
 
 export const BUILTIN_VIDEOS: readonly BuiltinBackdrop[] = [
   { id: "ciel-carres", label: "Ciel de carrés", src: "backdrops/ciel-carres.mp4" },
+  { id: "gladend", label: "Gladend", src: "backdrops/gladend.mp4" },
+  { id: "wallflaw", label: "Wallflaw", src: "backdrops/wallflaw.mp4" },
 ];
 
 const IMAGE_KEY = "avm-builtin-backdrop-image";

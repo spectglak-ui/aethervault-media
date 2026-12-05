@@ -20,8 +20,23 @@
 //! requête attendait son timeout puis échouait ; en VPN (tunnel IPv4)
 //! tout passait. Forcer IPv4 au niveau du résolveur règle le problème
 //! sans toucher au reste de la pile.
+//!
+//! 0.8.1 (patch 62) : VIGNETTES D'ÉPISODES EN LIGNE. L'appel saison
+//! (`/tv/{id}/season/{n}`) renvoie TOUS les épisodes avec leur `still_path`
+//! — une requête HTTP par saison au lieu d'une instance mpv par épisode,
+//! et ZÉRO octet lu sur le disque des médias (le HDD externe ne travaille
+//! plus du tout pour les vignettes). Bonus dans la même requête : vrai
+//! titre, synopsis et durée de chaque épisode (`fill_tmdb_details` ne
+//! remplit que ce qui est encore vide).
+//!
+//! Les épisodes que TMDB n'illustre pas (couverture inégale, animes dont
+//! le découpage en saisons diffère du nommage des fichiers, films
+//! compilations) sont laissés au secours local PARESSEUX, déclenché à
+//! l'ouverture de la page de la Saison — jamais en lot au scan.
 
-use crate::db::repositories::{library_repository, settings_repository, title_repository};
+use crate::db::repositories::{
+    episode_repository, library_repository, settings_repository, title_repository,
+};
 use crate::db::DbPool;
 use serde::{Deserialize, Serialize};
 use std::io::Read;
@@ -502,6 +517,7 @@ impl TmdbClient {
             saga,
         })
     }
+
     /// 0.6.0 : crédits d'un titre (12 premiers acteurs) avec photos de
     /// profil téléchargées en local (cache naturel : `download_image`
     /// ignore les fichiers déjà présents).
@@ -536,6 +552,62 @@ impl TmdbClient {
                     .map(|()| dest.to_string_lossy().to_string())
             });
             out.push(TmdbCreditPerson { person_id: id, name, character, profile_path });
+        }
+        out
+    }
+
+    /// 0.8.1 (patch 62) : TOUS les épisodes d'une Saison en UNE requête
+    /// (`/tv/{id}/season/{n}`). C'est le cœur du gain : une requête HTTP par
+    /// saison au lieu d'une instance mpv par épisode, et zéro octet lu sur
+    /// le disque des médias.
+    ///
+    /// Repli `en-US` UNIQUEMENT si aucun synopsis n'est disponible dans la
+    /// langue du profil (les synopsis d'épisodes sont souvent non traduits) :
+    /// au plus une requête supplémentaire par saison, et les noms déjà
+    /// obtenus en français sont conservés.
+    pub fn fetch_season_episodes(&self, tmdb_id: i64, season_number: i64) -> Vec<TmdbEpisode> {
+        let path = format!("/tv/{tmdb_id}/season/{season_number}");
+        fn parse(v: &serde_json::Value) -> Vec<TmdbEpisode> {
+            let Some(episodes) = v.get("episodes").and_then(|e| e.as_array()) else {
+                return Vec::new();
+            };
+            episodes
+                .iter()
+                .filter_map(|e| {
+                    let episode_number = e.get("episode_number")?.as_i64()?;
+                    let text = |key: &str| -> Option<String> {
+                        e.get(key)
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(String::from)
+                    };
+                    Some(TmdbEpisode {
+                        episode_number,
+                        name: text("name"),
+                        overview: text("overview"),
+                        runtime: e.get("runtime").and_then(|r| r.as_i64()).filter(|r| *r > 0),
+                        still_path: text("still_path"),
+                    })
+                })
+                .collect()
+        }
+        let Some(v) = get_json(&self.url(&path, "", &self.lang)) else {
+            return Vec::new();
+        };
+        let mut out = parse(&v);
+        if !out.is_empty() && self.lang != "en-US" && out.iter().all(|e| e.overview.is_none()) {
+            if let Some(en) = get_json(&self.url(&path, "", "en-US")) {
+                let english: std::collections::HashMap<i64, Option<String>> = parse(&en)
+                    .into_iter()
+                    .map(|e| (e.episode_number, e.overview))
+                    .collect();
+                for local in out.iter_mut() {
+                    if let Some(Some(overview)) = english.get(&local.episode_number) {
+                        local.overview = Some(overview.clone());
+                    }
+                }
+            }
         }
         out
     }
@@ -596,6 +668,7 @@ impl TmdbClient {
         }
         out
     }
+
     /// Bande-annonce officielle (0.3.0) : endpoint TMDB « videos » —
     /// retourne TOUTES les vidéos YouTube disponibles (triées par priorité :
     /// Trailer officiel > Trailer > autres vidéos) — le frontend essaiera
@@ -668,6 +741,27 @@ pub struct TmdbCreditPerson {
     pub name: String,
     pub character: Option<String>,
     pub profile_path: Option<String>,
+}
+
+/// 0.8.1 (patch 62) : taille des images d'épisodes demandées au CDN.
+/// Tailles disponibles pour les « stills » : w92, w185, w300, original.
+/// `w300` (~15-25 Ko) suffit aux miniatures de lignes d'épisodes ; passer à
+/// `original` pour des vignettes plein écran (200 Ko à 2 Mo par image à
+/// télécharger, puis redimensionnement à faire côté client).
+const EPISODE_STILL_SIZE: &str = "w300";
+
+/// 0.8.1 (patch 62) : épisode d'une Saison TMDB. `still_path` est l'image
+/// 16:9 de l'épisode (chemin relatif au CDN images) ; `None` = TMDB n'a pas
+/// d'image pour cet épisode — couverture inégale, surtout sur les animes
+/// dont le découpage en saisons diffère du nommage des fichiers. Ces
+/// épisodes basculent sur le secours local à l'ouverture de la Saison.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TmdbEpisode {
+    pub episode_number: i64,
+    pub name: Option<String>,
+    pub overview: Option<String>,
+    pub runtime: Option<i64>,
+    pub still_path: Option<String>,
 }
 
 /// Passe d'enrichissement TMDB d'une bibliothèque (Étape 7) : tous les
@@ -764,6 +858,192 @@ pub fn enrich_library(app: &AppHandle, pool: &DbPool, data_dir: &str, library_id
     );
 }
 
+/// 0.8.1 (patch 62) : illustre UNE Saison depuis TMDB. `targets` est la
+/// liste `(episode_id, episode_number)` des épisodes encore sans vignette.
+/// Une seule requête HTTP pour toute la saison, puis téléchargement des
+/// images dans `dir` (créé par `download_image`).
+///
+/// Bonus dans la même requête : vrais titre, synopsis et durée des épisodes
+/// (`fill_tmdb_details` ne remplit que ce qui est encore vide — une saisie
+/// utilisateur ou un fournisseur local n'est jamais écrasé).
+///
+/// Partagée par la passe en lot (`enrich_episode_stills`) et par la passe
+/// paresseuse d'une Saison (`commands::library::fetch_season_stills`).
+/// Renvoie `(illustrés, sans image en ligne)`.
+pub fn illustrate_season(
+    conn: &rusqlite::Connection,
+    client: &TmdbClient,
+    dir: &std::path::Path,
+    tmdb_id: i64,
+    season_number: i64,
+    targets: &[(i64, i64)],
+) -> (u32, u32) {
+    let online = client.fetch_season_episodes(tmdb_id, season_number);
+    let mut illustrated = 0u32;
+    let mut missing = 0u32;
+    for &(episode_id, episode_number) in targets {
+        let Some(episode) = online.iter().find(|e| e.episode_number == episode_number) else {
+            missing += 1;
+            continue;
+        };
+        let mut done = false;
+        if let Some(still) = episode.still_path.as_deref() {
+            let dest = dir.join(format!("episode_{episode_id}.jpg"));
+            let url = format!("{IMG_BASE}/{EPISODE_STILL_SIZE}{still}");
+            if download_image(&url, &dest).is_some() {
+                let path = dest.to_string_lossy().to_string();
+                if episode_repository::update_still_path(conn, episode_id, &path).is_ok() {
+                    illustrated += 1;
+                    done = true;
+                }
+            }
+        }
+        let _ = episode_repository::fill_tmdb_details(
+            conn,
+            episode_id,
+            episode.name.as_deref(),
+            episode.overview.as_deref(),
+            episode.runtime.map(|minutes| minutes * 60),
+        );
+        if !done {
+            missing += 1;
+        }
+    }
+    (illustrated, missing)
+}
+
+/// Passe « vignettes d'épisodes en ligne » d'une bibliothèque (0.8.1,
+/// patch 62) : remplace l'extraction mpv locale dans la chaîne de scan.
+/// Aucune lecture du disque des médias — le HDD externe ne travaille plus
+/// du tout pour les vignettes.
+///
+/// Images dans `<data_dir>/thumbnails/episodes_tmdb/`, dossier DISTINCT de
+/// celui de l'extracteur local : `repair_dark_stills` ne touche jamais à une
+/// image venue de TMDB (invariant déjà documenté dans episode_thumbnails).
+///
+/// Best-effort + throttlée, progression `library:scan-progress` phase
+/// "thumbnails" (barre du frontend inchangée). Les épisodes sans image en
+/// ligne sont laissés à la passe paresseuse de la page Saison (option B).
+pub fn enrich_episode_stills(app: &AppHandle, pool: &DbPool, data_dir: &str, library_id: i64) {
+    let Ok(conn) = pool.get() else { return };
+    let settings = load_settings(&conn);
+    if !settings.auto_enrich || settings.api_key.is_empty() {
+        log::info!(
+            "[tmdb] vignettes d'épisodes en ligne sautées (clé absente ou option désactivée)."
+        );
+        return;
+    }
+    let groups = match episode_repository::missing_stills_grouped(&conn, library_id) {
+        Ok(groups) => groups,
+        Err(e) => {
+            log::error!("[tmdb] lecture des épisodes à illustrer impossible : {e}");
+            return;
+        }
+    };
+    if groups.is_empty() {
+        return;
+    }
+    let client = TmdbClient {
+        api_key: settings.api_key,
+        lang: settings.language,
+    };
+    let dir = std::path::Path::new(data_dir)
+        .join("thumbnails")
+        .join("episodes_tmdb");
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        log::error!("[tmdb] impossible de créer {} : {e}", dir.display());
+        return;
+    }
+    let total = groups.len() as u64;
+    log::info!("[tmdb] bibliothèque {library_id} : {total} épisode(s) à illustrer depuis TMDB.");
+    let _ = app.emit(
+        "library:scan-progress",
+        serde_json::json!({
+            "library_id": library_id,
+            "phase": "thumbnails",
+            "processed": 0u64,
+            "total": total,
+            "current": "",
+        }),
+    );
+    let mut processed = 0u64;
+    let mut illustrated = 0u32;
+    let mut missing = 0u32;
+    let mut last_emit: Option<Instant> = None;
+    // La requête SQL est triée par Titre/Saison : une saison = un run
+    // contigu = UNE requête HTTP.
+    let mut index = 0usize;
+    while index < groups.len() {
+        let season_id = groups[index].season_id;
+        let title_id = groups[index].title_id;
+        let season_number = groups[index].season_number;
+        let mut end = index;
+        while end < groups.len() && groups[end].season_id == season_id {
+            end += 1;
+        }
+        let season = &groups[index..end];
+        let now = Instant::now();
+        if last_emit
+            .map(|previous| now.duration_since(previous) >= Duration::from_millis(150))
+            .unwrap_or(true)
+        {
+            last_emit = Some(now);
+            let _ = app.emit(
+                "library:scan-progress",
+                serde_json::json!({
+                    "library_id": library_id,
+                    "phase": "thumbnails",
+                    "processed": processed,
+                    "total": total,
+                    "current": format!("Saison {season_number}"),
+                }),
+            );
+        }
+        let targets: Vec<(i64, i64)> = season
+            .iter()
+            .map(|m| (m.episode_id, m.episode_number))
+            .collect();
+        let usable = match title_repository::get_tmdb_id(&conn, title_id) {
+            Ok(Some((tmdb_id, kind))) if kind != "movie" => Some(tmdb_id),
+            _ => None,
+        };
+        match usable {
+            Some(tmdb_id) => {
+                let (ok, ko) =
+                    illustrate_season(&conn, &client, &dir, tmdb_id, season_number, &targets);
+                illustrated += ok;
+                missing += ko;
+            }
+            None => missing += targets.len() as u32,
+        }
+        processed += targets.len() as u64;
+        index = end;
+        std::thread::sleep(THROTTLE);
+    }
+    let _ = app.emit(
+        "library:scan-progress",
+        serde_json::json!({
+            "library_id": library_id,
+            "phase": "thumbnails",
+            "processed": processed,
+            "total": total,
+            "current": "",
+        }),
+    );
+    log::info!(
+        "[tmdb] bibliothèque {library_id} : {illustrated} vignette(s) récupérée(s), {missing} sans image en ligne (secours à l'ouverture de la saison)."
+    );
+    // Même forme d'événement que l'extracteur local : le frontend ne change pas.
+    let _ = app.emit(
+        "library:episode-thumbnails",
+        serde_json::json!({
+            "library_id": library_id,
+            "generated": illustrated,
+            "failed": missing,
+        }),
+    );
+}
+
 /// Détection rétroactive des sagas (Collections intelligentes) : interroge
 /// TMDB pour chaque film déjà enrichi dont la saga n'a jamais été vérifiée.
 /// Best-effort, throttlée, n'écrit que `saga_*` ; un échec réseau laisse le
@@ -817,7 +1097,8 @@ fn detect_sagas(app: &AppHandle, pool: &DbPool) {
     log::info!("[tmdb] détection des sagas terminée : {found} film(s) rattaché(s) à une saga.");
 }
 
-static SAGA_DETECTION_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SAGA_DETECTION_RUNNING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// Lance la détection des sagas dans un thread dédié (jamais deux en même
 /// temps). Retourne `false` si une détection est déjà en cours.

@@ -131,6 +131,30 @@ export function SeasonEpisodesPage() {
   useEffect(() => {
     refresh();
   }, [refresh]);
+  
+    // 0.8.1 (patch 62, option B) : les vignettes de CETTE saison sont
+  // demandées à l'ouverture de la page — TMDB d'abord (une requête pour
+  // toute la saison, zéro lecture du disque des médias), puis secours local
+  // uniquement pour les épisodes que TMDB n'a pas illustrés. Jamais en lot
+  // au scan : le disque ne travaille que si tu regardes la saison.
+  // La commande est idempotente côté backend : si tous les épisodes ont
+  // déjà une vignette, elle sort sans réseau ni disque.
+  useEffect(() => {
+    if (!seasonId) return;
+    void libraryApi.fetchSeasonStills(Number(seasonId)).catch(() => {});
+  }, [seasonId]);
+
+  // Le backend émet cet événement après la passe TMDB, puis après le
+  // secours local : on recharge la liste pour afficher les images — et les
+  // vrais titres, synopsis et durées d'épisodes — dès qu'ils arrivent.
+  useEffect(() => {
+    const unlisten = listen<{ season_id: number }>("season:stills-updated", (event) => {
+      if (String(event.payload.season_id) === seasonId) refresh();
+    });
+    return () => {
+      unlisten.then((stop) => stop());
+    };
+  }, [seasonId, refresh]);
 
   const season = title?.seasons.find((candidate) => String(candidate.id) === seasonId);
   const seasonLabel = season ? season.name ?? `Saison ${season.season_number}` : "";
