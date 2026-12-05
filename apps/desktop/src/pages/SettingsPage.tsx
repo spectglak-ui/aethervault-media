@@ -2,11 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import type { AppStatus, VaultStatus } from "@aethervault/shared-types";
 import { Button, IconButton, useTheme } from "@aethervault/ui-kit";
 import { AccountSecuritySection } from "../features/profile/AccountSecuritySection";
 import { RemoteControlSection } from "../features/remote/RemoteControlSection";
 import { DiffuserSection } from "../features/diffuser/DiffuserSection";
+import {
+  GITHUB_RELEASES_URL,
+  OFFICIAL_WEBSITE_URL,
+  openUpdateModal,
+  type UpdateCheckResult,
+} from "../features/updater/UpdateModal";
 import {
   AnimatedBackdropLibrarySection,
   HeroTrailerSection,
@@ -858,12 +865,34 @@ function SecuritySection() {
 }
 
 function SystemInfoSection() {
+  const isDiffuser = document.documentElement.getAttribute("data-diffuser") === "1";
   const [state, setState] = useState<DiagnosticsState>({ kind: "loading" });
+  const [checking, setChecking] = useState(false);
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+
   useEffect(() => {
     invoke<AppStatus>("get_app_status")
       .then((status) => setState({ kind: "ready", status }))
       .catch((error) => setState({ kind: "error", message: String(error) }));
   }, []);
+
+  const checkUpdates = async () => {
+    setChecking(true);
+    setUpdateError(null);
+    try {
+      const res = await invoke<UpdateCheckResult>("app_check_update");
+      setUpdateResult(res);
+      if (res.update_available) {
+        openUpdateModal(res);
+      }
+    } catch (err) {
+      setUpdateError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setChecking(false);
+    }
+  };
+
   return (
     <section className="avm-settings-section">
       <h2>Informations système</h2>
@@ -880,6 +909,56 @@ function SystemInfoSection() {
           <dt>Profils enregistrés</dt>
           <dd>{state.status.profile_count}</dd>
         </dl>
+      )}
+      {!isDiffuser && (
+        <div
+          style={{
+            marginTop: 14,
+            paddingTop: 12,
+            borderTop: "1px solid var(--color-border, #2a2e3d)",
+            display: "grid",
+            gap: 8,
+          }}
+        >
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <Button variant="secondary" disabled={checking} onClick={() => void checkUpdates()}>
+              {checking ? "Vérification…" : "Vérifier les mises à jour"}
+            </Button>
+            {updateResult?.update_available && (
+              <Button variant="primary" onClick={() => openUpdateModal(updateResult)}>
+                Mettre à jour ({updateResult.latest_version})
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              onClick={() => void openUrl(updateResult?.release_url ?? GITHUB_RELEASES_URL)}
+            >
+              GitHub Releases
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => void openUrl(updateResult?.website_url ?? OFFICIAL_WEBSITE_URL)}
+            >
+              Site officiel
+            </Button>
+          </div>
+          {updateResult && !updateResult.update_available && (
+            <p className="avm-settings-success" style={{ margin: 0 }}>
+              Vous utilisez la dernière version ({updateResult.current_version}).
+            </p>
+          )}
+          {updateResult?.update_available && (
+            <p className="avm-settings-muted" style={{ margin: 0 }}>
+              Nouvelle version disponible : {updateResult.latest_version} (actuelle :{" "}
+              {updateResult.current_version}).
+            </p>
+          )}
+          {updateError && (
+            <p className="avm-settings-error" role="alert" style={{ margin: 0 }}>
+              {updateError}
+            </p>
+          )}
+        </div>
       )}
     </section>
   );

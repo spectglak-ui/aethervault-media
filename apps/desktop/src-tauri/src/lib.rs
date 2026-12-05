@@ -13,6 +13,7 @@ mod remote;
 mod security;
 mod services;
 mod state;
+mod updater;
 
 use state::AppState;
 use tauri::Manager;
@@ -498,6 +499,9 @@ pub fn run() {
             remote::remote_status,
             remote::remote_get_targets,
             remote::remote_set_target,
+            // 0.8.x — Vérification et installation des mises à jour (GitHub Releases).
+            updater::app_check_update,
+            updater::app_install_update,
         ])
         .run(tauri::generate_context!())
         .expect("erreur lors du lancement d'AetherVault Media");

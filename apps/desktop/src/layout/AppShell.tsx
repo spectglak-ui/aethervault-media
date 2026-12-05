@@ -14,6 +14,7 @@ import { VideoWatchLayout } from "../player/VideoWatchLayout";
 // état lecteur → WS). Rendu nul : purement logique.
 import { RemoteBridge } from "../features/remote/RemoteBridge";
 import { DiffuserBridge } from "../features/diffuser/DiffuserBridge";
+import { UpdateModal } from "../features/updater/UpdateModal";
 import "./layout.css";
 
 export function AppShell() {
@@ -41,6 +42,8 @@ export function AppShell() {
      <RemoteBridge />
       {/* 0.8.x — Diffuser : relaie le thème / les préférences vers la télé. */}
       <DiffuserBridge />
+      {/* 0.8.x — Vérification des mises à jour GitHub Releases. */}
+      <UpdateModal />
       <Sidebar
         collapsed={collapsed}
         canToggle={!isForced}
