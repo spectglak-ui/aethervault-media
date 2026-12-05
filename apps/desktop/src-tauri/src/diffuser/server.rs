@@ -24,8 +24,9 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tauri::ipc::InvokeResponseBody;
-use tauri::Manager;
+use tauri::{AppHandle, Manager};
 use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::mpsc;
 
 use super::auth::{PairError, Session, COOKIE_NAME, SESSION_MAX_AGE_SECS};
 use super::media::{self, MediaError};
@@ -47,6 +48,8 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/_diffuser/logout", post(logout))
         .route("/_diffuser/invoke/{cmd}", post(invoke_cmd))
         .route("/_diffuser/events", get(events_ws))
+        .route("/_diffuser/remote/state", get(remote_state_route))
+        .route("/_diffuser/remote/target", post(remote_target_route))
         .route("/_diffuser/file", get(file))
         .route("/_diffuser/media", get(media_file))
         .route("/_diffuser/play", post(play_route))
@@ -254,6 +257,7 @@ async fn logout(State(shared): State<Arc<Shared>>, headers: HeaderMap) -> Respon
     };
     shared.auth.remove(&session.id);
     super::persist_sessions(&shared);
+    crate::remote::close_diffuser_session_conns(&shared.app, &session.id);
     let mut res = json_response(StatusCode::OK, json!({ "ok": true }));
     res.headers_mut().insert(
         header::SET_COOKIE,
@@ -315,6 +319,17 @@ async fn invoke_cmd(
 
 // ------------------------------------------------------------------ événements
 
+struct ConnGuard {
+    app: AppHandle,
+    conn_id: u64,
+}
+
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        crate::remote::unregister_diffuser_conn(&self.app, self.conn_id);
+    }
+}
+
 async fn events_ws(
     ws: WebSocketUpgrade,
     State(shared): State<Arc<Shared>>,
@@ -324,12 +339,24 @@ async fn events_ws(
         Ok(s) => s,
         Err(r) => return r,
     };
-    ws.on_upgrade(move |socket| ws_loop(socket, shared, session.profile_id))
+    ws.on_upgrade(move |socket| ws_loop(socket, shared, session))
 }
 
-async fn ws_loop(mut socket: WebSocket, shared: Arc<Shared>, profile_id: i64) {
+async fn ws_loop(mut socket: WebSocket, shared: Arc<Shared>, session: Session) {
     let mut rx = shared.events_tx.subscribe();
     let mut stop = shared.stop_tx.subscribe();
+    let (direct_tx, mut direct_rx) = mpsc::unbounded_channel::<String>();
+    let conn_id = crate::remote::register_diffuser_conn(
+        &shared.app,
+        &session.id,
+        &session.name,
+        &session.ip,
+        direct_tx,
+    );
+    let _guard = ConnGuard {
+        app: shared.app.clone(),
+        conn_id,
+    };
     loop {
         if *stop.borrow() {
             break;
@@ -337,14 +364,36 @@ async fn ws_loop(mut socket: WebSocket, shared: Arc<Shared>, profile_id: i64) {
         tokio::select! {
             incoming = socket.recv() => {
                 match incoming {
+                    Some(Ok(Message::Text(text))) => {
+                        if let Ok(value) = serde_json::from_str::<Value>(text.as_str()) {
+                            if value.get("type").and_then(Value::as_str) == Some("remote-state") {
+                                let payload = value.get("payload").cloned().unwrap_or(Value::Null);
+                                crate::remote::handle_diffuser_state(
+                                    &shared.app,
+                                    conn_id,
+                                    &session.id,
+                                    payload,
+                                );
+                            }
+                        }
+                    }
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                     _ => {}
+                }
+            }
+            direct = direct_rx.recv() => {
+                match direct {
+                    Some(text) => {
+                        if active_profile(&shared) != Some(session.profile_id) { break; }
+                        if socket.send(Message::Text(text.into())).await.is_err() { break; }
+                    }
+                    None => break,
                 }
             }
             outgoing = rx.recv() => {
                 match outgoing {
                     Ok(text) => {
-                        if active_profile(&shared) != Some(profile_id) { break; }
+                        if active_profile(&shared) != Some(session.profile_id) { break; }
                         if socket.send(Message::Text(text.into())).await.is_err() { break; }
                     }
                     // Un client lent ne doit jamais être déconnecté pour retard.
@@ -354,6 +403,53 @@ async fn ws_loop(mut socket: WebSocket, shared: Arc<Shared>, profile_id: i64) {
             }
             _ = stop.changed() => break,
         }
+    }
+}
+
+#[derive(Deserialize)]
+struct RemoteTargetRequest {
+    target: String,
+}
+
+async fn remote_state_route(State(shared): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    let session = match authenticate(&shared, &headers) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let remote = crate::remote::status_info(&shared.app).await;
+    let targets = crate::remote::targets_snapshot_of(&shared.app);
+    json_response(
+        StatusCode::OK,
+        json!({
+            "remote": remote,
+            "targets": targets,
+            "current_device_id": session.id,
+        }),
+    )
+}
+
+async fn remote_target_route(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    Json(req): Json<RemoteTargetRequest>,
+) -> Response {
+    let session = match authenticate(&shared, &headers) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    match crate::remote::set_target_internal(&shared.app, &req.target) {
+        Ok(targets) => {
+            let remote = crate::remote::status_info(&shared.app).await;
+            json_response(
+                StatusCode::OK,
+                json!({
+                    "remote": remote,
+                    "targets": targets,
+                    "current_device_id": session.id,
+                }),
+            )
+        }
+        Err(message) => json_response(StatusCode::BAD_REQUEST, json!({ "error": message })),
     }
 }
 
@@ -423,8 +519,8 @@ pub(crate) fn resolve_image(
     Err(FileError::Forbidden)
 }
 
-fn allowed_roots(shared: &Shared) -> Vec<PathBuf> {
-    let state = shared.app.state::<AppState>();
+fn allowed_roots(app: &AppHandle) -> Vec<PathBuf> {
+    let state = app.state::<AppState>();
     let mut roots = vec![PathBuf::from(&state.data_dir)];
     if let Ok(conn) = state.get_conn() {
         if let Ok(mut stmt) = conn.prepare("SELECT path FROM library_folders") {
@@ -436,16 +532,8 @@ fn allowed_roots(shared: &Shared) -> Vec<PathBuf> {
     roots
 }
 
-async fn file(
-    State(shared): State<Arc<Shared>>,
-    headers: HeaderMap,
-    Query(query): Query<HashMap<String, String>>,
-) -> Response {
-    if let Err(r) = authenticate(&shared, &headers) {
-        return r;
-    }
-    let raw = query.get("p").cloned().unwrap_or_default();
-    let roots = allowed_roots(&shared);
+pub(crate) async fn serve_safe_image(app: &AppHandle, raw: String) -> Response {
+    let roots = allowed_roots(app);
     let result = tauri::async_runtime::spawn_blocking(move || {
         let (path, mime) = resolve_image(&roots, &raw)?;
         let bytes = std::fs::read(path).map_err(|_| FileError::NotFound)?;
@@ -468,6 +556,18 @@ async fn file(
         Ok(Err(FileError::TooLarge)) => StatusCode::PAYLOAD_TOO_LARGE.into_response(),
         Ok(Err(FileError::NotFound)) | Err(_) => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+async fn file(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    if let Err(r) = authenticate(&shared, &headers) {
+        return r;
+    }
+    let raw = query.get("p").cloned().unwrap_or_default();
+    serve_safe_image(&shared.app, raw).await
 }
 
 // ------------------------------------------------------------ lecture directe

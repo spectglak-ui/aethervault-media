@@ -164,10 +164,55 @@ function moveRemoteFocus(direction: DirectionKey) {
   if (best) focusRemoteElement(best);
 }
 
+function isDiffuserClient(): boolean {
+  return document.documentElement.getAttribute("data-diffuser") === "1";
+}
+
+function dispatchDiffuserKey(key: string, nav: (delta: number) => void) {
+  const active = document.activeElement;
+  const target = active instanceof HTMLElement ? active : document.body;
+
+  if (key === "Escape") {
+    const isInput =
+      active instanceof HTMLInputElement ||
+      active instanceof HTMLTextAreaElement ||
+      (active instanceof HTMLElement && active.isContentEditable);
+    if (isInput) {
+      active.blur();
+      return;
+    }
+    const ev = new KeyboardEvent("keydown", {
+      key: "Backspace",
+      code: "Backspace",
+      keyCode: 8,
+      bubbles: true,
+      cancelable: true,
+    });
+    target.dispatchEvent(ev);
+    if (!ev.defaultPrevented) {
+      nav(-1);
+    }
+    return;
+  }
+
+  const ev = new KeyboardEvent("keydown", {
+    key,
+    bubbles: true,
+    cancelable: true,
+  });
+  target.dispatchEvent(ev);
+  if (!ev.defaultPrevented && (key === "Enter" || key === " ")) {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.click();
+    }
+  }
+}
+
 /**
  * Pont télécommande mobile : traduit les actions JSON reçues du serveur
  * embarqué en navigation et commandes du lecteur, puis renvoie l'état du
- * lecteur au téléphone. Monté une seule fois dans AppShell (fenêtre main).
+ * lecteur au téléphone. Monté une seule fois dans AppShell (fenêtre main)
+ * et également actif dans le navigateur Diffuser (`data-diffuser="1"`).
  */
 export function RemoteBridge() {
   const navigate = useNavigate();
@@ -178,7 +223,7 @@ export function RemoteBridge() {
   navRef.current = navigate;
 
   useEffect(() => {
-    if (getWindowLabel() !== "main") return;
+    if (getWindowLabel() !== "main" || isDiffuserClient()) return;
 
     try {
       if (localStorage.getItem(LS_ENABLED) === "1") {
@@ -192,7 +237,7 @@ export function RemoteBridge() {
   useEffect(() => {
     if (getWindowLabel() !== "main") return;
 
-    const unlisten = listen<RemoteAction>("remote-action", ({ payload }) => {
+    const unlistenAction = listen<RemoteAction>("remote-action", ({ payload }) => {
       const p = apiRef.current;
       const nav = navRef.current;
 
@@ -211,6 +256,10 @@ export function RemoteBridge() {
 
         case "key": {
           const key = payload.key ?? "";
+          if (isDiffuserClient()) {
+            dispatchDiffuserKey(key, nav);
+            break;
+          }
 
           if (
             key === "ArrowUp" ||
@@ -278,8 +327,13 @@ export function RemoteBridge() {
       }
     });
 
+    const unlistenReq = listen("remote-request-state", () => {
+      snapshotRef.current();
+    });
+
     return () => {
-      void unlisten.then((fn) => fn());
+      void unlistenAction.then((fn) => fn());
+      void unlistenReq.then((fn) => fn());
     };
   }, []);
 
@@ -310,7 +364,7 @@ export function RemoteBridge() {
     snapshotRef.current();
     const timer = window.setInterval(() => snapshotRef.current(), 1200);
     return () => window.clearInterval(timer);
-  }, [player.currentMedia?.id, player.isPlaying]);
+  }, [player.currentMedia?.id, player.isPlaying, player.muted, player.volume, player.queue.items.length]);
 
   return null;
 }

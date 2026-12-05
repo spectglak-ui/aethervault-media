@@ -170,6 +170,12 @@
       }
       if (name === "emit" || name === "emit_to") {
         dispatchEvent(args.event, args.payload); // messages internes à la page
+        if (args.event === "remote-state") {
+          lastRemoteState = JSON.stringify({ type: "remote-state", payload: args.payload });
+          if (eventsSocket && eventsSocket.readyState === 1) {
+            try { eventsSocket.send(lastRemoteState); } catch (e) { /* rien */ }
+          }
+        }
         return Promise.resolve(null);
       }
       return Promise.resolve(null);
@@ -228,12 +234,20 @@
 
   /* --- Événements du logiciel (bibliothèque mise à jour, scan terminé…) ------- */
   var retryDelay = 1000;
+  var eventsSocket = null;
+  var lastRemoteState = null;
   function connectEvents() {
     var proto = window.location.protocol === "https:" ? "wss://" : "ws://";
     var socket;
     try { socket = new WebSocket(proto + window.location.host + "/_diffuser/events"); }
     catch (e) { return; }
-    socket.onopen = function () { retryDelay = 1000; };
+    socket.onopen = function () {
+      retryDelay = 1000;
+      eventsSocket = socket;
+      if (lastRemoteState) {
+        try { socket.send(lastRemoteState); } catch (e) { /* rien */ }
+      }
+    };
     socket.onmessage = function (message) {
       try {
         var data = JSON.parse(message.data);
@@ -241,6 +255,7 @@
       } catch (e) { /* message ignoré */ }
     };
     socket.onclose = function () {
+      if (eventsSocket === socket) eventsSocket = null;
       window.setTimeout(connectEvents, retryDelay);
       retryDelay = Math.min(retryDelay * 2, 15000);
     };

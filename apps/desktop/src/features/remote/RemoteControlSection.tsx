@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import QRCode from "react-qr-code";
 import { Button } from "@aethervault/ui-kit";
 
@@ -7,6 +8,25 @@ interface RemoteInfo {
   url: string;
   token: string;
   port: number;
+}
+
+interface RemoteTarget {
+  id: string;
+  label: string;
+  kind: "pc" | "diffuser";
+  detail: string | null;
+}
+
+interface TargetsSnapshot {
+  active: string;
+  targets: RemoteTarget[];
+  remote_active: boolean;
+}
+
+interface DiffuserRemoteState {
+  remote: RemoteInfo | null;
+  targets: TargetsSnapshot;
+  current_device_id: string;
 }
 
 /** Diagnostic réseau de la télécommande. */
@@ -17,17 +37,34 @@ interface NetworkCheck {
   needs_fix: boolean;
 }
 
+function isDiffuserClient(): boolean {
+  return document.documentElement.getAttribute("data-diffuser") === "1";
+}
+
+const DEFAULT_TARGETS: TargetsSnapshot = {
+  active: "pc",
+  targets: [{ id: "pc", label: "PC (source)", kind: "pc", detail: null }],
+  remote_active: false,
+};
+
 /**
  * Paramètres → Télécommande mobile.
  *
  * Active le serveur local HTTP + WebSocket embarqué dans Rust
  * et affiche le QR code d'appairage.
  *
- * Le téléphone, connecté au même réseau, peut piloter
- * la lecture, la navigation et la recherche.
+ * Quand Diffuser est actif, permet aussi de basculer la cible pilotée
+ * entre le PC (source) et le(s) appareil(s) Diffuser connecté(s).
+ * Dans le navigateur Diffuser, affiche l'état, le QR code et la bascule
+ * (activation du serveur et pare-feu Windows restent sur le PC).
  */
 export function RemoteControlSection() {
+  const isDiffuser = isDiffuserClient();
   const [info, setInfo] = useState<RemoteInfo | null>(null);
+  const [targets, setTargets] = useState<TargetsSnapshot>(DEFAULT_TARGETS);
+  const [currentDeviceId, setCurrentDeviceId] = useState<string | null>(null);
+  const [switchingTarget, setSwitchingTarget] = useState(false);
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -38,17 +75,55 @@ export function RemoteControlSection() {
   const [fixing, setFixing] = useState(false);
   const [fixed, setFixed] = useState(false);
 
-  useEffect(() => {
-    invoke<RemoteInfo | null>("remote_status")
-      .then(setInfo)
-      .catch(() => setInfo(null));
+  const loadDiffuserRemoteState = useCallback(async () => {
+    try {
+      const res = await fetch("/_diffuser/remote/state", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as DiffuserRemoteState;
+      setInfo(data.remote);
+      setTargets(data.targets);
+      setCurrentDeviceId(data.current_device_id);
+    } catch {
+      /* Diffuser ou session indisponible */
+    }
   }, []);
+
+  useEffect(() => {
+    if (isDiffuser) {
+      void loadDiffuserRemoteState();
+    } else {
+      invoke<RemoteInfo | null>("remote_status")
+        .then(setInfo)
+        .catch(() => setInfo(null));
+      invoke<TargetsSnapshot>("remote_get_targets")
+        .then(setTargets)
+        .catch(() => setTargets(DEFAULT_TARGETS));
+    }
+
+    let cancelled = false;
+    let off: (() => void) | null = null;
+    void listen<TargetsSnapshot>("remote-target-changed", (e) => {
+      if (cancelled) return;
+      setTargets(e.payload);
+      if (isDiffuser) {
+        void loadDiffuserRemoteState();
+      }
+    }).then((unlisten) => {
+      if (cancelled) unlisten();
+      else off = unlisten;
+    });
+
+    return () => {
+      cancelled = true;
+      off?.();
+    };
+  }, [isDiffuser, loadDiffuserRemoteState]);
 
   const active = info !== null;
 
-  // Diagnostic réseau dès que le serveur de télécommande est actif.
+  // Diagnostic réseau dès que le serveur de télécommande est actif (PC uniquement).
   useEffect(() => {
-    if (!active) {
+    if (isDiffuser || !active) {
       setNet(null);
       setNetworkCheckFailed(false);
       setFixed(false);
@@ -78,7 +153,7 @@ export function RemoteControlSection() {
     return () => {
       cancelled = true;
     };
-  }, [active]);
+  }, [isDiffuser, active]);
 
   // Un profil privé est considéré confirmé uniquement si
   // Windows a effectivement retourné cette catégorie.
@@ -88,6 +163,7 @@ export function RemoteControlSection() {
     !net.needs_fix;
 
   const toggle = async (on: boolean) => {
+    if (isDiffuser) return;
     setBusy(true);
     setError(null);
     setFixed(false);
@@ -109,8 +185,37 @@ export function RemoteControlSection() {
     }
   };
 
+  const selectTarget = async (targetId: string) => {
+    setSwitchingTarget(true);
+    setError(null);
+    try {
+      if (isDiffuser) {
+        const res = await fetch("/_diffuser/remote/target", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ target: targetId }),
+        });
+        const data = (await res.json()) as Partial<DiffuserRemoteState> & { error?: string };
+        if (!res.ok) {
+          throw new Error(data.error || `Erreur ${res.status}`);
+        }
+        if (data.targets) setTargets(data.targets);
+        if (data.remote !== undefined) setInfo(data.remote);
+      } else {
+        const next = await invoke<TargetsSnapshot>("remote_set_target", { target: targetId });
+        setTargets(next);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSwitchingTarget(false);
+    }
+  };
+
   // Correction du profil réseau et création de la règle pare-feu.
   const fixNetwork = async () => {
+    if (isDiffuser) return;
     setFixing(true);
     setFixed(false);
     setError(null);
@@ -153,8 +258,17 @@ export function RemoteControlSection() {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
     } catch {
-      setError("Copie impossible.");
+      setError("Copie impossible dans ce navigateur (copiez le lien manuellement).");
     }
+  };
+
+  const diffuserTargets = targets.targets.filter((t) => t.kind === "diffuser");
+  const activeTarget =
+    targets.targets.find((t) => t.id === targets.active) ?? targets.targets[0];
+  const formatTargetLabel = (t: RemoteTarget) => {
+    const selfTag = isDiffuser && currentDeviceId && t.id === currentDeviceId ? " (cet appareil)" : "";
+    const ipTag = t.detail ? ` · ${t.detail}` : "";
+    return `${t.label}${selfTag}${ipTag}`;
   };
 
   return (
@@ -168,15 +282,87 @@ export function RemoteControlSection() {
         d'accueil du téléphone (PWA).
       </p>
 
-      <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
-        <input
-          type="checkbox"
-          checked={info !== null}
-          disabled={busy}
-          onChange={(e) => void toggle(e.target.checked)}
-        />
-        Activer la télécommande mobile
-      </label>
+      {isDiffuser ? (
+        info ? (
+          <p className="avm-settings-success" style={{ margin: "0 0 8px" }}>
+            Télécommande mobile active sur le PC.
+          </p>
+        ) : (
+          <p className="avm-settings-muted" style={{ margin: "0 0 8px" }}>
+            La télécommande mobile est actuellement désactivée sur le PC. Activez-la depuis
+            Paramètres → Télécommande mobile sur le logiciel PC pour afficher le QR code.
+          </p>
+        )
+      ) : (
+        <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <input
+            type="checkbox"
+            checked={info !== null}
+            disabled={busy}
+            onChange={(e) => void toggle(e.target.checked)}
+          />
+          Activer la télécommande mobile
+        </label>
+      )}
+
+      {/* Bascule de cible entre le PC (source) et le(s) appareil(s) Diffuser */}
+      <div
+        style={{
+          marginTop: 14,
+          padding: "12px 14px",
+          borderRadius: 12,
+          border: "1px solid var(--color-border, #2a2e3d)",
+          background: "rgba(255,255,255,.025)",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+          <div>
+            <strong style={{ display: "block", fontSize: "0.95rem" }}>
+              Appareil piloté : {formatTargetLabel(activeTarget)}
+            </strong>
+            <span className="avm-settings-muted" style={{ fontSize: "0.85rem" }}>
+              {diffuserTargets.length === 0
+                ? "Aucun appareil Diffuser actif pour le moment — la télécommande pilote le PC (source)."
+                : diffuserTargets.length === 1
+                  ? "Un appareil Diffuser est actif : basculez en un clic entre le PC et l'appareil de diffusion."
+                  : `${diffuserTargets.length} appareils Diffuser actifs : choisissez exactement lequel la télécommande pilote.`}
+            </span>
+          </div>
+
+          {diffuserTargets.length === 1 && (
+            <Button
+              variant="secondary"
+              disabled={switchingTarget}
+              onClick={() => {
+                const other = activeTarget.kind === "diffuser" ? targets.targets[0] : diffuserTargets[0];
+                void selectTarget(other.id);
+              }}
+            >
+              {activeTarget.kind === "diffuser"
+                ? "Passer sur PC (source)"
+                : `Passer sur ${formatTargetLabel(diffuserTargets[0])}`}
+            </Button>
+          )}
+        </div>
+
+        {diffuserTargets.length > 1 && (
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+            {targets.targets.map((t) => {
+              const selected = t.id === activeTarget.id;
+              return (
+                <Button
+                  key={t.id}
+                  variant={selected ? "primary" : "secondary"}
+                  disabled={switchingTarget || selected}
+                  onClick={() => void selectTarget(t.id)}
+                >
+                  {formatTargetLabel(t)}
+                </Button>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
       {info && (
         <div
@@ -206,8 +392,8 @@ export function RemoteControlSection() {
 
             <p className="avm-settings-muted">
               Port {info.port} · token d'appairage intégré au lien.
-              Si Windows demande une autorisation pare-feu,
-              acceptez-la sur votre réseau privé.
+              {!isDiffuser &&
+                " Si Windows demande une autorisation pare-feu, acceptez-la sur votre réseau privé."}
             </p>
           </div>
         </div>

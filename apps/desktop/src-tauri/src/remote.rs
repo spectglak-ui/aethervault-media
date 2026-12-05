@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
@@ -24,17 +24,270 @@ use axum::routing::get;
 use axum::Router;
 use rand::Rng;
 use serde::Serialize;
-use serde_json::json;
-use tauri::{AppHandle, Emitter, Listener};
-use tokio::sync::{broadcast, broadcast::error::RecvError, Mutex};
+use serde_json::{json, Value};
+use tauri::{AppHandle, Emitter, Listener, Manager};
+use tokio::sync::{broadcast, broadcast::error::RecvError, mpsc, Mutex};
 
 const PORT_RANGE: std::ops::RangeInclusive<u16> = 8765..=8775;
+pub const TARGET_PC: &str = "pc";
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct RemoteTarget {
+    /// `"pc"` ou l'identifiant de session (`session.id`) d'un appareil Diffuser actif.
+    pub id: String,
+    /// Libellé lisible (ex. `"PC (source)"`, `"Samsung (Tizen)"`).
+    pub label: String,
+    /// `"pc"` ou `"diffuser"`.
+    pub kind: String,
+    /// Détail secondaire (ex. IP de l'appareil Diffuser).
+    pub detail: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct TargetsSnapshot {
+    pub active: String,
+    pub targets: Vec<RemoteTarget>,
+    pub remote_active: bool,
+}
+
+struct DiffuserConn {
+    conn_id: u64,
+    session_id: String,
+    name: String,
+    ip: String,
+    tx: mpsc::UnboundedSender<String>,
+}
+
+struct RoutingState {
+    next_conn_id: u64,
+    active_target: String,
+    conns: Vec<DiffuserConn>,
+    last_pc_state: String,
+    last_diffuser_states: HashMap<String, String>,
+    remote_tx: Option<broadcast::Sender<String>>,
+}
+
+impl Default for RoutingState {
+    fn default() -> Self {
+        Self {
+            next_conn_id: 1,
+            active_target: TARGET_PC.to_string(),
+            conns: Vec::new(),
+            last_pc_state: String::new(),
+            last_diffuser_states: HashMap::new(),
+            remote_tx: None,
+        }
+    }
+}
+
+fn idle_state_json() -> String {
+    json!({
+        "type": "state",
+        "title": null,
+        "artist": null,
+        "cover": null,
+        "playing": false,
+        "position": 0,
+        "duration": 0,
+        "volume": 1,
+        "queueLength": 0,
+    })
+    .to_string()
+}
+
+impl RoutingState {
+    fn targets(&self) -> Vec<RemoteTarget> {
+        let mut out = vec![RemoteTarget {
+            id: TARGET_PC.to_string(),
+            label: "PC (source)".to_string(),
+            kind: "pc".to_string(),
+            detail: None,
+        }];
+        let mut seen = std::collections::HashSet::new();
+        for conn in &self.conns {
+            if seen.insert(conn.session_id.clone()) {
+                out.push(RemoteTarget {
+                    id: conn.session_id.clone(),
+                    label: conn.name.clone(),
+                    kind: "diffuser".to_string(),
+                    detail: if conn.ip.is_empty() { None } else { Some(conn.ip.clone()) },
+                });
+            }
+        }
+        out
+    }
+
+    fn snapshot(&self) -> TargetsSnapshot {
+        TargetsSnapshot {
+            active: self.active_target.clone(),
+            targets: self.targets(),
+            remote_active: self.remote_tx.is_some(),
+        }
+    }
+
+    fn targets_ws_message(&self) -> String {
+        let snap = self.snapshot();
+        json!({
+            "type": "targets",
+            "active": snap.active,
+            "targets": snap.targets,
+        })
+        .to_string()
+    }
+
+    fn active_state_or_idle(&self) -> String {
+        let raw = if self.active_target == TARGET_PC {
+            self.last_pc_state.clone()
+        } else {
+            self.last_diffuser_states
+                .get(&self.active_target)
+                .cloned()
+                .unwrap_or_default()
+        };
+        if raw.is_empty() {
+            idle_state_json()
+        } else {
+            raw
+        }
+    }
+
+    fn latest_conn_for(&self, session_id: &str) -> Option<&DiffuserConn> {
+        self.conns.iter().rev().find(|c| c.session_id == session_id)
+    }
+
+    fn register_conn(
+        &mut self,
+        session_id: &str,
+        name: &str,
+        ip: &str,
+        tx: mpsc::UnboundedSender<String>,
+    ) -> (u64, bool) {
+        let conn_id = self.next_conn_id;
+        self.next_conn_id += 1;
+        let had_session = self.conns.iter().any(|c| c.session_id == session_id);
+        self.conns.push(DiffuserConn {
+            conn_id,
+            session_id: session_id.to_string(),
+            name: name.to_string(),
+            ip: ip.to_string(),
+            tx,
+        });
+        // Bascule automatique dès qu'un nouvel appareil Diffuser devient actif.
+        let switched = !had_session && self.active_target != session_id;
+        if !had_session {
+            self.active_target = session_id.to_string();
+        }
+        (conn_id, switched)
+    }
+
+    fn unregister_conn(&mut self, conn_id: u64) -> bool {
+        let Some(pos) = self.conns.iter().position(|c| c.conn_id == conn_id) else {
+            return false;
+        };
+        let removed = self.conns.remove(pos);
+        let still_present = self.conns.iter().any(|c| c.session_id == removed.session_id);
+        if !still_present {
+            self.last_diffuser_states.remove(&removed.session_id);
+        }
+        if self.active_target == removed.session_id && !still_present {
+            self.active_target = TARGET_PC.to_string();
+            return true;
+        }
+        false
+    }
+
+    fn close_session(&mut self, session_id: &str) -> bool {
+        let before = self.conns.len();
+        self.conns.retain(|c| c.session_id != session_id);
+        self.last_diffuser_states.remove(session_id);
+        if before != self.conns.len() && self.active_target == session_id {
+            self.active_target = TARGET_PC.to_string();
+        }
+        before != self.conns.len()
+    }
+
+    fn clear_conns(&mut self) -> bool {
+        let had = !self.conns.is_empty() || self.active_target != TARGET_PC;
+        self.conns.clear();
+        self.last_diffuser_states.clear();
+        self.active_target = TARGET_PC.to_string();
+        had
+    }
+
+    fn set_target(&mut self, target: &str) -> Result<bool, String> {
+        if target == TARGET_PC {
+            let changed = self.active_target != TARGET_PC;
+            self.active_target = TARGET_PC.to_string();
+            return Ok(changed);
+        }
+        if self.conns.iter().any(|c| c.session_id == target) {
+            let changed = self.active_target != target;
+            self.active_target = target.to_string();
+            return Ok(changed);
+        }
+        Err("Cet appareil Diffuser n'est pas connecté.".to_string())
+    }
+
+    fn toggle_target(&mut self) -> Result<bool, String> {
+        if self.active_target == TARGET_PC {
+            let Some(first) = self.conns.first() else {
+                return Err("Aucun appareil Diffuser connecté.".to_string());
+            };
+            let id = first.session_id.clone();
+            self.set_target(&id)
+        } else {
+            self.set_target(TARGET_PC)
+        }
+    }
+
+    /// Met à jour le cache d'état PC ; renvoie l'état à diffuser aux téléphones si PC est actif.
+    fn accept_pc_state(&mut self, raw: String) -> Option<String> {
+        self.last_pc_state = raw.clone();
+        if self.active_target == TARGET_PC {
+            Some(raw)
+        } else {
+            None
+        }
+    }
+
+    /// Met à jour le cache d'état Diffuser ; renvoie l'état à diffuser aux téléphones si cet appareil est actif.
+    fn accept_diffuser_state(&mut self, conn_id: u64, session_id: &str, raw: String) -> Option<String> {
+        let is_latest = self
+            .latest_conn_for(session_id)
+            .map(|c| c.conn_id == conn_id)
+            .unwrap_or(false);
+        if !is_latest {
+            return None;
+        }
+        self.last_diffuser_states
+            .insert(session_id.to_string(), raw.clone());
+        if self.active_target == session_id {
+            Some(raw)
+        } else {
+            None
+        }
+    }
+
+    fn broadcast_targets_and_state(&self, send_state: bool) -> (TargetsSnapshot, Vec<mpsc::UnboundedSender<String>>) {
+        let snap = self.snapshot();
+        if let Some(tx) = &self.remote_tx {
+            let _ = tx.send(self.targets_ws_message());
+            if send_state {
+                let _ = tx.send(self.active_state_or_idle());
+            }
+        }
+        let mut diffuser_txs = Vec::new();
+        for conn in &self.conns {
+            diffuser_txs.push(conn.tx.clone());
+        }
+        (snap, diffuser_txs)
+    }
+}
 
 struct Shared {
     token: String,
     app: AppHandle,
     tx: broadcast::Sender<String>,
-    last: Mutex<String>,
 }
 
 pub struct Running {
@@ -45,7 +298,10 @@ pub struct Running {
 }
 
 #[derive(Default)]
-pub struct RemoteManager(pub Mutex<Option<Running>>);
+pub struct RemoteManager {
+    running: Mutex<Option<Running>>,
+    routing: StdMutex<RoutingState>,
+}
 
 #[derive(Serialize, Clone)]
 pub struct RemoteInfo {
@@ -122,26 +378,223 @@ async fn ws_handler(
     ws.on_upgrade(move |socket| handle_socket(socket, shared))
 }
 
+async fn cover_handler(
+    State(shared): State<Arc<Shared>>,
+    Query(params): Query<HashMap<String, String>>,
+) -> axum::response::Response {
+    if params.get("token").map(String::as_str) != Some(shared.token.as_str()) {
+        return (StatusCode::UNAUTHORIZED, "token invalide").into_response();
+    }
+    let raw = params.get("p").cloned().unwrap_or_default();
+    crate::diffuser::server::serve_safe_image(&shared.app, raw).await
+}
+
+fn dispatch_target_change(
+    app: &AppHandle,
+    snap: &TargetsSnapshot,
+    diffuser_txs: Vec<mpsc::UnboundedSender<String>>,
+    request_pc: bool,
+    request_diffuser_tx: Option<mpsc::UnboundedSender<String>>,
+) {
+    let _ = app.emit("remote-target-changed", snap);
+    let msg = json!({ "event": "remote-target-changed", "payload": snap }).to_string();
+    for tx in diffuser_txs {
+        let _ = tx.send(msg.clone());
+    }
+    if request_pc {
+        let _ = app.emit("remote-request-state", json!({}));
+    } else if let Some(tx) = request_diffuser_tx {
+        let _ = tx.send(json!({ "event": "remote-request-state", "payload": {} }).to_string());
+    }
+}
+
+pub(crate) fn register_diffuser_conn(
+    app: &AppHandle,
+    session_id: &str,
+    name: &str,
+    ip: &str,
+    tx: mpsc::UnboundedSender<String>,
+) -> u64 {
+    let manager = app.state::<RemoteManager>();
+    let (conn_id, snap, diffuser_txs, request_pc, request_diffuser_tx) = {
+        let mut r = manager.routing.lock().unwrap_or_else(|p| p.into_inner());
+        let (conn_id, switched) = r.register_conn(session_id, name, ip, tx);
+        let (snap, diffuser_txs) = r.broadcast_targets_and_state(switched);
+        let req_pc = switched && r.active_target == TARGET_PC;
+        let req_diff = if r.active_target != TARGET_PC {
+            r.latest_conn_for(&r.active_target).map(|c| c.tx.clone())
+        } else {
+            None
+        };
+        (conn_id, snap, diffuser_txs, req_pc, req_diff)
+    };
+    dispatch_target_change(app, &snap, diffuser_txs, request_pc, request_diffuser_tx);
+    conn_id
+}
+
+pub(crate) fn unregister_diffuser_conn(app: &AppHandle, conn_id: u64) {
+    let manager = app.state::<RemoteManager>();
+    let (snap, diffuser_txs, fell_back_to_pc) = {
+        let mut r = manager.routing.lock().unwrap_or_else(|p| p.into_inner());
+        let fell_back = r.unregister_conn(conn_id);
+        let (snap, diffuser_txs) = r.broadcast_targets_and_state(fell_back);
+        (snap, diffuser_txs, fell_back)
+    };
+    dispatch_target_change(app, &snap, diffuser_txs, fell_back_to_pc, None);
+}
+
+pub(crate) fn close_diffuser_session_conns(app: &AppHandle, session_id: &str) {
+    let manager = app.state::<RemoteManager>();
+    let (changed, snap, diffuser_txs, req_pc) = {
+        let mut r = manager.routing.lock().unwrap_or_else(|p| p.into_inner());
+        let had_active = r.active_target == session_id;
+        let changed = r.close_session(session_id);
+        let fell_back = changed && had_active && r.active_target == TARGET_PC;
+        let (snap, diffuser_txs) = r.broadcast_targets_and_state(fell_back);
+        (changed, snap, diffuser_txs, fell_back)
+    };
+    if changed {
+        dispatch_target_change(app, &snap, diffuser_txs, req_pc, None);
+    }
+}
+
+pub(crate) fn clear_diffuser_conns(app: &AppHandle) {
+    let manager = app.state::<RemoteManager>();
+    let (changed, snap) = {
+        let mut r = manager.routing.lock().unwrap_or_else(|p| p.into_inner());
+        let changed = r.clear_conns();
+        let (snap, _) = r.broadcast_targets_and_state(changed);
+        (changed, snap)
+    };
+    if changed {
+        dispatch_target_change(app, &snap, Vec::new(), true, None);
+    }
+}
+
+pub(crate) fn handle_diffuser_state(
+    app: &AppHandle,
+    conn_id: u64,
+    session_id: &str,
+    payload: Value,
+) {
+    let raw = payload.to_string();
+    let manager = app.state::<RemoteManager>();
+    let r = &mut manager.routing.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(forward) = r.accept_diffuser_state(conn_id, session_id, raw) {
+        if let Some(tx) = &r.remote_tx {
+            let _ = tx.send(forward);
+        }
+    }
+}
+
+pub(crate) fn targets_snapshot_of(app: &AppHandle) -> TargetsSnapshot {
+    let manager = app.state::<RemoteManager>();
+    let r = manager.routing.lock().unwrap_or_else(|p| p.into_inner());
+    r.snapshot()
+}
+
+pub(crate) fn set_target_internal(app: &AppHandle, target: &str) -> Result<TargetsSnapshot, String> {
+    let manager = app.state::<RemoteManager>();
+    let (snap, diffuser_txs, req_pc, req_diff) = {
+        let mut r = manager.routing.lock().unwrap_or_else(|p| p.into_inner());
+        let changed = r.set_target(target)?;
+        let (snap, diffuser_txs) = r.broadcast_targets_and_state(changed);
+        let req_pc = r.active_target == TARGET_PC;
+        let req_diff = if req_pc {
+            None
+        } else {
+            r.latest_conn_for(&r.active_target).map(|c| c.tx.clone())
+        };
+        (snap, diffuser_txs, req_pc, req_diff)
+    };
+    dispatch_target_change(app, &snap, diffuser_txs, req_pc, req_diff);
+    Ok(snap)
+}
+
+pub(crate) fn toggle_target_internal(app: &AppHandle) -> Result<TargetsSnapshot, String> {
+    let manager = app.state::<RemoteManager>();
+    let (snap, diffuser_txs, req_pc, req_diff) = {
+        let mut r = manager.routing.lock().unwrap_or_else(|p| p.into_inner());
+        let changed = r.toggle_target()?;
+        let (snap, diffuser_txs) = r.broadcast_targets_and_state(changed);
+        let req_pc = r.active_target == TARGET_PC;
+        let req_diff = if req_pc {
+            None
+        } else {
+            r.latest_conn_for(&r.active_target).map(|c| c.tx.clone())
+        };
+        (snap, diffuser_txs, req_pc, req_diff)
+    };
+    dispatch_target_change(app, &snap, diffuser_txs, req_pc, req_diff);
+    Ok(snap)
+}
+
+pub(crate) async fn status_info(app: &AppHandle) -> Option<RemoteInfo> {
+    let manager = app.state::<RemoteManager>();
+    let guard = manager.running.lock().await;
+    guard.as_ref().map(|r| info(&r.token, r.port))
+}
+
 async fn handle_socket(mut socket: WebSocket, shared: Arc<Shared>) {
     let mut rx = shared.tx.subscribe();
-    let snapshot = shared.last.lock().await.clone();
-    if !snapshot.is_empty() && socket.send(Message::Text(snapshot.into())).await.is_err() {
+    let (targets_msg, state_msg, req_pc, req_diff) = {
+        let manager = shared.app.state::<RemoteManager>();
+        let r = manager.routing.lock().unwrap_or_else(|p| p.into_inner());
+        let req_pc = r.active_target == TARGET_PC;
+        let req_diff = if req_pc {
+            None
+        } else {
+            r.latest_conn_for(&r.active_target).map(|c| c.tx.clone())
+        };
+        (r.targets_ws_message(), r.active_state_or_idle(), req_pc, req_diff)
+    };
+    if socket.send(Message::Text(targets_msg.into())).await.is_err() {
         return;
     }
+    if socket.send(Message::Text(state_msg.into())).await.is_err() {
+        return;
+    }
+    if req_pc {
+        let _ = shared.app.emit("remote-request-state", json!({}));
+    } else if let Some(tx) = req_diff {
+        let _ = tx.send(json!({ "event": "remote-request-state", "payload": {} }).to_string());
+    }
+
     loop {
         tokio::select! {
             incoming = socket.recv() => {
                 match incoming {
                     Some(Ok(Message::Text(text))) => {
                         if let Ok(value) = serde_json::from_str::<serde_json::Value>(text.as_str()) {
-                            if value.get("action").and_then(|a| a.as_str()) == Some("ping") {
+                            let action = value.get("action").and_then(|a| a.as_str());
+                            if action == Some("ping") {
                                 let pong = json!({
                                     "type": "pong",
                                     "t": value.get("t").cloned().unwrap_or(json!(0)),
                                 }).to_string();
                                 if socket.send(Message::Text(pong.into())).await.is_err() { break; }
+                            } else if action == Some("switch_target") {
+                                if let Some(target) = value.get("target").and_then(|t| t.as_str()) {
+                                    let _ = set_target_internal(&shared.app, target);
+                                }
+                            } else if action == Some("toggle_target") {
+                                let _ = toggle_target_internal(&shared.app);
                             } else {
-                                let _ = shared.app.emit("remote-action", value);
+                                let diffuser_tx = {
+                                    let manager = shared.app.state::<RemoteManager>();
+                                    let r = manager.routing.lock().unwrap_or_else(|p| p.into_inner());
+                                    if r.active_target == TARGET_PC {
+                                        None
+                                    } else {
+                                        r.latest_conn_for(&r.active_target).map(|c| c.tx.clone())
+                                    }
+                                };
+                                if let Some(tx) = diffuser_tx {
+                                    let msg = json!({ "event": "remote-action", "payload": value }).to_string();
+                                    let _ = tx.send(msg);
+                                } else {
+                                    let _ = shared.app.emit("remote-action", value);
+                                }
                             }
                         }
                     }
@@ -385,6 +838,70 @@ mod tests {
         assert!(!domain.needs_fix);
         assert!(!check_from_probe(None).needs_fix);
     }
+
+    #[test]
+    fn routing_auto_switches_on_diffuser_connect_and_falls_back_on_disconnect() {
+        let mut r = RoutingState::default();
+        assert_eq!(r.active_target, TARGET_PC);
+
+        let (tx1, _rx1) = mpsc::unbounded_channel();
+        let (c1, switched1) = r.register_conn("tv1", "Samsung (Tizen)", "192.168.1.40", tx1);
+        assert!(switched1);
+        assert_eq!(r.active_target, "tv1");
+        assert_eq!(r.targets().len(), 2);
+
+        // Deuxième onglet pour la même session : pas de bascule redondante, un seul élément dans la liste.
+        let (tx1b, _rx1b) = mpsc::unbounded_channel();
+        let (c1b, switched1b) = r.register_conn("tv1", "Samsung (Tizen)", "192.168.1.40", tx1b);
+        assert!(!switched1b);
+        assert_eq!(r.targets().len(), 2);
+
+        // Fermeture du premier onglet : le second reste actif, pas de retour au PC.
+        assert!(!r.unregister_conn(c1));
+        assert_eq!(r.active_target, "tv1");
+
+        // Fermeture du dernier onglet : retour automatique sur le PC.
+        assert!(r.unregister_conn(c1b));
+        assert_eq!(r.active_target, TARGET_PC);
+        assert_eq!(r.targets().len(), 1);
+    }
+
+    #[test]
+    fn routing_prevents_state_conflicts_across_targets() {
+        let mut r = RoutingState::default();
+        let (tx_tv, _rx_tv) = mpsc::unbounded_channel();
+        let (c_tv, _) = r.register_conn("tv1", "LG (webOS)", "192.168.1.50", tx_tv);
+        let (tx_pc_web, _rx_pc_web) = mpsc::unbounded_channel();
+        let (c_web, _) = r.register_conn("web2", "Chrome", "192.168.1.25", tx_web_guard(tx_pc_web));
+
+        assert_eq!(r.active_target, "web2");
+        assert!(r.accept_pc_state(r#"{"title":"PC"}"#.into()).is_none());
+        assert!(r.accept_diffuser_state(c_tv, "tv1", r#"{"title":"TV"}"#.into()).is_none());
+        assert_eq!(
+            r.accept_diffuser_state(c_web, "web2", r#"{"title":"Web"}"#.into()).as_deref(),
+            Some(r#"{"title":"Web"}"#)
+        );
+
+        // Bascule manuelle sur le PC : seul le PC est relayé.
+        assert!(r.set_target(TARGET_PC).unwrap());
+        assert_eq!(
+            r.accept_pc_state(r#"{"title":"PC 2"}"#.into()).as_deref(),
+            Some(r#"{"title":"PC 2"}"#)
+        );
+        assert!(r.accept_diffuser_state(c_web, "web2", r#"{"title":"Web 2"}"#.into()).is_none());
+
+        // Cible inconnue refusée.
+        assert!(r.set_target("absent").is_err());
+
+        // Arrêt de Diffuser : nettoyage complet.
+        assert!(r.clear_conns());
+        assert_eq!(r.active_target, TARGET_PC);
+        assert!(r.toggle_target().is_err());
+    }
+
+    fn tx_web_guard(tx: mpsc::UnboundedSender<String>) -> mpsc::UnboundedSender<String> {
+        tx
+    }
 }
 
 #[tauri::command]
@@ -392,7 +909,7 @@ pub async fn remote_start(
     app: AppHandle,
     state: tauri::State<'_, RemoteManager>,
 ) -> Result<RemoteInfo, String> {
-    let mut guard = state.0.lock().await;
+    let mut guard = state.running.lock().await;
     if let Some(running) = guard.as_ref() {
         return Ok(info(&running.token, running.port));
     }
@@ -408,24 +925,32 @@ pub async fn remote_start(
     }
     let listener = listener.ok_or_else(|| "Aucun port libre (8765-8775).".to_string())?;
     let (tx, _) = broadcast::channel::<String>(64);
+    {
+        let mut r = state.routing.lock().unwrap_or_else(|p| p.into_inner());
+        r.remote_tx = Some(tx.clone());
+    }
     let shared = Arc::new(Shared {
         token: token.clone(),
         app: app.clone(),
         tx: tx.clone(),
-        last: Mutex::new(String::new()),
     });
-    let last = Arc::clone(&shared);
+    let listen_app = app.clone();
     let listen_id = app.listen("remote-state", move |event| {
         let raw = event.payload().to_string();
-        let _ = last.tx.send(raw.clone());
-        if let Ok(mut guard) = last.last.try_lock() {
-            *guard = raw;
+        let manager = listen_app.state::<RemoteManager>();
+        let forward = {
+            let mut r = manager.routing.lock().unwrap_or_else(|p| p.into_inner());
+            r.accept_pc_state(raw)
+        };
+        if let Some(msg) = forward {
+            let _ = tx.send(msg);
         }
     });
     let router = Router::new()
         .route("/", get(index))
         .route("/auth", get(auth))
         .route("/ws", get(ws_handler))
+        .route("/cover", get(cover_handler))
         .route("/manifest.webmanifest", get(manifest))
         .route("/sw.js", get(sw))
         .route("/icon.svg", get(icon))
@@ -434,6 +959,14 @@ pub async fn remote_start(
         let _ = axum::serve(listener, router).await;
     });
     *guard = Some(Running { token: token.clone(), port, task, listen_id });
+    drop(guard);
+
+    let (snap, diffuser_txs) = {
+        let r = state.routing.lock().unwrap_or_else(|p| p.into_inner());
+        (r.snapshot(), r.conns.iter().map(|c| c.tx.clone()).collect::<Vec<_>>())
+    };
+    dispatch_target_change(&app, &snap, diffuser_txs, false, None);
+
     Ok(info(&token, port))
 }
 
@@ -442,11 +975,18 @@ pub async fn remote_stop(
     app: AppHandle,
     state: tauri::State<'_, RemoteManager>,
 ) -> Result<(), String> {
-    let mut guard = state.0.lock().await;
+    let mut guard = state.running.lock().await;
     if let Some(running) = guard.take() {
         running.task.abort();
         app.unlisten(running.listen_id);
     }
+    drop(guard);
+    let (snap, diffuser_txs) = {
+        let mut r = state.routing.lock().unwrap_or_else(|p| p.into_inner());
+        r.remote_tx = None;
+        (r.snapshot(), r.conns.iter().map(|c| c.tx.clone()).collect::<Vec<_>>())
+    };
+    dispatch_target_change(&app, &snap, diffuser_txs, false, None);
     Ok(())
 }
 
@@ -454,6 +994,19 @@ pub async fn remote_stop(
 pub async fn remote_status(
     state: tauri::State<'_, RemoteManager>,
 ) -> Result<Option<RemoteInfo>, String> {
-    let guard = state.0.lock().await;
+    let guard = state.running.lock().await;
     Ok(guard.as_ref().map(|r| info(&r.token, r.port)))
+}
+
+#[tauri::command]
+pub async fn remote_get_targets(app: AppHandle) -> Result<TargetsSnapshot, String> {
+    Ok(targets_snapshot_of(&app))
+}
+
+#[tauri::command]
+pub async fn remote_set_target(
+    app: AppHandle,
+    target: String,
+) -> Result<TargetsSnapshot, String> {
+    set_target_internal(&app, &target)
 }

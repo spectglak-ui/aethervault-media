@@ -496,6 +496,8 @@ pub fn run() {
             remote::remote_start,
             remote::remote_stop,
             remote::remote_status,
+            remote::remote_get_targets,
+            remote::remote_set_target,
         ])
         .run(tauri::generate_context!())
         .expect("erreur lors du lancement d'AetherVault Media");

@@ -131,6 +131,26 @@ body.offline .ctl{opacity:.45;pointer-events:none;filter:saturate(.5)}
   color:var(--txt);padding:12px;font:inherit}
 .search input:focus{outline:none;border-color:var(--cyan)}
 .search button{padding:12px 18px;background:linear-gradient(135deg,var(--vio),var(--cyan));border:none;color:#fff;font-weight:700}
+.targetbar{
+  position:relative;z-index:1;max-width:1080px;margin:0 auto 14px;
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  background:linear-gradient(180deg,rgba(255,255,255,.045),transparent 42%),var(--panel);
+  border:1px solid var(--line);border-radius:var(--r);padding:10px 14px;
+  backdrop-filter:blur(16px) saturate(140%);box-shadow:0 12px 34px rgba(0,0,0,.4);
+}
+.target-info{display:flex;align-items:center;gap:9px;min-width:0;flex:1}
+.target-badge{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;
+  border:1px solid rgba(124,92,255,.45);background:rgba(124,92,255,.16);color:#fff;white-space:nowrap}
+.target-badge.diffuser{border-color:rgba(0,194,255,.5);background:rgba(0,194,255,.16);color:var(--cyan)}
+.target-note{font-size:12px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.target-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.target-toggle{display:inline-flex;align-items:center;gap:6px;padding:8px 13px;font-size:12.5px;font-weight:600;
+  border-radius:12px;background:linear-gradient(135deg,rgba(124,92,255,.28),rgba(0,194,255,.22));
+  border:1px solid rgba(0,194,255,.42);color:#fff}
+.target-toggle:disabled{opacity:.45;cursor:default}
+.target-pills{display:flex;gap:6px;flex-wrap:wrap}
+.target-pill{padding:7px 11px;font-size:12px;border-radius:999px;background:rgba(255,255,255,.05);border:1px solid var(--line);color:var(--mut)}
+.target-pill.on{color:#fff;border-color:rgba(0,194,255,.6);background:rgba(0,194,255,.18);box-shadow:0 0 14px rgba(0,194,255,.18)}
 .hint{max-width:1080px;margin:14px auto 0;color:var(--mut);font-size:11px;text-align:center}
 .pair{position:fixed;inset:0;z-index:20;display:none;place-items:center;padding:20px;
   background:rgba(4,5,9,.82);backdrop-filter:blur(8px)}
@@ -165,14 +185,25 @@ body.offline .ctl{opacity:.45;pointer-events:none;filter:saturate(.5)}
   <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
   <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+  <symbol id="i-cast" viewBox="0 0 24 24"><path d="M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/><path d="M2 12a9 9 0 0 1 8 8M2 16a5 5 0 0 1 4 4"/><line x1="2" y1="20" x2="2.01" y2="20"/></symbol>
+  <symbol id="i-swap" viewBox="0 0 24 24"><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></symbol>
 </svg>
 <header>
   <span class="logo">Δ</span>
-  <div class="tt"><strong>AetherVault</strong><small id="sub">télécommande</small></div>
+  <div class="tt"><strong>AetherVault</strong><small id="sub">télécommande · PC (source)</small></div>
   <span class="pill"><span id="dot" class="dot wait"></span><span id="conn">connexion…</span><span id="rtt"></span></span>
   <button class="icot" id="hap" title="Vibrations" aria-label="Vibrations"><svg class="icon"><use href="#i-vibrate"></use></svg></button>
   <button class="icot" id="wake" title="Garder l'écran allumé" aria-label="Garder l'écran allumé"><svg class="icon"><use href="#i-sun"></use></svg></button>
 </header>
+
+<div class="targetbar ctl" id="targetBar">
+  <div class="target-info">
+    <span class="target-badge" id="targetBadge"><svg class="icon"><use href="#i-monitor"></use></svg><span id="targetLabel">PC (source)</span></span>
+    <span class="target-note" id="targetNote">Aucun appareil Diffuser connecté</span>
+  </div>
+  <div class="target-actions" id="targetActions"></div>
+</div>
 
 <main>
   <div class="col">
@@ -264,8 +295,87 @@ let token = new URLSearchParams(location.search).get("token") || localStorage.ge
 let ws = null, retry = null, attempts = 0, pingTimer = null, dragging = false, wakeLock = null;
 let hap = localStorage.getItem(LS_HAP) !== "0";
 let wantWake = localStorage.getItem(LS_WAKE) === "1";
+let currentTargets = { active: "pc", targets: [{ id: "pc", label: "PC (source)", kind: "pc", detail: null }] };
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
 const buzz = (ms) => { if (hap && navigator.vibrate) navigator.vibrate(ms); };
+
+function resolveCover(url) {
+  if (!url) return "";
+  if (url.startsWith("/_diffuser/file?")) {
+    return "/cover" + url.slice("/_diffuser/file".length) + "&token=" + encodeURIComponent(token);
+  }
+  try {
+    const parsed = new URL(url);
+    if (parsed.hostname === "asset.localhost") {
+      const p = decodeURIComponent(parsed.pathname.replace(/^\/+/, ""));
+      return "/cover?p=" + encodeURIComponent(p) + "&token=" + encodeURIComponent(token);
+    }
+  } catch {}
+  return url;
+}
+
+function activeTargetObj() {
+  return currentTargets.targets.find((t) => t.id === currentTargets.active) || currentTargets.targets[0] || { id: "pc", label: "PC (source)", kind: "pc", detail: null };
+}
+
+function renderTargets() {
+  const active = activeTargetObj();
+  const diffusers = currentTargets.targets.filter((t) => t.kind === "diffuser");
+  const isDiff = active.kind === "diffuser";
+
+  $("targetBadge").className = "target-badge" + (isDiff ? " diffuser" : "");
+  $("targetBadge").innerHTML = iconSvg(isDiff ? "cast" : "monitor") + `<span id="targetLabel"></span>`;
+  $("targetLabel").textContent = active.label;
+  $("sub").textContent = "télécommande · " + active.label;
+  $("hint").textContent = isDiff
+    ? `Même réseau Wi-Fi · pilotage de ${active.label} (Diffuser).`
+    : "Même réseau Wi-Fi que le PC · le son sort du PC, pas du téléphone.";
+
+  const actions = $("targetActions");
+  actions.innerHTML = "";
+
+  if (diffusers.length === 0) {
+    $("targetNote").textContent = "Aucun appareil Diffuser actif";
+    const btn = document.createElement("button");
+    btn.className = "target-toggle";
+    btn.disabled = true;
+    btn.innerHTML = iconSvg("swap");
+    btn.appendChild(document.createTextNode(" Basculer (Diffuser inactif)"));
+    actions.appendChild(btn);
+    return;
+  }
+
+  if (diffusers.length === 1) {
+    const other = isDiff ? currentTargets.targets[0] : diffusers[0];
+    $("targetNote").textContent = isDiff ? `Diffuser actif${active.detail ? " · " + active.detail : ""}` : `${diffusers[0].label} prêt`;
+    const btn = document.createElement("button");
+    btn.className = "target-toggle";
+    btn.innerHTML = iconSvg("swap");
+    btn.appendChild(document.createTextNode(" Passer sur " + other.label));
+    btn.addEventListener("click", () => {
+      buzz(12);
+      send({ action: "switch_target", target: other.id });
+    });
+    actions.appendChild(btn);
+    return;
+  }
+
+  $("targetNote").textContent = `${diffusers.length} appareils Diffuser actifs`;
+  const pills = document.createElement("div");
+  pills.className = "target-pills";
+  currentTargets.targets.forEach((t) => {
+    const btn = document.createElement("button");
+    btn.className = "target-pill" + (t.id === active.id ? " on" : "");
+    btn.textContent = t.detail ? `${t.label} (${t.detail})` : t.label;
+    btn.addEventListener("click", () => {
+      if (t.id === active.id) return;
+      buzz(12);
+      send({ action: "switch_target", target: t.id });
+    });
+    pills.appendChild(btn);
+  });
+  actions.appendChild(pills);
+}
 
 function setStatus(state, text) {
   $("dot").className = "dot " + (state === "on" ? "on" : state === "wait" ? "wait" : "");
@@ -304,11 +414,18 @@ async function connect() {
   ws.onmessage = (ev) => {
     let s; try { s = JSON.parse(ev.data); } catch { return; }
     if (s.type === "pong") { $("rtt").textContent = " · " + Math.max(0, Date.now() - (s.t || Date.now())) + " ms"; return; }
+    if (s.type === "targets") {
+      currentTargets = { active: s.active || "pc", targets: Array.isArray(s.targets) && s.targets.length ? s.targets : currentTargets.targets };
+      renderTargets();
+      return;
+    }
     if (s.type !== "state") return;
+    const active = activeTargetObj();
     $("title").textContent = s.title || "Aucune lecture";
-    $("artist").textContent = s.artist || "Lancez un titre depuis le logiciel";
+    $("artist").textContent = s.artist || `Lancez un titre sur ${active.label}`;
     const cov = $("cover");
-    if (s.cover) { cov.src = s.cover; cov.hidden = false; $("coverPh").style.display = "none"; }
+    const coverSrc = resolveCover(s.cover);
+    if (coverSrc) { cov.src = coverSrc; cov.hidden = false; $("coverPh").style.display = "none"; }
     else { cov.hidden = true; $("coverPh").style.display = ""; }
     $("play").innerHTML = iconSvg(s.playing ? "pause" : "play");
     $("eq").classList.toggle("paused", !s.playing);
@@ -386,6 +503,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+renderTargets();
 void connect();
 </script>
 </body>

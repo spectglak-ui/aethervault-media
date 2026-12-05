@@ -18,7 +18,7 @@ mod media;
 mod plan;
 mod play;
 mod probe;
-mod server;
+pub(crate) mod server;
 
 use std::net::SocketAddr;
 use std::ops::RangeInclusive;
@@ -249,6 +249,7 @@ pub async fn stop(app: &AppHandle) -> Result<(), String> {
             app.unlisten(id);
         }
         persist_sessions(&running.shared);
+        crate::remote::clear_diffuser_conns(app);
         log::info!("[diffuser] désactivé");
     }
     Ok(())
@@ -407,6 +408,7 @@ pub async fn diffuser_list_devices(
 
 #[tauri::command]
 pub async fn diffuser_disconnect_device(
+    app: AppHandle,
     state: tauri::State<'_, DiffuserManager>,
     id: String,
 ) -> Result<(), String> {
@@ -415,6 +417,8 @@ pub async fn diffuser_disconnect_device(
         running.shared.auth.remove(&id);
         persist_sessions(&running.shared);
     }
+    drop(guard);
+    crate::remote::close_diffuser_session_conns(&app, &id);
     Ok(())
 }
 
