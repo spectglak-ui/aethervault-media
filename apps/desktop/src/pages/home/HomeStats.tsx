@@ -5,8 +5,10 @@ import type { Category } from "@aethervault/shared-types";
 import { titleApi, type WatchSession, type WatchStats } from "../../features/title/api";
 import { CountUp } from "./CountUp";
 import { tintFor } from "./homeTheme";
+import { useI18n } from "../../i18n";
 
-const DAY_LETTERS = ["D", "L", "M", "M", "J", "V", "S"];
+const DAY_LETTERS_FR = ["D", "L", "M", "M", "J", "V", "S"];
+const DAY_LETTERS_EN = ["S", "M", "T", "W", "T", "F", "S"];
 const RING_RADIUS = 54;
 const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
 
@@ -18,7 +20,8 @@ interface WeekDay {
 }
 
 /** Séances par jour sur les 7 derniers jours (aujourd'hui = dernière barre). */
-function buildWeek(sessions: WatchSession[]): WeekDay[] {
+function buildWeek(sessions: WatchSession[], dateLocale = "fr-FR"): WeekDay[] {
+  const letters = dateLocale.startsWith("en") ? DAY_LETTERS_EN : DAY_LETTERS_FR;
   const base = new Date();
   base.setHours(0, 0, 0, 0);
   const days: WeekDay[] = [];
@@ -26,8 +29,8 @@ function buildWeek(sessions: WatchSession[]): WeekDay[] {
     const d = new Date(base);
     d.setDate(base.getDate() - back);
     days.push({
-      letter: DAY_LETTERS[d.getDay()],
-      label: d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" }),
+      letter: letters[d.getDay()],
+      label: d.toLocaleDateString(dateLocale, { weekday: "long", day: "numeric", month: "long" }),
       count: 0,
       today: back === 0,
     });
@@ -50,9 +53,11 @@ function buildWeek(sessions: WatchSession[]): WeekDay[] {
  */
 export function HomeStats({ categories }: { categories: Category[] }) {
   const navigate = useNavigate();
+  const { dateLocale, t, translateCategory } = useI18n();
   const [stats, setStats] = useState<WatchStats | null>(null);
   const [genres, setGenres] = useState<[string, number][]>([]);
-  const [week, setWeek] = useState<WeekDay[]>(() => buildWeek([]));
+  const [sessions, setSessions] = useState<WatchSession[]>([]);
+  const week = buildWeek(sessions, dateLocale);
   // Les anneaux/barres démarrent « vides » puis se remplissent au premier
   // rendu (transition CSS ; coupée si l'utilisateur réduit les animations).
   const [ready, setReady] = useState(false);
@@ -80,7 +85,7 @@ export function HomeStats({ categories }: { categories: Category[] }) {
     to.setDate(to.getDate() + 1);
     titleApi
       .watchSessions(from.toISOString(), to.toISOString())
-      .then((sessions) => alive && setWeek(buildWeek(sessions)))
+      .then((loaded) => alive && setSessions(loaded))
       .catch(() => {});
     return () => {
       alive = false;
@@ -91,7 +96,7 @@ export function HomeStats({ categories }: { categories: Category[] }) {
     .filter((c) => c.key !== "private" && (c.title_count ?? 0) > 0)
     .map((c) => ({
       key: c.key,
-      name: c.name,
+      name: translateCategory(c.key, c.name),
       count: c.title_count ?? 0,
       tint: tintFor(c.key),
     }));
@@ -112,20 +117,20 @@ export function HomeStats({ categories }: { categories: Category[] }) {
   const noWatch = stats !== null && stats.sessionCount === 0;
 
   return (
-    <section className="avm-hx-section" aria-label="En chiffres">
+    <section className="avm-hx-section" aria-label={t("library.homeStats.sectionAria")}>
       <div className="avm-hx-head">
-        <span className="avm-hx-kicker">Votre médiathèque</span>
-        <h2>En chiffres</h2>
+        <span className="avm-hx-kicker">{t("library.homeStats.kicker")}</span>
+        <h2>{t("library.homeStats.title")}</h2>
       </div>
 
       <div className="avm-hx-stats">
         {/* Répartition */}
         <article className="avm-hx-card">
           <header className="avm-hx-card__label">
-            <Library size={14} /> Médiathèque
+            <Library size={14} /> {t("library.homeStats.libraryHeading")}
           </header>
           <div className="avm-hx-donut">
-            <svg viewBox="0 0 140 140" role="img" aria-label={`${total} titres au total`}>
+            <svg viewBox="0 0 140 140" role="img" aria-label={t("library.homeStats.donutAria", { total })}>
               <circle className="avm-hx-donut__track" cx="70" cy="70" r={RING_RADIUS} />
               <g transform="rotate(-90 70 70)">
                 {arcs.map((arc) => (
@@ -146,11 +151,11 @@ export function HomeStats({ categories }: { categories: Category[] }) {
               <span className="avm-hx-big">
                 <CountUp value={total} />
               </span>
-              <span className="avm-hx-muted">titres</span>
+              <span className="avm-hx-muted">{t("library.homeStats.titlesUnit")}</span>
             </div>
           </div>
           <ul className="avm-hx-legend">
-            {slices.length === 0 && <li className="avm-hx-muted">Aucun titre pour l'instant.</li>}
+            {slices.length === 0 && <li className="avm-hx-muted">{t("library.homeStats.noTitles")}</li>}
             {slices.map((slice) => (
               <li key={slice.key}>
                 <span className="avm-hx-legend__dot" style={{ background: `rgb(${slice.tint})` }} />
@@ -164,34 +169,37 @@ export function HomeStats({ categories }: { categories: Category[] }) {
         {/* Time Capsule */}
         <article className="avm-hx-card">
           <header className="avm-hx-card__label">
-            <Hourglass size={14} /> Time Capsule
+            <Hourglass size={14} /> {t("library.homeStats.timeCapsuleHeading")}
           </header>
           <div className="avm-hx-hours">
             <span className="avm-hx-big avm-hx-big--xl">
               <CountUp value={stats?.totalHours ?? 0} decimals={1} />
             </span>
-            <span className="avm-hx-muted">heures regardées</span>
+            <span className="avm-hx-muted">{t("library.homeStats.hoursWatched")}</span>
           </div>
           <div className="avm-hx-chips">
             <div>
               <strong>{stats?.sessionCount ?? 0}</strong>
-              <span>séances</span>
+              <span>{t("library.homeStats.sessions")}</span>
             </div>
             <div>
               <strong>{stats?.uniqueTitles ?? 0}</strong>
-              <span>titres vus</span>
+              <span>{t("library.homeStats.titlesSeen")}</span>
             </div>
             <div>
               <strong>{stats?.uniqueGenres ?? 0}</strong>
-              <span>genres</span>
+              <span>{t("library.homeStats.genres")}</span>
             </div>
           </div>
-          <div className="avm-hx-week" aria-label="Séances des 7 derniers jours">
+          <div className="avm-hx-week" aria-label={t("library.homeStats.weekAria")}>
             {week.map((day, i) => (
               <div
                 key={i}
                 className={`avm-hx-week__day${day.today ? " avm-hx-week__day--today" : ""}`}
-                title={`${day.label} : ${day.count} séance${day.count > 1 ? "s" : ""}`}
+                title={t(day.count > 1 ? "library.homeStats.dayTooltipPlural" : "library.homeStats.dayTooltip", {
+                  date: day.label,
+                  count: day.count,
+                })}
               >
                 <span className="avm-hx-week__track">
                   <span
@@ -204,21 +212,21 @@ export function HomeStats({ categories }: { categories: Category[] }) {
             ))}
           </div>
           {noWatch && (
-            <p className="avm-hx-muted avm-hx-hint">Lancez un titre : vos statistiques apparaîtront ici.</p>
+            <p className="avm-hx-muted avm-hx-hint">{t("library.homeStats.noWatchHint")}</p>
           )}
           <button type="button" className="avm-hx-link" onClick={() => navigate("/stats")}>
-            Ouvrir la Time Capsule <ArrowRight size={14} />
+            {t("library.homeStats.openTimeCapsule")} <ArrowRight size={14} />
           </button>
         </article>
 
         {/* Genres favoris */}
         <article className="avm-hx-card">
           <header className="avm-hx-card__label">
-            <Flame size={14} /> Genres favoris
+            <Flame size={14} /> {t("library.homeStats.favoriteGenresHeading")}
           </header>
           {genres.length === 0 ? (
             <p className="avm-hx-muted avm-hx-hint">
-              Vos genres favoris apparaîtront ici après quelques visionnages.
+              {t("library.homeStats.noGenresHint")}
             </p>
           ) : (
             <ul className="avm-hx-genres">

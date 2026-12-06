@@ -9,6 +9,7 @@ import type { Category, TitleSummary } from "@aethervault/shared-types";
 import { titleApi, type WatchSession, type WatchStats } from "../features/title/api";
 import { categoryApi } from "../features/category/api";
 import { assetUrl } from "../lib/assetUrl";
+import { useI18n } from "../i18n";
 import "./pages.css";
 
 /**
@@ -17,6 +18,7 @@ top genres, top titres, "il y a 1 an", top annuel.
 */
 export function StatsPage() {
   const navigate = useNavigate();
+  const { t } = useI18n();
   const [stats, setStats] = useState<WatchStats | null>(null);
   const [topGenres, setTopGenres] = useState<[string, number][]>([]);
   const [topTitles, setTopTitles] = useState<TitleSummary[]>([]);
@@ -76,12 +78,7 @@ export function StatsPage() {
   /** Bouton reset (0.3.0) : efface watch_history du profil puis
   recharge tous les compteurs. Confirmation obligatoire. */
   const handleReset = async () => {
-    if (
-      !window.confirm(
-        "Remettre les compteurs Time Capsule à zéro ?\nL'historique de visionnage de ce profil sera définitivement effacé."
-      )
-    )
-      return;
+    if (!window.confirm(t("socialTv.stats.resetConfirm"))) return;
     setResetting(true);
     try {
       await invoke("reset_watch_stats");
@@ -103,45 +100,49 @@ export function StatsPage() {
       <ModernPageHeader
         icon={<StatsIcon size={26} />}
         tint={PAGE_TINTS.stats}
-        kicker="Vos statistiques"
-        title="Time Capsule"
-        description="Vos statistiques de visionnage : heures regardées, genres préférés, titres les plus vus."
+        kicker={t("socialTv.stats.kicker")}
+        title={t("socialTv.stats.title")}
+        description={t("socialTv.stats.description")}
         actions={
           <Button variant="ghost" onClick={() => void handleReset()} disabled={resetting}>
-            <Trash2 size={14} /> {resetting ? "Réinitialisation…" : "Réinitialiser"}
+            <Trash2 size={14} /> {resetting ? t("socialTv.stats.resetting") : t("socialTv.stats.resetBtn")}
           </Button>
         }
       />
       {stats === null ? (
-        <p>Chargement…</p>
+        <p>{t("socialTv.stats.loading")}</p>
       ) : (
         <>
           <div className="avm-stats-grid">
             <div className="avm-stats-card">
-              <h3>Heures regardées</h3>
-              <p className="avm-stats-value">{stats.totalHours.toFixed(1)} h</p>
+              <h3>{t("socialTv.stats.hoursWatched")}</h3>
+              <p className="avm-stats-value">
+                {t("socialTv.stats.hoursValue", { hours: stats.totalHours.toFixed(1) })}
+              </p>
             </div>
             <div className="avm-stats-card">
-              <h3>Sessions</h3>
+              <h3>{t("socialTv.stats.sessions")}</h3>
               <p className="avm-stats-value">{stats.sessionCount}</p>
             </div>
             <div className="avm-stats-card">
-              <h3>Titres uniques</h3>
+              <h3>{t("socialTv.stats.uniqueTitles")}</h3>
               <p className="avm-stats-value">{stats.uniqueTitles}</p>
             </div>
             <div className="avm-stats-card">
-              <h3>Genres explorés</h3>
+              <h3>{t("socialTv.stats.exploredGenres")}</h3>
               <p className="avm-stats-value">{stats.uniqueGenres}</p>
             </div>
           </div>
           {topGenres.length > 0 && (
             <section className="avm-stats-section">
-              <h2>Top genres</h2>
+              <h2>{t("socialTv.stats.topGenres")}</h2>
               <div className="avm-stats-genres">
                 {topGenres.map(([genre, count]) => (
                   <div key={genre} className="avm-stats-genre">
                     <span>{genre}</span>
-                    <span className="avm-stats-genre-count">{count} session(s)</span>
+                    <span className="avm-stats-genre-count">
+                      {t("socialTv.stats.genreSessions", { count })}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -149,7 +150,7 @@ export function StatsPage() {
           )}
           {topTitles.length > 0 && (
             <section className="avm-stats-section">
-              <h2>Titres les plus regardés</h2>
+              <h2>{t("socialTv.stats.topTitles")}</h2>
               <div className="avm-category-grid avm-category-grid--posters">
                 {topTitles.map((title) => (
                   <button key={title.id} className="avm-explore-card" onClick={() => openTitle(title)}>
@@ -166,15 +167,15 @@ export function StatsPage() {
           )}
           {yearAgoSessions.length > 0 && (
             <section className="avm-stats-section">
-              <h2>Il y a 1 an</h2>
+              <h2>{t("socialTv.stats.oneYearAgoTitle")}</h2>
               <p className="avm-settings-muted">
-                Vous regardiez {yearAgoSessions.length} session(s) à cette période l'an dernier.
+                {t("socialTv.stats.oneYearAgoDesc", { count: yearAgoSessions.length })}
               </p>
             </section>
           )}
           {yearTop.length > 0 && (
             <section className="avm-stats-section">
-              <h2>Top 10 de l'année</h2>
+              <h2>{t("socialTv.stats.yearTopTitle")}</h2>
               <div className="avm-category-grid avm-category-grid--posters">
                 {yearTop.map((title) => (
                   <button key={title.id} className="avm-explore-card" onClick={() => openTitle(title)}>
@@ -192,8 +193,8 @@ export function StatsPage() {
           {stats.sessionCount === 0 && (
             <EmptyState
               icon={<BarChart3 size={32} />}
-              title="Aucune statistique pour l'instant"
-              description="Regardez quelques films ou séries pour voir vos statistiques ici."
+              title={t("socialTv.stats.emptyTitle")}
+              description={t("socialTv.stats.emptyDesc")}
             />
           )}
         </>

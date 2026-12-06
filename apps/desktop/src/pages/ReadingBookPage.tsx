@@ -3,7 +3,8 @@ import { useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Maximize, Minimize, RotateCcw, Settings, X } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { readingApi, type ReadingBook } from "../features/reading/api";
-import { usePageFlip } from "../features/reader/usePageFlip";
+import { clearPageFlipCaches, usePageFlip } from "../features/reader/usePageFlip";
+import { translate, useI18n } from "../i18n";
 import "../features/reader/book-reader.css";
 import "./readingBookPage.css";
 
@@ -28,6 +29,7 @@ function probeImageRatio(url: string): Promise<number> {
 }
 
 export function ReadingBookPage() {
+  const { t } = useI18n();
   const { id } = useParams<{ id: string }>();
   const bookId = Number(id);
   const navigate = useNavigate();
@@ -53,6 +55,10 @@ export function ReadingBookPage() {
   const prevPageRef = useRef(0);
 
   useEffect(() => {
+    return () => clearPageFlipCaches();
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
@@ -65,7 +71,7 @@ export function ReadingBookPage() {
 
         const library = libraries.find((lib) => lib.id === b.library_id);
         if (!library) {
-          throw new Error("Bibliothèque du livre introuvable.");
+          throw new Error(translate("privateReading.reading.bookLibNotFound"));
         }
 
         setBook(b);
@@ -73,7 +79,7 @@ export function ReadingBookPage() {
         setIsRtl(library.kind === "manga");
         if (p && p.current_page > 0) setCurrentPage(p.current_page);
         if (b.page_count <= 0) {
-          setError("Aucune page extraite pour ce livre — relancez un scan de la bibliothèque.");
+          setError(translate("privateReading.reading.bookNoPages"));
           return;
         }
         const paths = await Promise.all(
@@ -136,16 +142,16 @@ export function ReadingBookPage() {
 
   const handleResetProgress = useCallback(async () => {
     if (!book) return;
-    if (!window.confirm(`Réinitialiser la progression de « ${book.title} » ? Il repartira page 1.`)) return;
+    if (!window.confirm(t("privateReading.reading.bookResetConfirm", { title: book.title }))) return;
     try {
       await readingApi.resetProgress(bookId);
       setCurrentPage(0);
       navigate(-1);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      setError(`Réinitialisation impossible : ${msg}`);
+      setError(t("privateReading.reading.bookResetErr", { msg }));
     }
-  }, [book, bookId, navigate]);
+  }, [book, bookId, navigate, t]);
 
   const { containerRef, flipNext, flipPrev } = usePageFlip({
     images: pageUrls,
@@ -249,14 +255,14 @@ export function ReadingBookPage() {
     >
       {loading && (
         <div className="rbk-loader">
-          <div>Extraction des pages…</div>
+          <div>{t("privateReading.reading.extractingPages")}</div>
         </div>
       )}
 
       {error && (
         <div className="rbk-error">
           <button className="rbk-back-btn" onClick={() => navigate(-1)}>
-            <ArrowLeft size={16} /> Retour
+            <ArrowLeft size={16} /> {t("privateReading.reading.backBtn")}
           </button>
           <div>{error}</div>
         </div>
@@ -277,7 +283,7 @@ export function ReadingBookPage() {
                 {simpleUrl ? (
                   <img
                     src={simpleUrl}
-                    alt={`Page ${currentPage + 1}`}
+                    alt={t("privateReading.reading.pageNumber", { num: currentPage + 1 })}
                     className="rbk-img"
                     draggable={false}
                     onLoad={(e) => {
@@ -293,7 +299,7 @@ export function ReadingBookPage() {
                     }}
                   />
                 ) : (
-                  <div className="rbk-placeholder">Page indisponible</div>
+                  <div className="rbk-placeholder">{t("privateReading.reading.pageUnavailable")}</div>
                 )}
               </div>
             )}
@@ -304,7 +310,7 @@ export function ReadingBookPage() {
                   <div key={i} className="rbk-vertical__item">
                     <img
                       src={url}
-                      alt={`Page ${i + 1}`}
+                      alt={t("privateReading.reading.pageNumber", { num: i + 1 })}
                       className="rbk-img"
                       loading="lazy"
                       draggable={false}
@@ -318,7 +324,7 @@ export function ReadingBookPage() {
           <div className={`rbk-ui ${uiVisible ? "rbk-ui--visible" : ""}`}>
             <div className="rbk-topbar">
               <button className="rbk-back-btn" onClick={() => navigate(-1)}>
-                <ArrowLeft size={16} /> Retour
+                <ArrowLeft size={16} /> {t("privateReading.reading.backBtn")}
               </button>
               <div className="rbk-title">
                 <div className="rbk-title__name">{book?.title ?? "—"}</div>
@@ -330,21 +336,21 @@ export function ReadingBookPage() {
                 <button
                   className="rbk-icon-btn"
                   onClick={handleResetProgress}
-                  title="Réinitialiser la progression"
+                  title={t("privateReading.reading.resetProgressTitle")}
                 >
                   <RotateCcw size={18} />
                 </button>
                 <button
                   className="rbk-icon-btn"
                   onClick={() => setSettingsOpen((o) => !o)}
-                  title="Réglages"
+                  title={t("privateReading.reading.settingsTitle")}
                 >
                   <Settings size={18} />
                 </button>
                 <button
                   className="rbk-icon-btn"
                   onClick={() => setIsFullscreen((f) => !f)}
-                  title="Plein écran"
+                  title={t("privateReading.reading.fullscreenTitle")}
                 >
                   {isFullscreen ? <Minimize size={18} /> : <Maximize size={18} />}
                 </button>
@@ -357,7 +363,7 @@ export function ReadingBookPage() {
                 onClick={() => handleFlip(Math.max(0, currentPage - 1))}
                 disabled={currentPage <= 0}
               >
-                {isRtl ? "➡" : "⬅"} Précédent
+                {isRtl ? "➡" : "⬅"} {t("privateReading.reading.prevBtn")}
               </button>
               <div className="rbk-progress-wrap">
                 <input
@@ -377,50 +383,50 @@ export function ReadingBookPage() {
                 onClick={() => handleFlip(Math.min(pageUrls.length - 1, currentPage + 1))}
                 disabled={currentPage >= pageUrls.length - 1}
               >
-                Suivant {isRtl ? "⬅" : "➡"}
+                {t("privateReading.reading.nextBtn")} {isRtl ? "⬅" : "➡"}
               </button>
             </div>
 
             {settingsOpen && (
               <div className="rbk-settings" onClick={(e) => e.stopPropagation()}>
                 <div className="rbk-settings__head">
-                  <span>Réglages de lecture</span>
+                  <span>{t("privateReading.reading.readerSettingsHeading")}</span>
                   <button className="rbk-icon-btn" onClick={() => setSettingsOpen(false)}>
                     <X size={16} />
                   </button>
                 </div>
 
                 <div className="rbk-settings__row">
-                  <span className="rbk-settings__label">Mode d'affichage</span>
+                  <span className="rbk-settings__label">{t("privateReading.reading.displayModeLabel")}</span>
                   <div className="rbk-segmented">
                     <button
                       className={`rbk-segmented__opt ${mode === "spread" ? "rbk-segmented__opt--active" : ""}`}
                       onClick={() => setMode("spread")}
                     >
-                      Double
+                      {t("privateReading.reading.modeSpread")}
                     </button>
                     <button
                       className={`rbk-segmented__opt ${mode === "simple" ? "rbk-segmented__opt--active" : ""}`}
                       onClick={() => setMode("simple")}
                     >
-                      Simple
+                      {t("privateReading.reading.modeSimple")}
                     </button>
                     <button
                       className={`rbk-segmented__opt ${mode === "scroll" ? "rbk-segmented__opt--active" : ""}`}
                       onClick={() => setMode("scroll")}
                     >
-                      Scroll
+                      {t("privateReading.reading.modeScroll")}
                     </button>
                   </div>
                 </div>
 
                 {mode !== "scroll" && (
                   <div className="rbk-settings__row">
-                    <span className="rbk-settings__label">Animation</span>
+                    <span className="rbk-settings__label">{t("privateReading.reading.animationLabel")}</span>
                     {mode === "spread" ? (
                       <div className="rbk-segmented">
                         <button className="rbk-segmented__opt rbk-segmented__opt--active" disabled>
-                          3D (page curl)
+                          {t("privateReading.reading.anim3dCurl")}
                         </button>
                       </div>
                     ) : (
@@ -429,19 +435,19 @@ export function ReadingBookPage() {
                           className={`rbk-segmented__opt ${animationMode === "flip" ? "rbk-segmented__opt--active" : ""}`}
                           onClick={() => setAnimationMode("flip")}
                         >
-                          3D
+                          {t("privateReading.reading.anim3d")}
                         </button>
                         <button
                           className={`rbk-segmented__opt ${animationMode === "slide" ? "rbk-segmented__opt--active" : ""}`}
                           onClick={() => setAnimationMode("slide")}
                         >
-                          Slide
+                          {t("privateReading.reading.animSlide")}
                         </button>
                         <button
                           className={`rbk-segmented__opt ${animationMode === "fade" ? "rbk-segmented__opt--active" : ""}`}
                           onClick={() => setAnimationMode("fade")}
                         >
-                          Fondu
+                          {t("privateReading.reading.animFade")}
                         </button>
                       </div>
                     )}
@@ -450,50 +456,52 @@ export function ReadingBookPage() {
 
                 {mode !== "scroll" && (
                   <div className="rbk-settings__row">
-                    <span className="rbk-settings__label">Sens de lecture</span>
+                    <span className="rbk-settings__label">{t("privateReading.reading.readingDirLabel")}</span>
                     <div className="rbk-segmented">
                       <button
                         className={`rbk-segmented__opt ${!isRtl ? "rbk-segmented__opt--active" : ""}`}
                         onClick={() => setIsRtl(false)}
                       >
-                        Gauche → Droite
+                        {t("privateReading.reading.dirLtr")}
                       </button>
                       <button
                         className={`rbk-segmented__opt ${isRtl ? "rbk-segmented__opt--active" : ""}`}
                         onClick={() => setIsRtl(true)}
                       >
-                        Droite → Gauche
+                        {t("privateReading.reading.dirRtl")}
                       </button>
                     </div>
                   </div>
                 )}
 
                 <div className="rbk-settings__row">
-                  <span className="rbk-settings__label">Amélioration image</span>
+                  <span className="rbk-settings__label">{t("privateReading.reading.imageFilterLabel")}</span>
                   <div className="rbk-segmented">
                     <button
                       className={`rbk-segmented__opt ${filterMode === "none" ? "rbk-segmented__opt--active" : ""}`}
                       onClick={() => setFilterMode("none")}
                     >
-                      Normal
+                      {t("privateReading.reading.filterNormal")}
                     </button>
                     <button
                       className={`rbk-segmented__opt ${filterMode === "grayscale" ? "rbk-segmented__opt--active" : ""}`}
                       onClick={() => setFilterMode("grayscale")}
                     >
-                      N&B
+                      {t("privateReading.reading.filterGrayscale")}
                     </button>
                     <button
                       className={`rbk-segmented__opt ${filterMode === "vivid" ? "rbk-segmented__opt--active" : ""}`}
                       onClick={() => setFilterMode("vivid")}
                     >
-                      Vif
+                      {t("privateReading.reading.filterVivid")}
                     </button>
                   </div>
                 </div>
 
                 <div className="rbk-settings__row">
-                  <span className="rbk-settings__label">Zoom ({Math.round(zoom * 100)}%)</span>
+                  <span className="rbk-settings__label">
+                    {t("privateReading.reading.zoomLabel", { pct: Math.round(zoom * 100) })}
+                  </span>
                   <div className="rbk-zoom-row">
                     <input
                       type="range"

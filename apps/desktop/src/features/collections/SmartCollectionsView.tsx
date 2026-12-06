@@ -22,21 +22,24 @@ import type {
 } from "@aethervault/shared-types";
 import { titleApi } from "../title/api";
 import { assetUrl } from "../../lib/assetUrl";
+import { translate, useI18n } from "../../i18n";
 import "./smart.css";
 
-const KINDS: { kind: SmartCollectionKind; label: string; icon: typeof Film }[] = [
-  { kind: "saga", label: "Sagas", icon: Film },
-  { kind: "genre", label: "Genres", icon: Tag },
-  { kind: "director", label: "Réalisateurs", icon: Clapperboard },
-  { kind: "actor", label: "Acteurs", icon: Users },
-  { kind: "studio", label: "Studios", icon: Building2 },
-  { kind: "decade", label: "Décennies", icon: CalendarDays },
-  { kind: "quality", label: "Qualité", icon: MonitorPlay },
-  { kind: "rating", label: "Mieux notés", icon: Star },
+const KINDS: { kind: SmartCollectionKind; labelKey: `library.smartCollections.${SmartCollectionKind}`; icon: typeof Film }[] = [
+  { kind: "saga", labelKey: "library.smartCollections.saga", icon: Film },
+  { kind: "genre", labelKey: "library.smartCollections.genre", icon: Tag },
+  { kind: "director", labelKey: "library.smartCollections.director", icon: Clapperboard },
+  { kind: "actor", labelKey: "library.smartCollections.actor", icon: Users },
+  { kind: "studio", labelKey: "library.smartCollections.studio", icon: Building2 },
+  { kind: "decade", labelKey: "library.smartCollections.decade", icon: CalendarDays },
+  { kind: "quality", labelKey: "library.smartCollections.quality", icon: MonitorPlay },
+  { kind: "rating", labelKey: "library.smartCollections.rating", icon: Star },
 ];
 
 function displayName(collection: SmartCollection): string {
-  return collection.kind === "quality" ? `Qualité ${collection.name}` : collection.name;
+  return collection.kind === "quality"
+    ? translate("library.smartCollections.qualityTitle", { name: collection.name })
+    : collection.name;
 }
 
 function Mosaic({ posters }: { posters: string[] }) {
@@ -68,6 +71,7 @@ function Mosaic({ posters }: { posters: string[] }) {
  */
 export function SmartCollectionsView({ categories }: { categories: Category[] }) {
   const navigate = useNavigate();
+  const { t } = useI18n();
   const [collections, setCollections] = useState<SmartCollection[] | null>(null);
   const [kind, setKind] = useState<SmartCollectionKind | null>(null);
   const [opened, setOpened] = useState<SmartCollection | null>(null);
@@ -136,7 +140,7 @@ export function SmartCollectionsView({ categories }: { categories: Category[] })
       .catch(() => setTitles([]));
   }, [opened]);
 
-  if (collections === null) return <p>Chargement…</p>;
+  if (collections === null) return <p>{t("library.common.loading")}</p>;
 
   const categoryKeyOf = (title: TitleSummary) =>
     categories.find((category) => category.id === title.category_id)?.key;
@@ -146,17 +150,22 @@ export function SmartCollectionsView({ categories }: { categories: Category[] })
       <div>
         <div className="avm-smart-detail__head">
           <Button variant="ghost" onClick={() => setOpened(null)}>
-            <ChevronLeft size={16} style={{ verticalAlign: "text-bottom" }} /> Collections
+            <ChevronLeft size={16} style={{ verticalAlign: "text-bottom" }} /> {t("library.smartCollections.back")}
           </Button>
           <h2 className="avm-smart-detail__title">{displayName(opened)}</h2>
           <span className="avm-settings-muted">
-            {opened.count} titre{opened.count > 1 ? "s" : ""}
+            {t(opened.count > 1 ? "library.common.titleCountMany" : "library.common.titleCountOne", {
+              count: opened.count,
+            })}
           </span>
         </div>
         {titles === null ? (
-          <p>Chargement…</p>
+          <p>{t("library.common.loading")}</p>
         ) : titles.length === 0 ? (
-          <EmptyState title="Collection vide" description="Aucun titre ne correspond pour l'instant." />
+          <EmptyState
+            title={t("library.smartCollections.emptyTitle")}
+            description={t("library.smartCollections.emptyDesc")}
+          />
         ) : (
           <div className="avm-category-grid avm-category-grid--posters">
             {titles.map((title) => {
@@ -191,9 +200,9 @@ export function SmartCollectionsView({ categories }: { categories: Category[] })
   const sagaHint =
     kind === "saga" && current.length === 0
       ? saga && !saga.tmdb_configured
-        ? "Les sagas viennent de TMDB : configurez votre clé TMDB dans les Paramètres pour les détecter automatiquement."
+        ? t("library.smartCollections.sagaMissingTmdb")
         : progress === null
-          ? "Aucune saga détectée pour l'instant : il faut au moins deux films d'une même saga dans votre catalogue."
+          ? t("library.smartCollections.sagaNoneYet")
           : null
       : null;
 
@@ -201,18 +210,21 @@ export function SmartCollectionsView({ categories }: { categories: Category[] })
     <div>
       {progress && (
         <p className="avm-smart-banner" role="status">
-          Détection des sagas en cours… {progress.processed}/{progress.total}
+          {t("library.smartCollections.sagaDetecting", {
+            processed: progress.processed,
+            total: progress.total,
+          })}
         </p>
       )}
       {available.length === 0 ? (
         <EmptyState
-          title="Pas encore de collections automatiques"
-          description="Elles apparaissent toutes seules dès que votre catalogue contient assez de titres liés (même genre, même réalisateur, même saga…). Lancez un scan de vos bibliothèques pour commencer."
+          title={t("library.smartCollections.noneTitle")}
+          description={t("library.smartCollections.noneDesc")}
         />
       ) : (
         <>
-          <div className="avm-smart-tabs" role="tablist" aria-label="Type de collection">
-            {available.map(({ kind: k, label, icon: Icon }) => (
+          <div className="avm-smart-tabs" role="tablist" aria-label={t("library.smartCollections.tabsAria")}>
+            {available.map(({ kind: k, labelKey, icon: Icon }) => (
               <button
                 key={k}
                 role="tab"
@@ -221,7 +233,7 @@ export function SmartCollectionsView({ categories }: { categories: Category[] })
                 onClick={() => setKind(k)}
               >
                 <Icon size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-                {label}
+                {t(labelKey)}
                 <span className="avm-smart-tabs__count">
                   {collections.filter((c) => c.kind === k).length}
                 </span>
@@ -240,7 +252,9 @@ export function SmartCollectionsView({ categories }: { categories: Category[] })
                 <span className="avm-smart-card__body">
                   <span className="avm-smart-card__name">{displayName(collection)}</span>
                   <span className="avm-smart-card__count">
-                    {collection.count} titre{collection.count > 1 ? "s" : ""}
+                    {t(collection.count > 1 ? "library.common.titleCountMany" : "library.common.titleCountOne", {
+                      count: collection.count,
+                    })}
                   </span>
                 </span>
               </button>

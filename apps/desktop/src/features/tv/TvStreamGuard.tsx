@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Power } from "lucide-react";
 import { usePlayer } from "../../player/PlayerContext";
 import { playerApi } from "../player/api";
+import { useI18n } from "../../i18n";
 
 /**
  * 0.9.6 — GARDE-FOU TV (page d'accueil des chaînes) :
@@ -14,6 +15,7 @@ import { playerApi } from "../player/api";
  *     contrôle manuel garanti, quoi qu'il arrive.
  */
 export function TvStreamGuard() {
+  const { t } = useI18n();
   const { currentMedia, stop } = usePlayer();
   const [flash, setFlash] = useState(false);
   const tvActive = !!currentMedia && currentMedia.id < 0;
@@ -51,14 +53,14 @@ export function TvStreamGuard() {
       type="button"
       className="afy-btn-secondary"
       onClick={kill}
-      title="Coupe immédiatement le flux HLS au niveau mpv"
+      title={t("socialTv.tv.guardTitle")}
       style={{
         borderColor: flash ? "#2ec4b6" : undefined,
         color: flash ? "#2ec4b6" : undefined,
       }}
     >
       <Power size={14} />
-      {flash ? "Flux coupé ✓" : "Stop flux"}
+      {flash ? t("socialTv.tv.guardKilled") : t("socialTv.tv.guardStop")}
     </button>
   );
 }

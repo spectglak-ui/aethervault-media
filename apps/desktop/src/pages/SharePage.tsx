@@ -8,6 +8,7 @@ import { titleApi } from "../features/title/api";
 import { shareApi, type ShareOffer, type ShareProgress } from "../features/share/api";
 import "./pages.css";
 import { playUiSound } from "../features/sound/uiSounds";
+import { useI18n } from "../i18n";
 
 interface ShareableEpisode {
   mediaFileId: number;
@@ -21,6 +22,7 @@ interface ShareableEpisode {
  * Case « LAN uniquement » : jamais d'UPnP, zéro exposition internet.
  */
 export function SharePage() {
+  const { t } = useI18n();
   const [q, setQ] = useState("");
   const [results, setResults] = useState<TitleSearchResult[]>([]);
   const [pendingSeries, setPendingSeries] = useState<{
@@ -71,7 +73,7 @@ export function SharePage() {
       const result = await shareApi.start(mediaFileId, lanOnly);
       setOffer(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Partage impossible.");
+      setError(err instanceof Error ? err.message : t("socialTv.share.shareErr"));
     } finally {
       setBusyShare(false);
     }
@@ -82,7 +84,7 @@ export function SharePage() {
     if (result.kind === "movie") {
       const details = await titleApi.getDetails(result.id);
       if (details.media_file_id === null) {
-        setError("Ce film n'a aucun fichier disponible.");
+        setError(t("socialTv.share.noMovieFile"));
         return;
       }
       await startShare(details.media_file_id);
@@ -104,7 +106,7 @@ export function SharePage() {
       }
     }
     if (episodes.length === 0) {
-      setError("Aucun épisode disponible pour cette série.");
+      setError(t("socialTv.share.noSeriesEpisodes"));
       return;
     }
     setPendingSeries({ name: details.name, episodes });
@@ -126,7 +128,7 @@ export function SharePage() {
       setSavedPath(path);
       setReceiveCode("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Réception impossible.");
+      setError(err instanceof Error ? err.message : t("socialTv.share.receiveErr"));
     } finally {
       setBusyReceive(false);
     }
@@ -142,27 +144,27 @@ export function SharePage() {
       <ModernPageHeader
         icon={<ShareIcon size={26} />}
         tint={PAGE_TINTS.share}
-        kicker="Échange local"
-        title="Partage via code"
-        description="Envoyez un média à un ami AetherVault : P2P direct chiffré, aucun cloud, intégrité SHA-256."
+        kicker={t("socialTv.share.kicker")}
+        title={t("socialTv.share.title")}
+        description={t("socialTv.share.description")}
       />
       {error && <p className="avm-settings-error">{error}</p>}
       <div className="avm-share-grid">
         <section className="avm-share-panel">
-          <h2>Partager un média</h2>
+          <h2>{t("socialTv.share.shareTitle")}</h2>
           <label className="avm-share-lan">
             <input
               type="checkbox"
               checked={lanOnly}
               onChange={(event) => setLanOnly(event.target.checked)}
             />
-            LAN uniquement (jamais d'UPnP : zéro exposition internet, même réseau seulement)
+            {t("socialTv.share.lanOnlyLabel")}
           </label>
           <div className="avm-explore-bar">
             <input
               type="search"
               className="avm-explore-input"
-              placeholder="Nom d'un film ou d'une série…"
+              placeholder={t("socialTv.share.searchPlaceholder")}
               value={q}
               onChange={(event) => setQ(event.target.value)}
               onKeyDown={(event) => {
@@ -170,7 +172,7 @@ export function SharePage() {
               }}
             />
             <Button variant="secondary" onClick={search}>
-              Chercher
+              {t("socialTv.share.searchBtn")}
             </Button>
           </div>
           {results.length > 0 && (
@@ -183,7 +185,9 @@ export function SharePage() {
                 >
                   <span>{result.name}</span>
                   <span className="avm-card__subtitle">
-                    {result.kind === "movie" ? "Film" : "Série"}
+                    {result.kind === "movie"
+                      ? t("socialTv.share.kindMovie")
+                      : t("socialTv.share.kindSeries")}
                   </span>
                 </li>
               ))}
@@ -191,7 +195,9 @@ export function SharePage() {
           )}
           {pendingSeries && (
             <div style={{ marginTop: 12 }}>
-              <p className="avm-settings-muted">Épisode à partager de « {pendingSeries.name} » :</p>
+              <p className="avm-settings-muted">
+                {t("socialTv.share.pickEpisode", { name: pendingSeries.name })}
+              </p>
               <ul className="avm-media-list">
                 {pendingSeries.episodes.map((episode) => (
                   <li
@@ -208,8 +214,8 @@ export function SharePage() {
           {offer && (
             <div style={{ marginTop: 16 }}>
               <p className="avm-settings-muted">
-                Partage actif : <strong>{offer.fileName}</strong> — code valable 10 minutes,
-                usage unique :
+                {t("socialTv.share.activeOfferBefore")} <strong>{offer.fileName}</strong>{" "}
+                {t("socialTv.share.activeOfferAfter")}
               </p>
               <textarea className="avm-share-code" readOnly value={offer.code} rows={5} />
               <div className="avm-form-actions">
@@ -221,27 +227,28 @@ export function SharePage() {
                     playUiSound("copy");
                   }}
                 >
-                  <Copy size={14} /> Copier le code
+                  <Copy size={14} /> {t("socialTv.share.copyCodeBtn")}
                 </Button>
                 <Button variant="danger" onClick={() => void handleStop()}>
-                  <StopCircle size={14} /> Arrêter le partage
+                  <StopCircle size={14} /> {t("socialTv.share.stopShareBtn")}
                 </Button>
               </div>
             </div>
           )}
         </section>
         <section className="avm-share-panel">
-          <h2>Recevoir un média</h2>
+          <h2>{t("socialTv.share.receiveTitle")}</h2>
           <textarea
             className="avm-share-code"
-            placeholder="Collez ici le code AVM-… reçu de votre ami"
+            placeholder={t("socialTv.share.receivePlaceholder")}
             value={receiveCode}
             onChange={(event) => setReceiveCode(event.target.value)}
             rows={5}
           />
           <div className="avm-form-actions">
             <Button variant="primary" onClick={() => void handleReceive()} disabled={busyReceive}>
-              <Download size={14} /> {busyReceive ? "Téléchargement…" : "Télécharger"}
+              <Download size={14} />{" "}
+              {busyReceive ? t("socialTv.share.downloading") : t("socialTv.share.downloadBtn")}
             </Button>
           </div>
           {percent !== null && (
@@ -251,15 +258,17 @@ export function SharePage() {
           )}
           {progress && percent !== null && (
             <p className="avm-settings-muted">
-              {progress.phase === "recv" ? "Réception" : "Envoi"} : {percent}%
+              {progress.phase === "recv"
+                ? t("socialTv.share.phaseRecv")
+                : t("socialTv.share.phaseSend")}{" "}
+              : {percent}%
             </p>
           )}
           {savedPath && (
             <p className="avm-settings-muted">
-              ✅ Reçu et vérifié : <span className="avm-mono">{savedPath}</span>
+              {t("socialTv.share.receivedPrefix")} <span className="avm-mono">{savedPath}</span>
               <br />
-              Ajoutez le dossier « AetherVault Partages » comme bibliothèque pour l'intégrer au
-              catalogue.
+              {t("socialTv.share.receivedHint")}
             </p>
           )}
         </section>

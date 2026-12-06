@@ -7,6 +7,7 @@ import { Compass as ExploreIcon } from "lucide-react";
 import type { Category, SearchFacets, TitleSearchQuery, TitleSearchResult } from "@aethervault/shared-types";
 import { titleApi } from "../features/title/api";
 import { categoryApi } from "../features/category/api";
+import { useI18n } from "../i18n";
 import { assetUrl } from "../lib/assetUrl";
 import "./pages.css";
 
@@ -17,12 +18,12 @@ const CURRENT_YEAR = new Date().getFullYear();
 /** Étape 8 : presets « envie du moment » en un clic (construits sur les
  * critères existants du Search Engine — les filtres durée/note
  * arriveront avec l'extension backend dédiée). */
-const MOOD_CHIPS: Array<{ label: string; patch: Partial<TitleSearchQuery> }> = [
-  { label: "🍿 Sorties récentes", patch: { year_from: CURRENT_YEAR - 2, year_to: null } },
-  { label: "🕰️ Années 2000", patch: { year_from: 2000, year_to: 2009 } },
-  { label: "📼 Années 90", patch: { year_from: 1990, year_to: 1999 } },
-  { label: "🎬 Un film", patch: { kinds: ["movie"] } },
-  { label: "📺 Une série", patch: { kinds: ["series"] } },
+const MOOD_CHIPS: Array<{ labelKey: "library.search.moodRecent" | "library.search.mood2000s" | "library.search.mood90s" | "library.search.moodMovie" | "library.search.moodSeries"; patch: Partial<TitleSearchQuery> }> = [
+  { labelKey: "library.search.moodRecent", patch: { year_from: CURRENT_YEAR - 2, year_to: null } },
+  { labelKey: "library.search.mood2000s", patch: { year_from: 2000, year_to: 2009 } },
+  { labelKey: "library.search.mood90s", patch: { year_from: 1990, year_to: 1999 } },
+  { labelKey: "library.search.moodMovie", patch: { kinds: ["movie"] } },
+  { labelKey: "library.search.moodSeries", patch: { kinds: ["series"] } },
 ];
 
 function emptyQuery(q: string): TitleSearchQuery {
@@ -73,6 +74,7 @@ function toggle(list: string[], value: string): string[] {
 export function ExplorePage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { t, translateCategory } = useI18n();
   const urlQuery = searchParams.get("q") ?? "";
   const [q, setQ] = useState(urlQuery);
   const [query, setQuery] = useState<TitleSearchQuery>(() => emptyQuery(urlQuery));
@@ -130,18 +132,18 @@ export function ExplorePage() {
       <ModernPageHeader
         icon={<ExploreIcon size={26} />}
         tint={PAGE_TINTS.explore}
-        kicker="Découverte"
-        title="Explorer"
-        description="Recherche multicritères dans Films, Séries, Anime et Documentaires."
+        kicker={t("library.explore.kicker")}
+        title={t("library.explore.title")}
+        description={t("library.explore.description")}
       />
 	        <div className="avm-explore-moods">
         {MOOD_CHIPS.map((chip, index) => (
           <button
-            key={chip.label}
+            key={chip.labelKey}
             className={mood === index ? "avm-chip avm-chip--active" : "avm-chip"}
             onClick={() => applyMood(index)}
           >
-            {chip.label}
+            {t(chip.labelKey)}
           </button>
         ))}
       </div>
@@ -149,7 +151,7 @@ export function ExplorePage() {
         <input
           type="search"
           className="avm-explore-input"
-          placeholder="Nom d'un film ou d'une série…"
+          placeholder={t("library.explore.inputPlaceholder")}
           value={q}
           onChange={(event) => {
             setQ(event.target.value);
@@ -157,32 +159,32 @@ export function ExplorePage() {
           }}
         />
         <Button variant="secondary" onClick={() => setFiltersOpen((open) => !open)}>
-          <SlidersHorizontal size={14} /> Filtres
+          <SlidersHorizontal size={14} /> {t("library.search.filtersBtn")}
         </Button>
       </div>
 
       {filtersOpen && (
         <div className="avm-explore-filters">
           <div className="avm-explore-filters__row">
-            <span className="avm-explore-filters__label">Nature</span>
-            <button className={query.kinds.includes("movie") ? "avm-chip avm-chip--active" : "avm-chip"} onClick={() => patch({ kinds: toggle(query.kinds, "movie") })}>Film</button>
-            <button className={query.kinds.includes("series") ? "avm-chip avm-chip--active" : "avm-chip"} onClick={() => patch({ kinds: toggle(query.kinds, "series") })}>Série</button>
+            <span className="avm-explore-filters__label">{t("library.explore.kindLabel")}</span>
+            <button className={query.kinds.includes("movie") ? "avm-chip avm-chip--active" : "avm-chip"} onClick={() => patch({ kinds: toggle(query.kinds, "movie") })}>{t("library.common.movie")}</button>
+            <button className={query.kinds.includes("series") ? "avm-chip avm-chip--active" : "avm-chip"} onClick={() => patch({ kinds: toggle(query.kinds, "series") })}>{t("library.common.series")}</button>
           </div>
           <div className="avm-explore-filters__row">
-            <span className="avm-explore-filters__label">Catégories</span>
+            <span className="avm-explore-filters__label">{t("library.explore.categoriesLabel")}</span>
             {categories.map((category) => (
               <button
                 key={category.key}
                 className={query.category_keys.includes(category.key) ? "avm-chip avm-chip--active" : "avm-chip"}
                 onClick={() => patch({ category_keys: toggle(query.category_keys, category.key) })}
               >
-                {category.name}
+                {translateCategory(category.key, category.name)}
               </button>
             ))}
           </div>
           {facets && facets.genres.length > 0 && (
             <div className="avm-explore-filters__row">
-              <span className="avm-explore-filters__label">Genres</span>
+              <span className="avm-explore-filters__label">{t("library.explore.genresLabel")}</span>
               {facets.genres.map((genre) => (
                 <button
                   key={genre}
@@ -195,45 +197,49 @@ export function ExplorePage() {
             </div>
           )}
           <div className="avm-explore-filters__row">
-            <span className="avm-explore-filters__label">Années</span>
-            <input type="number" placeholder="de" value={query.year_from ?? ""} onChange={(e) => patch({ year_from: e.target.value === "" ? null : Number(e.target.value) })} />
-            <input type="number" placeholder="à" value={query.year_to ?? ""} onChange={(e) => patch({ year_to: e.target.value === "" ? null : Number(e.target.value) })} />
-            <input type="text" placeholder="Acteur" value={query.actor ?? ""} onChange={(e) => patch({ actor: e.target.value })} />
-            <input type="text" placeholder="Réalisateur" value={query.director ?? ""} onChange={(e) => patch({ director: e.target.value })} />
+            <span className="avm-explore-filters__label">{t("library.explore.yearsLabel")}</span>
+            <input type="number" placeholder={t("library.explore.yearFromPlaceholder")} value={query.year_from ?? ""} onChange={(e) => patch({ year_from: e.target.value === "" ? null : Number(e.target.value) })} />
+            <input type="number" placeholder={t("library.explore.yearToPlaceholder")} value={query.year_to ?? ""} onChange={(e) => patch({ year_to: e.target.value === "" ? null : Number(e.target.value) })} />
+            <input type="text" placeholder={t("library.explore.actorPlaceholder")} value={query.actor ?? ""} onChange={(e) => patch({ actor: e.target.value })} />
+            <input type="text" placeholder={t("library.explore.directorPlaceholder")} value={query.director ?? ""} onChange={(e) => patch({ director: e.target.value })} />
           </div>
           {facets && (
             <div className="avm-explore-filters__row">
-              <span className="avm-explore-filters__label">Technique</span>
+              <span className="avm-explore-filters__label">{t("library.explore.technicalLabel")}</span>
               <select value={query.resolutions[0] ?? ""} onChange={(e) => patch({ resolutions: e.target.value === "" ? [] : [e.target.value] })}>
-                <option value="">Résolution…</option>
+                <option value="">{t("library.explore.resolutionOption")}</option>
                 {facets.resolutions.map((r) => <option key={r} value={r}>{r}</option>)}
               </select>
               <select value={query.codecs[0] ?? ""} onChange={(e) => patch({ codecs: e.target.value === "" ? [] : [e.target.value] })}>
-                <option value="">Codec…</option>
+                <option value="">{t("library.explore.codecOption")}</option>
                 {facets.codecs.map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
               <select value={query.audio_langs[0] ?? ""} onChange={(e) => patch({ audio_langs: e.target.value === "" ? [] : [e.target.value] })}>
-                <option value="">Langue audio…</option>
+                <option value="">{t("library.explore.audioLangOption")}</option>
                 {facets.audio_langs.map((l) => <option key={l} value={l}>{l}</option>)}
               </select>
-              <Button variant="ghost" onClick={() => { setQuery(emptyQuery(q)); }}>Réinitialiser</Button>
+              <Button variant="ghost" onClick={() => { setQuery(emptyQuery(q)); }}>{t("library.explore.reset")}</Button>
             </div>
           )}
         </div>
       )}
 
       {active && results !== null && (
-        <p className="avm-settings-muted">{results.length} résultat(s)</p>
+        <p className="avm-settings-muted">
+          {t(results.length > 1 ? "library.common.resultsCountMany" : "library.common.resultsCountOne", {
+            count: results.length,
+          })}
+        </p>
       )}
       {!active && (
         <EmptyState
           icon={<Compass size={32} />}
-          title="Recherchez dans votre catalogue"
-          description="Tapez un terme ci-dessus ou ouvrez les filtres (nature, catégorie, genre, année, acteur, résolution, codec, langue…)."
+          title={t("library.search.emptyTitle")}
+          description={t("library.explore.emptyDesc")}
         />
       )}
       {active && results !== null && results.length === 0 && (
-        <EmptyState title="Aucun résultat" description="Essayez d'élargir la recherche ou de retirer des filtres." />
+        <EmptyState title={t("library.search.noResultTitle")} description={t("library.search.noResultDesc")} />
       )}
       {active && results !== null && results.length > 0 && (
         <div className="avm-category-grid avm-category-grid--posters">
@@ -252,8 +258,8 @@ export function ExplorePage() {
               <span className="avm-card__subtitle">
                 {[
                   result.year !== null ? String(result.year) : null,
-                  result.category_name,
-                  result.kind === "movie" ? "Film" : "Série",
+                  translateCategory(result.category_key, result.category_name),
+                  result.kind === "movie" ? t("library.common.movie") : t("library.common.series"),
                 ]
                   .filter(Boolean)
                   .join(" · ")}

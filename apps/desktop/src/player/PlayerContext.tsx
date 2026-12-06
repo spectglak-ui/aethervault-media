@@ -25,13 +25,18 @@ import { friendsApi } from "../features/friends/api";
 import { notifyWatchStateChanged } from "../features/watchState/api";
 import { getWindowLabel } from "../window/getWindowLabel";
 import { applyNearMax } from "../window/nearMax";
+import { translate } from "../i18n";
 
-interface PlayerContextValue {
-  currentMedia: PlayableMedia | null;
-  isPlaying: boolean;
+export interface PlayerProgressValue {
   position: number;
   duration: number;
   buffered: number;
+}
+
+export interface PlayerCoreContextValue {
+  currentMedia: PlayableMedia | null;
+  isPlaying: boolean;
+  duration: number;
   /** mpv est réellement en pause faute de données (`paused-for-cache`). */
   isBuffering: boolean;
   volume: number;
@@ -74,7 +79,10 @@ interface PlayerContextValue {
   closeAudioView: () => void;
 }
 
-const PlayerContext = createContext<PlayerContextValue | null>(null);
+interface PlayerContextValue extends PlayerCoreContextValue, PlayerProgressValue {}
+
+const PlayerCoreContext = createContext<PlayerCoreContextValue | null>(null);
+const PlayerProgressContext = createContext<PlayerProgressValue | null>(null);
 
 const PROGRESS_SAVE_INTERVAL_MS = 5000;
 const MIN_RESUMABLE_SECONDS = 5;
@@ -535,10 +543,10 @@ useEffect(() => {
 
   // 0.9.7 — TV-POLL : filet BASÉ SUR L'ÉTAT, pas sur les événements
 // (hashchange ne se déclenche JAMAIS avec pushState/HashRouter).
-// Toutes les 500 ms : si un média TV survit hors de sa route watch,
-// stop Rust + file vidée, en boucle jusqu'à extinction.
+// Toutes les 500 ms uniquement tant qu'un média TV (`id < 0`) est actif :
+// si ce média TV survit hors de sa route watch, stop Rust + file vidée.
 useEffect(() => {
-  if (isPipWindow) return; // 0.9.8 : seule la fenêtre "main" pilote les kills TV
+  if (isPipWindow || !currentMedia || currentMedia.id >= 0) return;
   const t = window.setInterval(() => {
     const m = currentMediaRef.current;
     if (m && m.id < 0 && !window.location.hash.includes("/tv/watch")) {
@@ -548,7 +556,7 @@ useEffect(() => {
     }
   }, TV_POLL_INTERVAL_MS);
   return () => window.clearInterval(t);
-}, []);
+}, [currentMedia?.id]);
 
   useEffect(() => {
     if (isPipWindow) return;
@@ -586,13 +594,11 @@ useEffect(() => {
     return () => window.clearTimeout(timer);
   }, [isPipWindow, currentMedia?.id, currentMedia?.path, queue.items, queue.currentIndex, shuffleEnabled]);
 
-  const value = useMemo<PlayerContextValue>(
+  const coreValue = useMemo<PlayerCoreContextValue>(
     () => ({
       currentMedia,
       isPlaying,
-      position,
       duration,
-      buffered,
       isBuffering,
       volume,
       muted,
@@ -730,7 +736,7 @@ useEffect(() => {
             .then(() => setIsDetached(false))
             .catch((err) => {
               console.error("[PiP] Échec de la fermeture PiP.", err);
-              setLastError("Impossible de fermer la fenêtre PiP.");
+              setLastError(translate("socialTv.playerExtra.pipCloseFailed"));
             });
           return;
         }
@@ -751,7 +757,7 @@ useEffect(() => {
           })
           .catch((err) => {
             console.error("[PiP] Échec de l'ouverture PiP.", err);
-            setLastError("Impossible d'ouvrir le mode PiP.");
+            setLastError(translate("socialTv.playerExtra.pipOpenFailed"));
           });
       },
       stop: () => {
@@ -807,9 +813,7 @@ useEffect(() => {
     [
       currentMedia,
       isPlaying,
-      position,
       duration,
-      buffered,
       isBuffering,
       volume,
       muted,
@@ -830,13 +834,40 @@ useEffect(() => {
     ]
   );
 
-  return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;
+  const progressValue = useMemo<PlayerProgressValue>(
+    () => ({ position, duration, buffered }),
+    [position, duration, buffered]
+  );
+
+  return (
+    <PlayerCoreContext.Provider value={coreValue}>
+      <PlayerProgressContext.Provider value={progressValue}>
+        {children}
+      </PlayerProgressContext.Provider>
+    </PlayerCoreContext.Provider>
+  );
+}
+
+/** Accès à l'état du lecteur SANS re-rendu sur les ticks de progression (`position`/`buffered`). */
+export function usePlayerCore(): PlayerCoreContextValue {
+  const ctx = useContext(PlayerCoreContext);
+  if (!ctx) {
+    throw new Error(translate("socialTv.playerExtra.usePlayerContextErr"));
+  }
+  return ctx;
+}
+
+/** Abonnement ciblé uniquement à `position`, `duration` et `buffered`. */
+export function usePlayerProgress(): PlayerProgressValue {
+  const ctx = useContext(PlayerProgressContext);
+  if (!ctx) {
+    throw new Error(translate("socialTv.playerExtra.usePlayerContextErr"));
+  }
+  return ctx;
 }
 
 export function usePlayer(): PlayerContextValue {
-  const ctx = useContext(PlayerContext);
-  if (!ctx) {
-    throw new Error("usePlayer doit être utilisé à l'intérieur de <PlayerProvider>");
-  }
-  return ctx;
+  const core = usePlayerCore();
+  const progress = usePlayerProgress();
+  return useMemo(() => ({ ...core, ...progress }), [core, progress]);
 }

@@ -3,6 +3,7 @@ import { IconButton } from "@aethervault/ui-kit";
 import { assetUrl } from "../../lib/assetUrl";
 import type { ImageViewerControls } from "./useImageViewer";
 import { useViewerKeyboardShortcuts } from "./useViewerKeyboardShortcuts";
+import { useI18n } from "../../i18n";
 import "./imageViewer.css";
 
 /**
@@ -30,6 +31,7 @@ import "./imageViewer.css";
  * jamais la vignette chiffrée, réservée à la grille (doc §6.4 quater).
  */
 export function ImageViewer({ controls }: { controls: ImageViewerControls }) {
+  const { t } = useI18n();
   const { state, close, next, prev } = controls;
 
   useViewerKeyboardShortcuts(state.isOpen, next, prev, close);
@@ -42,7 +44,12 @@ export function ImageViewer({ controls }: { controls: ImageViewerControls }) {
 
   return (
     <div className="avm-image-viewer" role="dialog" aria-modal="true">
-      <button type="button" className="avm-image-viewer__backdrop" aria-label="Fermer" onClick={close} />
+      <button
+        type="button"
+        className="avm-image-viewer__backdrop"
+        aria-label={t("privateReading.vault.viewerCloseAria")}
+        onClick={close}
+      />
 
       <div className="avm-image-viewer__content">
         <div className="avm-image-viewer__image-wrap">
@@ -58,7 +65,7 @@ export function ImageViewer({ controls }: { controls: ImageViewerControls }) {
               </span>
             )}
           </span>
-          <IconButton label="Fermer la visionneuse" onClick={close}>
+          <IconButton label={t("privateReading.vault.viewerCloseBtn")} onClick={close}>
             <X size={20} />
           </IconButton>
         </div>
@@ -66,14 +73,14 @@ export function ImageViewer({ controls }: { controls: ImageViewerControls }) {
         {state.items.length > 1 && (
           <>
             <IconButton
-              label="Photo précédente"
+              label={t("privateReading.vault.viewerPrevPhoto")}
               onClick={prev}
               className="avm-image-viewer__nav avm-image-viewer__nav--prev"
             >
               <ChevronLeft size={28} />
             </IconButton>
             <IconButton
-              label="Photo suivante"
+              label={t("privateReading.vault.viewerNextPhoto")}
               onClick={next}
               className="avm-image-viewer__nav avm-image-viewer__nav--next"
             >

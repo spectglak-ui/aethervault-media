@@ -13,17 +13,18 @@
 export interface BuiltinBackdrop {
   id: string;
   label: string;
+  labelEn: string;
   src: string;
 }
 
 export const BUILTIN_IMAGES: readonly BuiltinBackdrop[] = [
-  { id: "voie-lactee", label: "Voie lactée", src: "backdrops/voie-lactee.jpg" },
+  { id: "voie-lactee", label: "Voie lactée", labelEn: "Milky Way", src: "backdrops/voie-lactee.jpg" },
 ];
 
 export const BUILTIN_VIDEOS: readonly BuiltinBackdrop[] = [
-  { id: "ciel-carres", label: "Ciel de carrés", src: "backdrops/ciel-carres.mp4" },
-  { id: "gladend", label: "Gladend", src: "backdrops/Gladend.mp4" },
-  { id: "wallflaw", label: "Wallflaw", src: "backdrops/Wallflaw.mp4" },
+  { id: "ciel-carres", label: "Ciel de carrés", labelEn: "Square Sky", src: "backdrops/ciel-carres.mp4" },
+  { id: "gladend", label: "Gladend", labelEn: "Gladend", src: "backdrops/Gladend.mp4" },
+  { id: "wallflaw", label: "Wallflaw", labelEn: "Wallflaw", src: "backdrops/Wallflaw.mp4" },
 ];
 
 const IMAGE_KEY = "avm-builtin-backdrop-image";

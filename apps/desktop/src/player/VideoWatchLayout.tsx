@@ -6,6 +6,7 @@ import { usePlayer, FULLSCREEN_TARGET_ID } from "./PlayerContext";
 import { PlayerSurface } from "./PlayerSurface";
 import { PlayerControls } from "./PlayerControls";
 import { PlayerErrorBanner } from "./PlayerErrorBanner";
+import { useI18n } from "../i18n";
 
 /** 0.4.0 — Déduit la miniature depuis les métadonnées OU l'URL de lecture. */
 function artFromMedia(m: {
@@ -60,6 +61,7 @@ const menuItemStyle = (active: boolean): CSSProperties => ({
  * 0.5.0 — Sélecteur de résolution AetherFy.
  */
 function QualitySelector({ url }: { url: string }) {
+  const { t } = useI18n();
   const [qualities, setQualities] = useState<QualityOption[]>([]);
   const [loadingQualities, setLoadingQualities] = useState(false);
   const [open, setOpen] = useState(false);
@@ -142,7 +144,7 @@ function QualitySelector({ url }: { url: string }) {
     <div ref={rootRef} style={{ position: "relative" }}>
       <button
         onClick={() => setOpen((o) => !o)}
-        title="Qualité vidéo"
+        title={t("socialTv.playerExtra.videoQualityTitle")}
         style={{
           background: "rgba(255,255,255,.08)",
           border: "none",
@@ -175,7 +177,7 @@ function QualitySelector({ url }: { url: string }) {
           }}
         >
           <button onClick={() => apply(null)} style={menuItemStyle(selected === null)}>
-            Auto (1080p/720p)
+            {t("socialTv.playerExtra.autoQualityOption")}
           </button>
           {qualities.map((q) => (
             <button
@@ -188,7 +190,9 @@ function QualitySelector({ url }: { url: string }) {
           ))}
           {qualities.length === 0 && (
             <div style={{ padding: "6px 10px", fontSize: 11, color: "#9a9aa3" }}>
-              {loadingQualities ? "Chargement des résolutions…" : "Résolutions indisponibles"}
+              {loadingQualities
+                ? t("socialTv.playerExtra.loadingQualities")
+                : t("socialTv.playerExtra.qualitiesUnavailable")}
             </div>
           )}
         </div>
@@ -209,6 +213,7 @@ function QualitySelector({ url }: { url: string }) {
  * permet de rouvrir le lecteur. Nouvel item lu → overlay réaffiché.
  */
 export function VideoWatchLayout() {
+  const { t } = useI18n();
   const {
     queue,
     currentMedia,
@@ -241,7 +246,7 @@ export function VideoWatchLayout() {
     return (
       <button
         onClick={() => setReduced(false)}
-        title="Rouvrir le lecteur vidéo"
+        title={t("socialTv.playerExtra.reopenVideoTitle")}
         style={{
           position: "fixed",
           right: 16,
@@ -304,23 +309,23 @@ export function VideoWatchLayout() {
     >
       {/* ----- Barre supérieure : retour + boutons de fenêtre ----- */}
       <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 12px" }}>
-        <button onClick={handleBack} title="Retour à la page précédente" style={topBtn}>
+        <button onClick={handleBack} title={t("socialTv.playerExtra.backPageTitle")} style={topBtn}>
           <ArrowLeft size={17} />
         </button>
         <div style={{ flex: 1 }} />
         <button
           onClick={() => void getCurrentWindow().minimize()}
-          title="Réduire la fenêtre"
+          title={t("socialTv.playerExtra.minimizeWindowTitle")}
           style={topBtn}
         >
           <Minus size={15} />
         </button>
-        <button onClick={toggleWindowFullscreen} title="Plein écran (fenêtre)" style={topBtn}>
+        <button onClick={toggleWindowFullscreen} title={t("socialTv.playerExtra.windowFullscreenTitle")} style={topBtn}>
           <Square size={13} />
         </button>
         <button
           onClick={() => void getCurrentWindow().close()}
-          title="Fermer AetherVault"
+          title={t("socialTv.playerExtra.closeAppTitle")}
           style={topBtn}
         >
           <X size={16} />
@@ -361,7 +366,7 @@ export function VideoWatchLayout() {
                   zIndex: 2,
                 }}
               >
-                Vidéo lue dans la fenêtre de lecture détachée.
+                {t("socialTv.playerExtra.playingInDetached")}
               </div>
             ) : (
               <>
@@ -401,15 +406,15 @@ export function VideoWatchLayout() {
             >
               {(
                 [
-                  ["contain", "Ajuster"],
-                  ["cover", "Remplir"],
-                  ["stretch", "Étirer"],
+                  ["contain", t("socialTv.playerExtra.displayContain")],
+                  ["cover", t("socialTv.playerExtra.displayCover")],
+                  ["stretch", t("socialTv.playerExtra.displayStretch")],
                 ] as const
               ).map(([m, label]) => (
                 <button
                   key={m}
                   onClick={() => setDisplayMode(m)}
-                  title={`Cadrage : ${label}`}
+                  title={t("socialTv.playerExtra.framingTitle", { label })}
                   style={{
                     padding: "5px 10px",
                     borderRadius: 999,
@@ -440,9 +445,9 @@ export function VideoWatchLayout() {
                 alignItems: "center",
                 gap: 6,
               }}
-              title="Revenir à la navigation (la lecture continue)"
+              title={t("socialTv.playerExtra.reduceBtnTitle")}
             >
-              <X size={14} /> Réduire
+              <X size={14} /> {t("socialTv.playerExtra.reduceBtn")}
             </button>
           </div>
           <div style={{ marginTop: 6, fontSize: 13, color: "var(--color-text-muted, #9a9aa3)" }}>
@@ -461,7 +466,7 @@ export function VideoWatchLayout() {
               marginBottom: 10,
             }}
           >
-            À suivre ({upNext.length})
+            {t("socialTv.playerExtra.upNextCount", { count: upNext.length })}
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             {upNext.map((item) => {
@@ -548,7 +553,7 @@ export function VideoWatchLayout() {
             })}
             {upNext.length === 0 && (
               <p style={{ fontSize: 12, color: "var(--color-text-muted, #9a9aa3)" }}>
-                Rien d'autre dans la file.
+                {t("socialTv.playerExtra.upNextEmpty")}
               </p>
             )}
           </div>

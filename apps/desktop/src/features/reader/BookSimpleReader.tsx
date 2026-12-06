@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { ReadingPage } from "./types";
+import { useI18n } from "../../i18n";
 
 interface Props {
   pages: ReadingPage[];
@@ -19,6 +20,7 @@ export function BookSimpleReader({
   filterClass = "",
   zoom = 1,
 }: Props) {
+  const { t } = useI18n();
   const page = pages[currentPage];
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -47,7 +49,7 @@ export function BookSimpleReader({
     >
       <img
         src={convertFileSrc(page.path)}
-        alt={`Page ${currentPage + 1}`}
+        alt={t("privateReading.reading.pageNumber", { num: currentPage + 1 })}
         className="avm-book-simple__image"
         style={{ transform: `scale(${zoom})` }}
         draggable={false}

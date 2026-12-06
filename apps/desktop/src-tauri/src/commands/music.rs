@@ -3,6 +3,7 @@
 //! Les requêtes réseau (MusicBrainz, YouTube via yt-dlp) bloquent : elles
 //! s'exécutent hors du fil principal pour ne jamais figer l'interface.
 
+use crate::services::music::lyrics::{self, MusicLyrics};
 use crate::services::music::models::{MusicAlbum, MusicAlbumDetail, MusicSearchResponse};
 use crate::services::music::musicbrainz;
 use crate::services::music::resolver::{self, Candidate, ResolveRequest, Resolution};
@@ -119,4 +120,17 @@ pub async fn music_resolve_track(
 pub fn music_set_match(state: tauri::State<'_, AppState>, track_key: String, video_id: String) -> Result<(), String> {
     let conn = state.get_conn()?;
     resolver::set_manual_match(&conn, &track_key, &video_id)
+}
+
+/// Récupère des paroles synchronisées (LRC) ou brutes via LRCLIB.
+#[tauri::command]
+pub async fn music_get_lyrics(
+    title: String,
+    artist: String,
+    duration_ms: Option<u64>,
+) -> Result<Option<MusicLyrics>, String> {
+    if title.trim().is_empty() {
+        return Ok(None);
+    }
+    blocking(move || lyrics::get_lyrics(&title, &artist, duration_ms)).await
 }

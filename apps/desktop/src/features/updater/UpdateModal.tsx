@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Button, Modal } from "@aethervault/ui-kit";
 import { Download, ExternalLink, Sparkles } from "lucide-react";
+import { useI18n } from "../../i18n";
 import { getWindowLabel } from "../../window/getWindowLabel";
 
 export interface UpdateAsset {
@@ -38,15 +39,16 @@ function isDiffuserClient(): boolean {
   return document.documentElement.getAttribute("data-diffuser") === "1";
 }
 
-function formatMb(bytes: number): string {
-  return `${(bytes / 1_000_000).toFixed(1)} Mo`;
+function formatMb(bytes: number, locale: string): string {
+  const unit = locale === "en" ? "MB" : "Mo";
+  return `${(bytes / 1_000_000).toFixed(1)} ${unit}`;
 }
 
-function formatDate(iso: string | null): string | null {
+function formatDate(iso: string | null, dateLocale: string): string | null {
   if (!iso) return null;
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return null;
-  return parsed.toLocaleDateString("fr-FR", {
+  return parsed.toLocaleDateString(dateLocale, {
     day: "numeric",
     month: "long",
     year: "numeric",
@@ -64,6 +66,7 @@ export function openUpdateModal(result: UpdateCheckResult) {
  * (et lien vers le site officiel). Montée dans AppShell sur la fenêtre `main`.
  */
 export function UpdateModal() {
+  const { locale, dateLocale, t } = useI18n();
   const [open, setOpen] = useState(false);
   const [info, setInfo] = useState<UpdateCheckResult | null>(null);
   const [installing, setInstalling] = useState(false);
@@ -175,13 +178,13 @@ export function UpdateModal() {
     progress && progress.total && progress.total > 0
       ? Math.min(100, Math.round((progress.downloaded / progress.total) * 100))
       : null;
-  const dateLabel = info ? formatDate(info.published_at) : null;
+  const dateLabel = info ? formatDate(info.published_at, dateLocale) : null;
 
   return (
     <Modal
       open={open && info !== null}
       onClose={handleLater}
-      title="Nouvelle mise à jour disponible"
+      title={t("updater.modalTitle")}
       portal
     >
       {info && (
@@ -203,11 +206,11 @@ export function UpdateModal() {
               <Sparkles size={20} style={{ color: "var(--color-accent, #7c5cff)", flexShrink: 0 }} />
               <div>
                 <div style={{ fontWeight: 700, fontSize: "1rem" }}>
-                  AetherVault Media {info.latest_version}
+                  {t("updater.appNameWithVersion", { version: info.latest_version })}
                 </div>
                 <div style={{ fontSize: "0.85rem", color: "var(--color-text-muted)" }}>
-                  Version actuelle : {info.current_version}
-                  {dateLabel ? ` · publiée le ${dateLabel}` : ""}
+                  {t("updater.currentVersion", { version: info.current_version })}
+                  {dateLabel ? ` · ${t("updater.publishedOn", { date: dateLabel })}` : ""}
                 </div>
               </div>
             </div>
@@ -228,7 +231,7 @@ export function UpdateModal() {
                   color: "var(--color-text-muted)",
                 }}
               >
-                Nouveautés de cette version
+                {t("updater.releaseNotesTitle")}
               </div>
               <pre
                 style={{
@@ -251,7 +254,7 @@ export function UpdateModal() {
             </div>
           ) : (
             <p style={{ margin: 0, fontSize: "0.9rem", color: "var(--color-text-muted)" }}>
-              Une nouvelle version est disponible sur GitHub et sur le site officiel.
+              {t("updater.fallbackNotes")}
             </p>
           )}
 
@@ -265,11 +268,11 @@ export function UpdateModal() {
                   color: "var(--color-text-muted)",
                 }}
               >
-                <span>Téléchargement de la mise à jour…</span>
+                <span>{t("updater.downloading")}</span>
                 <span>
-                  {formatMb(progress.downloaded)}
-                  {progress.total ? ` / ${formatMb(progress.total)}` : ""}
-                  {pct !== null ? ` (${pct} %)` : ""}
+                  {formatMb(progress.downloaded, locale)}
+                  {progress.total ? ` / ${formatMb(progress.total, locale)}` : ""}
+                  {pct !== null ? ` (${pct}%)` : ""}
                 </span>
               </div>
               <div
@@ -301,8 +304,7 @@ export function UpdateModal() {
                 color: "var(--color-success, #6ee7a8)",
               }}
             >
-              Installateur lancé ({info.asset?.name}). Suivez les instructions à l'écran pour
-              terminer la mise à jour.
+              {t("updater.launchedStatus", { name: info.asset?.name ?? "" })}
             </p>
           )}
 
@@ -328,10 +330,10 @@ export function UpdateModal() {
               >
                 <Download size={16} style={{ marginRight: 6 }} />
                 {installing
-                  ? "Téléchargement…"
+                  ? t("updater.downloadingBtn")
                   : info.asset.size
-                    ? `Mettre à jour (${formatMb(info.asset.size)})`
-                    : "Mettre à jour maintenant"}
+                    ? t("updater.installWithSize", { size: formatMb(info.asset.size, locale) })
+                    : t("updater.installNow")}
               </Button>
             )}
 
@@ -341,7 +343,7 @@ export function UpdateModal() {
               onClick={() => void openUrl(info.release_url)}
             >
               <ExternalLink size={15} style={{ marginRight: 6 }} />
-              Télécharger sur GitHub
+              {t("updater.downloadGithub")}
             </Button>
 
             <Button
@@ -350,7 +352,7 @@ export function UpdateModal() {
               onClick={() => void openUrl(info.website_url)}
             >
               <ExternalLink size={15} style={{ marginRight: 6 }} />
-              Site officiel
+              {t("updater.officialSite")}
             </Button>
           </div>
 
@@ -365,10 +367,10 @@ export function UpdateModal() {
             }}
           >
             <Button variant="ghost" disabled={installing} onClick={handleIgnoreVersion}>
-              Ignorer cette version
+              {t("updater.ignoreVersion")}
             </Button>
             <Button variant="secondary" disabled={installing} onClick={handleLater}>
-              Plus tard
+              {t("updater.later")}
             </Button>
           </div>
         </div>

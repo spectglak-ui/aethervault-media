@@ -5,6 +5,7 @@ import { AlbumCard } from "./AlbumCard";
 import { TrackRow } from "./TrackRow";
 import { errorMessage, musicApi, type MusicSearchKind, type MusicSearchResponse } from "./api";
 import { usePlayTrack } from "./usePlayTrack";
+import { useI18n } from "../../i18n";
 
 interface MusicSearchResultsProps {
   query: string;
@@ -13,6 +14,7 @@ interface MusicSearchResultsProps {
 
 /** Résultats du catalogue musical pour un type donné (titres, albums, artistes). */
 export function MusicSearchResults({ query, kind }: MusicSearchResultsProps) {
+  const { t } = useI18n();
   const [data, setData] = useState<MusicSearchResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -33,7 +35,7 @@ export function MusicSearchResults({ query, kind }: MusicSearchResultsProps) {
         if (!cancelled) setData(response);
       })
       .catch((e) => {
-        if (!cancelled) setError(errorMessage(e, "Recherche impossible."));
+        if (!cancelled) setError(errorMessage(e, t("aetherfy.music.searchImpossible")));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -41,16 +43,16 @@ export function MusicSearchResults({ query, kind }: MusicSearchResultsProps) {
     return () => {
       cancelled = true;
     };
-  }, [query, kind]);
+  }, [query, kind, t]);
 
   if (!query) {
     return (
       <div className="afy-empty">
-        <div className="afy-empty__title">Saisissez un artiste, un album ou un titre.</div>
+        <div className="afy-empty__title">{t("aetherfy.music.enterQuery")}</div>
       </div>
     );
   }
-  if (loading) return <div className="afy-loader">Recherche dans le catalogue…</div>;
+  if (loading) return <div className="afy-loader">{t("aetherfy.music.searchingCatalog")}</div>;
   if (error) {
     return (
       <div className="afy-empty">
@@ -64,9 +66,9 @@ export function MusicSearchResults({ query, kind }: MusicSearchResultsProps) {
   if (empty) {
     return (
       <div className="afy-empty">
-        <div className="afy-empty__title">Aucun résultat pour « {query} ».</div>
+        <div className="afy-empty__title">{t("aetherfy.music.noResultFor", { query })}</div>
         <p className="avm-music-hint">
-          Essayez « Artiste - Titre », sans faute de frappe, ou l'onglet Vidéos.
+          {t("aetherfy.music.noResultHint")}
         </p>
       </div>
     );
@@ -95,7 +97,11 @@ export function MusicSearchResults({ query, kind }: MusicSearchResultsProps) {
       {kind === "artist" && (
         <div className="avm-music-artists">
           {data.artists.map((artist) => {
-            const details = [artist.kind === "Group" ? "Groupe" : artist.kind === "Person" ? "Artiste" : "", artist.country, artist.active_years]
+            const details = [
+              artist.kind === "Group" ? t("aetherfy.music.group") : artist.kind === "Person" ? t("aetherfy.music.person") : "",
+              artist.country,
+              artist.active_years,
+            ]
               .filter(Boolean)
               .join(" · ");
             return (

@@ -1,13 +1,19 @@
 import { useActiveProfile } from "../../profile/ActiveProfileContext";
+import { useI18n } from "../../i18n";
 
 /** Bandeau d'accueil : salutation selon l'heure + date du jour. */
 export function HomeWelcome() {
+  const { dateLocale, t } = useI18n();
   const { activeProfile } = useActiveProfile();
   const now = new Date();
   const hour = now.getHours();
   const greeting =
-    hour >= 5 && hour < 12 ? "Bonjour" : hour >= 12 && hour < 18 ? "Bon après-midi" : "Bonsoir";
-  const date = now.toLocaleDateString("fr-FR", {
+    hour >= 5 && hour < 12
+      ? t("pages.home.greetingMorning")
+      : hour >= 12 && hour < 18
+        ? t("pages.home.greetingAfternoon")
+        : t("pages.home.greetingEvening");
+  const date = now.toLocaleDateString(dateLocale, {
     weekday: "long",
     day: "numeric",
     month: "long",
@@ -24,7 +30,7 @@ export function HomeWelcome() {
           </>
         ) : null}
       </div>
-      <span className="avm-hx-welcome__sub">Votre univers, prêt à être exploré.</span>
+      <span className="avm-hx-welcome__sub">{t("pages.home.welcomeSub")}</span>
     </div>
   );
 }

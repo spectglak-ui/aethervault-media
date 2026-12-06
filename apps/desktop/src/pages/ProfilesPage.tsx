@@ -14,18 +14,20 @@ import { RemoteFriendCard } from "../features/friends/RemoteFriendCard";
 import { FriendCodeModal } from "../features/friends/FriendCodeModal";
 import { LibraryCatalogModal } from "../features/friends/LibraryCatalogModal";
 import { FriendRequestsNotifier } from "../features/friends/FriendRequestsNotifier";
+import { useI18n } from "../i18n";
 import "./pages.css";
 
-const TYPE_LABELS: Record<string, string> = {
-  admin: "Administrateur",
-  user: "Utilisateur",
-  guest: "Invité",
-  child: "Enfant",
-  custom: "Personnalisé",
-};
+const TYPE_LABEL_KEYS = {
+  admin: "socialTv.profiles.typeAdmin",
+  user: "socialTv.profiles.typeUser",
+  guest: "socialTv.profiles.typeGuest",
+  child: "socialTv.profiles.typeChild",
+  custom: "socialTv.profiles.typeCustom",
+} as const;
 
 /** 0.4.0 — Formate l'activité d'un ami pour affichage sous son profil. */
 function ActivityLine({ activity }: { activity: Activity | null }) {
+  const { t } = useI18n();
   if (!activity || !activity.title_name) {
     return (
       <div
@@ -36,7 +38,7 @@ function ActivityLine({ activity }: { activity: Activity | null }) {
           fontStyle: "italic",
         }}
       >
-        Ne regarde rien en ce moment
+        {t("socialTv.profiles.watchingNothing")}
       </div>
     );
   }
@@ -58,7 +60,7 @@ function ActivityLine({ activity }: { activity: Activity | null }) {
         }}
       >
         <span style={{ fontSize: 10 }}>●</span>
-        Regarde actuellement
+        {t("socialTv.profiles.watchingNow")}
       </div>
       <div style={{ color: "var(--color-text, #f2f2f5)", marginTop: 2 }}>
         {activity.title_name}
@@ -96,6 +98,7 @@ function ActivityLine({ activity }: { activity: Activity | null }) {
  * présence et activité, toggle de visibilité de l'activité.
  */
 export function ProfilesPage() {
+  const { dateLocale, t } = useI18n();
   const { activeProfile, profiles, loading, refresh, switchTo } = useActiveProfile();
   const [formState, setFormState] = useState<{ open: boolean; profile: Profile | null }>({
     open: false,
@@ -174,14 +177,14 @@ export function ProfilesPage() {
     try {
       await switchTo(profile.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Bascule impossible.");
+      setError(err instanceof Error ? err.message : t("socialTv.profiles.switchFailed"));
     } finally {
       setSwitching(null);
     }
   };
 
   const handleDelete = async (profile: Profile) => {
-    if (!window.confirm(`Supprimer le profil « ${profile.name} » ? Son historique de lecture sera perdu.`)) {
+    if (!window.confirm(t("socialTv.profiles.deleteConfirm", { name: profile.name }))) {
       return;
     }
     setError(null);
@@ -189,17 +192,17 @@ export function ProfilesPage() {
       await profileApi.remove(profile.id);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Suppression impossible.");
+      setError(err instanceof Error ? err.message : t("socialTv.profiles.deleteFailed"));
     }
   };
 
   const handleRemoveFriend = async (friend: Friend) => {
-    if (!window.confirm(`Retirer « ${friend.name} » de vos amis ?`)) return;
+    if (!window.confirm(t("socialTv.profiles.removeFriendConfirm", { name: friend.name }))) return;
     try {
       await friendsApi.remove(friend.profile_id);
       await loadFriends();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Retrait impossible.");
+      setError(err instanceof Error ? err.message : t("socialTv.profiles.removeFailed"));
     }
   };
 
@@ -209,7 +212,7 @@ export function ProfilesPage() {
       await friendsApi.setVisibility(next);
       setActivityVisible(next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Mise à jour impossible.");
+      setError(err instanceof Error ? err.message : t("socialTv.profiles.updateFailed"));
     }
   };
 
@@ -220,24 +223,24 @@ export function ProfilesPage() {
       <ModernPageHeader
         icon={<UsersIcon size={26} />}
         tint={PAGE_TINTS.profiles}
-        kicker="Compte"
-        title="Profils & Amis"
-        description="Gérez vos profils locaux et votre liste d'amis pour partager des médias et voir ce qu'ils regardent."
+        kicker={t("socialTv.profiles.kicker")}
+        title={t("socialTv.profiles.title")}
+        description={t("socialTv.profiles.description")}
         actions={
           <div style={{ display: "flex", gap: 8 }}>
             {canManageProfiles && (
               <Button variant="primary" onClick={() => setFormState({ open: true, profile: null })}>
-                <Plus size={16} /> Créer un profil
+                <Plus size={16} /> {t("socialTv.profiles.createProfileBtn")}
               </Button>
             )}
           </div>
         }
       />
 
-      {loading && <p>Chargement des profils…</p>}
+      {loading && <p>{t("socialTv.profiles.loadingProfiles")}</p>}
 
       {error && (
-        <EmptyState icon={<Users size={32} />} title="Une erreur est survenue" description={error} />
+        <EmptyState icon={<Users size={32} />} title={t("socialTv.profiles.errorTitle")} description={error} />
       )}
 
       {/* 0.4.0 : section Amis LOCAUX — visible si un profil actif est défini. */}
@@ -252,7 +255,7 @@ export function ProfilesPage() {
             }}
           >
             <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>
-              Amis ({friends.length})
+              {t("socialTv.profiles.friendsHeading", { count: friends.length })}
             </h2>
             <div style={{ display: "flex", gap: 8 }}>
               <Button
@@ -260,31 +263,33 @@ export function ProfilesPage() {
                 onClick={handleToggleVisibility}
                 title={
                   activityVisible
-                    ? "Masquer mon activité aux amis"
-                    : "Partager mon activité avec les amis"
+                    ? t("socialTv.profiles.hideActivityTitle")
+                    : t("socialTv.profiles.shareActivityTitle")
                 }
               >
                 {activityVisible ? <Eye size={14} /> : <EyeOff size={14} />}
                 <span style={{ marginLeft: 6, fontSize: 12 }}>
-                  {activityVisible ? "Activité visible" : "Activité cachée"}
+                  {activityVisible
+                    ? t("socialTv.profiles.activityVisible")
+                    : t("socialTv.profiles.activityHidden")}
                 </span>
               </Button>
               <Button variant="primary" onClick={() => setAddFriendOpen(true)}>
                 <UserPlus size={14} style={{ marginRight: 6 }} />
-                Ajouter un ami
+                {t("socialTv.profiles.addFriendBtn")}
               </Button>
             </div>
           </div>
 
           {friendsLoading && friends.length === 0 ? (
             <p style={{ color: "var(--color-text-muted, #9a9aa3)", fontSize: 13 }}>
-              Chargement des amis…
+              {t("socialTv.profiles.loadingFriends")}
             </p>
           ) : friends.length === 0 ? (
             <EmptyState
               icon={<UserPlus size={32} />}
-              title="Aucun ami pour l'instant"
-              description="Ajoutez un profil de cette machine à votre liste d'amis pour voir ce qu'il regarde et lui partager des médias facilement."
+              title={t("socialTv.profiles.noFriendsTitle")}
+              description={t("socialTv.profiles.noFriendsDesc")}
             />
           ) : (
             <ul
@@ -345,11 +350,13 @@ export function ProfilesPage() {
                             color: "var(--color-text-muted, #9a9aa3)",
                           }}
                         >
-                          Ami depuis {new Date(friend.created_at).toLocaleDateString("fr-FR")}
+                          {t("socialTv.profiles.friendSince", {
+                            date: new Date(friend.created_at).toLocaleDateString(dateLocale),
+                          })}
                         </div>
                       </div>
                       <IconButton
-                        label={`Retirer ${friend.name} des amis`}
+                        label={t("socialTv.profiles.removeFriendLabel", { name: friend.name })}
                         onClick={() => handleRemoveFriend(friend)}
                       >
                         <Trash2 size={14} />
@@ -376,19 +383,19 @@ export function ProfilesPage() {
             }}
           >
             <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>
-              Amis distants ({remotePresences.length})
+              {t("socialTv.profiles.remoteFriendsHeading", { count: remotePresences.length })}
             </h2>
             <Button variant="primary" onClick={() => setCodeModalOpen(true)}>
               <UserPlus size={14} style={{ marginRight: 6 }} />
-              Code ami distant
+              {t("socialTv.profiles.remoteFriendCodeBtn")}
             </Button>
           </div>
 
           {remotePresences.length === 0 ? (
             <EmptyState
               icon={<UserPlus size={32} />}
-              title="Aucun ami distant"
-              description="Utilise un « code ami » pour appairer un autre utilisateur d'AetherVault Media sur sa propre machine."
+              title={t("socialTv.profiles.noRemoteTitle")}
+              description={t("socialTv.profiles.noRemoteDesc")}
             />
           ) : (
             <ul
@@ -409,13 +416,13 @@ export function ProfilesPage() {
                       setLibraryTarget({ id: p.id, name: p.peer_name })
                     }
                     onRemove={async () => {
-                      if (!window.confirm(`Retirer ${p.peer_name} de tes amis distants ?`))
+                      if (!window.confirm(t("socialTv.profiles.removeRemoteConfirm", { name: p.peer_name })))
                         return;
                       try {
                         await friendsApi.removeRemote(p.id);
                         setRemotePresences((prev) => prev.filter((x) => x.id !== p.id));
                       } catch (e) {
-                        setError(e instanceof Error ? e.message : "Retrait impossible.");
+                        setError(e instanceof Error ? e.message : t("socialTv.profiles.removeFailed"));
                       }
                     }}
                   />
@@ -431,6 +438,7 @@ export function ProfilesPage() {
         <ul className="avm-profile-list">
           {profiles.map((profile) => {
             const isActive = profile.id === activeProfile?.id;
+            const typeKey = TYPE_LABEL_KEYS[profile.profile_type as keyof typeof TYPE_LABEL_KEYS];
             return (
               <li
                 key={profile.id}
@@ -446,10 +454,10 @@ export function ProfilesPage() {
                   <div>
                     <div className="avm-profile-list__name">
                       {profile.name}
-                      {isActive && <span className="avm-profile-list__badge">Actif</span>}
+                      {isActive && <span className="avm-profile-list__badge">{t("socialTv.profiles.activeBadge")}</span>}
                     </div>
                     <div className="avm-profile-list__type">
-                      {TYPE_LABELS[profile.profile_type] ?? profile.profile_type}
+                      {typeKey ? t(typeKey) : profile.profile_type}
                     </div>
                   </div>
                 </button>
@@ -457,13 +465,13 @@ export function ProfilesPage() {
                 {canManageProfiles && (
                   <div className="avm-profile-list__actions">
                     <IconButton
-                      label="Modifier ce profil"
+                      label={t("socialTv.profiles.editProfileLabel")}
                       onClick={() => setFormState({ open: true, profile })}
                     >
                       <Pencil size={16} />
                     </IconButton>
                     <IconButton
-                      label="Supprimer ce profil"
+                      label={t("socialTv.profiles.deleteProfileLabel")}
                       onClick={() => handleDelete(profile)}
                       disabled={isActive}
                     >

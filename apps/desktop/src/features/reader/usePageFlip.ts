@@ -37,9 +37,28 @@ const LANDSCAPE_THRESHOLD = 1.2;
 const BLANK_PAGE =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
-/* Caches module : le RTL/re-mount ne re-sonde ni ne re-découpe rien. */
+/* Caches module : le RTL/re-mount ne re-sonde ni ne re-découpe rien.
+ * Bornés en taille + vidés à la fermeture du lecteur pour éviter la
+ * rétention de chaînes base64 en RAM entre plusieurs livres. */
+const MAX_RATIO_CACHE = 400;
+const MAX_HALF_CACHE = 60;
 const ratioCache = new Map<string, number>();
 const halfCache = new Map<string, [string, string]>();
+
+function setBounded<K, V>(map: Map<K, V>, key: K, value: V, max: number) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > max) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+export function clearPageFlipCaches(): void {
+  ratioCache.clear();
+  halfCache.clear();
+}
 
 function probeRatio(url: string): Promise<number> {
   const cached = ratioCache.get(url);
@@ -48,11 +67,11 @@ function probeRatio(url: string): Promise<number> {
     const img = new Image();
     img.onload = () => {
       const r = img.naturalHeight > 0 ? img.naturalWidth / img.naturalHeight : 1;
-      ratioCache.set(url, r);
+      setBounded(ratioCache, url, r, MAX_RATIO_CACHE);
       resolve(r);
     };
     img.onerror = () => {
-      ratioCache.set(url, 1);
+      setBounded(ratioCache, url, 1, MAX_RATIO_CACHE);
       resolve(1);
     };
     img.src = url;
@@ -86,7 +105,7 @@ async function splitHalves(url: string): Promise<[string, string] | null> {
     const right = draw(halfW);
     if (!left || !right) return null;
     const pair: [string, string] = [left, right];
-    halfCache.set(url, pair);
+    setBounded(halfCache, url, pair, MAX_HALF_CACHE);
     return pair;
   } catch {
     /* canvas tainted ou décodage impossible → pas de découpage */

@@ -17,6 +17,7 @@ import {
 import { useActiveProfile } from "../profile/ActiveProfileContext";
 import { WindowControls } from "../components/WindowControls";
 import { AetherFyQuickMenu } from "./AetherFyQuickMenu";
+import { useI18n } from "../i18n";
 import "./topbar.css";
 
 /** 0.4.0 : affiche de suggestion — URL distante telle quelle, chemin
@@ -45,6 +46,7 @@ clic dans le menu ne doit pas déclencher `navigate("/profiles")`, et
 « bouton dans bouton » est invalide en HTML.
 */
 export function TopBar() {
+  const { t, translateCategory } = useI18n();
   const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState<TitleSearchResult[]>([]);
   const [open, setOpen] = useState(false);
@@ -223,7 +225,7 @@ export function TopBar() {
           <SearchInput
             value={query}
             onChange={setQuery}
-            placeholder="Rechercher un film, une série, un acteur…"
+            placeholder={t("topbar.searchPlaceholder")}
             onSubmit={() => {
               // Entrée : suggestion surlignée → fiche directe ; sinon page de
               // recherche avancée (texte + filtres choisis dans le panneau).
@@ -241,8 +243,8 @@ export function TopBar() {
               setOpen(false);
               setFiltersOpen((v) => !v);
             }}
-            title="Recherche avancée : type de média, genre, année, acteur, réalisateur, saga, qualité…"
-            aria-label="Recherche avancée"
+            title={t("topbar.advancedSearchTitle")}
+            aria-label={t("topbar.advancedSearch")}
             aria-expanded={filtersOpen}
           >
             <SlidersHorizontal size={16} />
@@ -271,11 +273,13 @@ export function TopBar() {
             <div className="avm-topbar__filters-footer">
               <span className="avm-topbar__filters-count">
                 {matchCount === null
-                  ? "Choisissez un filtre ou tapez un terme"
-                  : `${matchCount} résultat${matchCount > 1 ? "s" : ""}`}
+                  ? t("topbar.chooseFilterOrTerm")
+                  : t(matchCount > 1 ? "topbar.resultMany" : "topbar.resultOne", {
+                      count: matchCount,
+                    })}
               </span>
               <button type="button" className="avm-topbar__filters-go" onClick={launchSearch}>
-                Afficher les résultats
+                {t("topbar.showResults")}
               </button>
             </div>
           </div>,
@@ -373,7 +377,7 @@ export function TopBar() {
                         marginTop: 2,
                       }}
                     >
-                      {r.year ?? "—"} · {r.category_name} · {r.kind}
+                      {r.year ?? "—"} · {translateCategory(r.category_key, r.category_name)} · {r.kind}
                     </div>
                   </div>
                 </button>
@@ -394,7 +398,7 @@ export function TopBar() {
             type="button"
             className="avm-topbar__profile"
             onClick={() => navigate("/profiles")}
-            title="Changer de profil"
+            title={t("topbar.switchProfile")}
           >
             {avatarUrl ? (
               <img

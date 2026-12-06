@@ -25,12 +25,14 @@
   button.ok { background: linear-gradient(90deg, var(--accent), var(--accent2)); border-color: transparent; font-weight: 700; }
   #msg { min-height: 1.6em; margin-top: 14px; color: var(--danger); font-weight: 600; }
   #info { color: var(--muted); }
+  #langBtn { position: fixed; top: 14px; right: 14px; font-size: .85rem; padding: 6px 12px; border-radius: 999px; border-width: 1px; }
 </style>
 </head>
 <body>
+<button type="button" id="langBtn">EN</button>
 <main>
   <h1>AetherVault Media</h1>
-  <p>Saisissez le code à 6 chiffres affiché sur votre PC<br>(Paramètres → Diffuser).</p>
+  <p id="prompt">Saisissez le code à 6 chiffres affiché sur votre PC<br>(Paramètres → Diffuser).</p>
   <div id="display" aria-live="polite"></div>
   <div id="pad"></div>
   <p id="msg" role="alert">{{MESSAGE}}</p>
@@ -39,6 +41,42 @@
 <script>
 (function () {
   "use strict";
+  var I18N = {
+    fr: {
+      prompt: "Saisissez le code à 6 chiffres affiché sur votre PC<br>(Paramètres → Diffuser).",
+      info: "Flèches pour naviguer, OK pour valider, ou tapez directement les chiffres.",
+      connErr: "Connexion impossible.",
+      pcUnreachable: "PC injoignable. Vérifiez le réseau.",
+      nextLang: "EN"
+    },
+    en: {
+      prompt: "Enter the 6-digit code shown on your PC<br>(Settings → Cast).",
+      info: "Use arrows to navigate, OK to confirm, or type the digits directly.",
+      connErr: "Connection failed.",
+      pcUnreachable: "PC unreachable. Check your network.",
+      nextLang: "FR"
+    }
+  };
+  var lang = "fr";
+  try {
+    var saved = localStorage.getItem("avm-locale");
+    if (saved === "en" || saved === "fr") lang = saved;
+    else if ((navigator.language || "").toLowerCase().indexOf("en") === 0) lang = "en";
+  } catch (e) {}
+  function applyLang() {
+    var t = I18N[lang];
+    document.documentElement.lang = lang;
+    document.getElementById("prompt").innerHTML = t.prompt;
+    document.getElementById("info").textContent = t.info;
+    document.getElementById("langBtn").textContent = t.nextLang;
+  }
+  document.getElementById("langBtn").addEventListener("click", function () {
+    lang = lang === "fr" ? "en" : "fr";
+    try { localStorage.setItem("avm-locale", lang); } catch (e) {}
+    applyLang();
+  });
+  applyLang();
+
   var code = "";
   var display = document.getElementById("display");
   var pad = document.getElementById("pad");
@@ -76,10 +114,10 @@
       .then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
       .then(function (r) {
         if (r.ok) { window.location.replace("/"); return; }
-        msg.textContent = (r.body && r.body.message) || "Connexion impossible.";
+        msg.textContent = (r.body && r.body.message) || I18N[lang].connErr;
         code = ""; render();
       })
-      .catch(function () { msg.textContent = "PC injoignable. Vérifiez le réseau."; })
+      .catch(function () { msg.textContent = I18N[lang].pcUnreachable; })
       .then(function () { busy = false; });
   }
   document.addEventListener("keydown", function (e) {

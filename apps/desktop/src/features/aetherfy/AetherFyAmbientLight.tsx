@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Sparkles } from "lucide-react";
+import { useI18n } from "../../i18n";
 
 /**
  * Panneau de contrôle "Lumière ambiante" affiché au survol du player.
@@ -45,16 +46,17 @@ interface Props {
 }
 
 export function AetherFyAmbientLight({ settings, onChange, forceShow }: Props) {
+  const { t } = useI18n();
   return (
     <div className={`afy-ambient-panel${forceShow ? " afy-ambient-panel--force-show" : ""}`}>
       <div className="afy-ambient-panel__head">
         <Sparkles size={14} color="#ff9f1c" />
-        <span className="afy-ambient-panel__title">Lumière ambiante</span>
+        <span className="afy-ambient-panel__title">{t("aetherfy.ambient.title")}</span>
       </div>
 
       <div className="afy-ambient-panel__row">
         <div className="afy-ambient-panel__label">
-          <span>Flou</span>
+          <span>{t("aetherfy.ambient.blur")}</span>
           <span className="afy-ambient-panel__value">{settings.blur}%</span>
         </div>
         <input
@@ -71,7 +73,7 @@ export function AetherFyAmbientLight({ settings, onChange, forceShow }: Props) {
 
       <div className="afy-ambient-panel__row">
         <div className="afy-ambient-panel__label">
-          <span>Propagation</span>
+          <span>{t("aetherfy.ambient.spread")}</span>
           <span className="afy-ambient-panel__value">{settings.spread}%</span>
         </div>
         <input
@@ -92,7 +94,7 @@ export function AetherFyAmbientLight({ settings, onChange, forceShow }: Props) {
           className={`afy-ambient-toggle${!settings.enabled ? " afy-ambient-toggle--off" : ""}`}
           onClick={() => onChange({ ...settings, enabled: !settings.enabled })}
         >
-          <span>{settings.enabled ? "Activé" : "Désactivé"}</span>
+          <span>{settings.enabled ? t("aetherfy.ambient.enabled") : t("aetherfy.ambient.disabled")}</span>
           <span className="afy-ambient-toggle__knob" />
         </button>
       </div>

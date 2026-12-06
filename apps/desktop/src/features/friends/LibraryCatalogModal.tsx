@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button, Modal } from "@aethervault/ui-kit";
 import { friendsApi, type CatalogItem } from "./api";
+import { useI18n } from "../../i18n";
 
 interface Props {
   open: boolean;
@@ -10,15 +11,15 @@ interface Props {
   onRequestSent: (titleName: string) => void;
 }
 
-/** Mapping catégorie locale → clé d'affichage. */
-const CATEGORY_MAP: Record<string, { key: string; label: string }> = {
-  Film: { key: "Film", label: "Films" },
-  Série: { key: "Série", label: "Séries" },
-  Animé: { key: "Animé", label: "Animés" },
-  Documentaire: { key: "Documentaire", label: "Documentaires" },
-};
+/** Mapping catégorie locale → clé de traduction. */
+const CATEGORY_LABEL_KEYS = {
+  Film: "socialTv.friends.catMovies",
+  Série: "socialTv.friends.catSeries",
+  Animé: "socialTv.friends.catAnime",
+  Documentaire: "socialTv.friends.catDocs",
+} as const;
 
-const CATEGORIES = ["Film", "Série", "Animé", "Documentaire"];
+const CATEGORIES = ["Film", "Série", "Animé", "Documentaire"] as const;
 
 /** URL TMDB pour un poster depuis son path (ou placeholder). */
 function posterUrl(path: string | null): string | null {
@@ -34,6 +35,7 @@ export function LibraryCatalogModal({
   onClose,
   onRequestSent,
 }: Props) {
+  const { t } = useI18n();
   const [items, setItems] = useState<CatalogItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [activeCategory, setActiveCategory] = useState<string>("Film");
@@ -51,10 +53,10 @@ export function LibraryCatalogModal({
       .fetchCatalog(friendId)
       .then((list) => setItems(list))
       .catch((e) =>
-        setError(e instanceof Error ? e.message : "Catalogue inaccessible.")
+        setError(e instanceof Error ? e.message : t("socialTv.friends.catalogInaccessible"))
       )
       .finally(() => setLoading(false));
-  }, [open, friendId]);
+  }, [open, friendId, t]);
 
   // Classe les titres par catégorie (tolérant aux variations de nom).
   const classify = (it: CatalogItem): string => {
@@ -79,7 +81,7 @@ export function LibraryCatalogModal({
       setSelectedId(null);
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Envoi impossible.");
+      setError(e instanceof Error ? e.message : t("socialTv.friends.requestErr"));
     } finally {
       setSending(false);
     }
@@ -89,11 +91,10 @@ export function LibraryCatalogModal({
     <Modal
       open={open}
       onClose={onClose}
-      title={`Bibliothèque de ${friendName}`}
+      title={t("socialTv.friends.catalogTitle", { name: friendName })}
     >
       <p style={{ marginTop: 0, fontSize: 13, color: "var(--color-text-muted, #9a9aa3)" }}>
-        Parcoure la bibliothèque de ton ami. Sélectionne un média puis clique
-        sur « Demander » pour lui envoyer une demande.
+        {t("socialTv.friends.catalogDesc")}
       </p>
 
       {/* Onglets catégories */}
@@ -120,7 +121,7 @@ export function LibraryCatalogModal({
                 color: active ? "#fff" : "var(--color-text-muted, #9a9aa3)",
               }}
             >
-              {CATEGORY_MAP[c].label}
+              {t(CATEGORY_LABEL_KEYS[c])}
               <span
                 style={{
                   marginLeft: 6,
@@ -137,7 +138,7 @@ export function LibraryCatalogModal({
 
       {loading && (
         <p style={{ fontSize: 13, color: "var(--color-text-muted, #9a9aa3)" }}>
-          Chargement du catalogue…
+          {t("socialTv.friends.catalogLoading")}
         </p>
       )}
 
@@ -145,7 +146,7 @@ export function LibraryCatalogModal({
 
       {!loading && !error && filtered.length === 0 && (
         <p style={{ fontSize: 13, color: "var(--color-text-muted, #9a9aa3)" }}>
-          Aucun média dans cette catégorie.
+          {t("socialTv.friends.catalogEmptyCat")}
         </p>
       )}
 
@@ -261,7 +262,9 @@ export function LibraryCatalogModal({
                 marginTop: 2,
               }}
             >
-              {CATEGORY_MAP[classify(selectedItem)]?.label ?? "—"}
+              {CATEGORY_LABEL_KEYS[classify(selectedItem) as keyof typeof CATEGORY_LABEL_KEYS]
+                ? t(CATEGORY_LABEL_KEYS[classify(selectedItem) as keyof typeof CATEGORY_LABEL_KEYS])
+                : "—"}
             </div>
           </div>
           <Button
@@ -269,7 +272,7 @@ export function LibraryCatalogModal({
             onClick={handleSendRequest}
             disabled={sending}
           >
-            {sending ? "Envoi…" : "Demander"}
+            {sending ? t("socialTv.friends.sending") : t("socialTv.friends.requestBtn")}
           </Button>
         </div>
       )}

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { emit, listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
@@ -358,13 +358,45 @@ export function RemoteBridge() {
     }).catch(() => {});
   };
 
+  const [remoteActive, setRemoteActive] = useState(false);
+
   useEffect(() => {
     if (getWindowLabel() !== "main") return;
+    let alive = true;
+    const check = () => {
+      invoke<unknown>("remote_status")
+        .then((s) => {
+          if (alive) setRemoteActive(s !== null);
+        })
+        .catch(() => {
+          if (alive) setRemoteActive(false);
+        });
+    };
+    check();
+    window.addEventListener("avm-remote-enabled-changed", check);
+    let offTarget: (() => void) | null = null;
+    void listen<{ remote_active?: boolean }>("remote-target-changed", (e) => {
+      if (alive && typeof e.payload?.remote_active === "boolean") {
+        setRemoteActive(e.payload.remote_active);
+      }
+    }).then((fn) => {
+      if (!alive) fn();
+      else offTarget = fn;
+    });
+    return () => {
+      alive = false;
+      window.removeEventListener("avm-remote-enabled-changed", check);
+      offTarget?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (getWindowLabel() !== "main" || !remoteActive) return;
 
     snapshotRef.current();
     const timer = window.setInterval(() => snapshotRef.current(), 1200);
     return () => window.clearInterval(timer);
-  }, [player.currentMedia?.id, player.isPlaying, player.muted, player.volume, player.queue.items.length]);
+  }, [remoteActive, player.currentMedia?.id, player.isPlaying, player.muted, player.volume, player.queue.items.length]);
 
   return null;
 }

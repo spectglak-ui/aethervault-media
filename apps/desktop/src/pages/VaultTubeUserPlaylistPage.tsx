@@ -8,12 +8,13 @@ import {
   type UserPlaylist,
   type UserPlaylistItem,
 } from "../features/vaulttube/api";
-import { usePlayer } from "../player/PlayerContext";
+import { usePlayerCore } from "../player/PlayerContext";
 import { formatDuration } from "./VaultTubeVideoGrid";
 import { VaultTubeTrackList } from "./VaultTubeTrackList";
 import "./pages.css";
 import { useGoBack } from "../hooks/useGoBack";
 import { artistFromChannel } from "../features/vaulttube/artist";
+import { useI18n } from "../i18n";
 
 const rowBtn: CSSProperties = {
   background: "transparent",
@@ -28,9 +29,10 @@ const rowBtn: CSSProperties = {
 /** 0.4.0 — Playlist locale : lecture dans l'ordre choisi, réordonnement
  * ▲▼, retrait de vidéos, bascule de mode, suppression de la playlist. */
 export function VaultTubeUserPlaylistPage() {
+  const { t } = useI18n();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { playQueue } = usePlayer();
+  const { playQueue } = usePlayerCore();
   const [playlist, setPlaylist] = useState<UserPlaylist | null>(null);
   const [items, setItems] = useState<UserPlaylistItem[]>([]);
 
@@ -61,6 +63,11 @@ export function VaultTubeUserPlaylistPage() {
       path: watchUrl(it.source, it.youtube_id),
       libraryId: -1,
       mode: it.mode,
+      thumbnail:
+        it.thumbnail_url ??
+        (it.source === "youtube" ? `https://i.ytimg.com/vi/${it.youtube_id}/hqdefault.jpg` : undefined),
+      youtubeId: it.source === "youtube" ? it.youtube_id : undefined,
+      channel: artistFromChannel(it.channel) ?? it.channel ?? undefined,
     }));
     playQueue(queue, index);
   };
@@ -84,7 +91,7 @@ export function VaultTubeUserPlaylistPage() {
   };
 
   const handleDeletePlaylist = async () => {
-    if (!window.confirm(`Supprimer la playlist « ${playlist?.name ?? ""} » ?`)) return;
+    if (!window.confirm(t("aetherfy.vaultTube.confirmDeletePlaylist", { name: playlist?.name ?? "" }))) return;
     await vaultTubeApi.deleteUserPlaylist(Number(id));
     navigate(home);
   };
@@ -96,27 +103,27 @@ export function VaultTubeUserPlaylistPage() {
       <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 18 }}>
         <Button variant="secondary" onClick={goBack}>
           <ArrowLeft size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-          Retour
+          {t("common.back")}
         </Button>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: 20, fontWeight: 700 }}>{playlist?.name ?? "…"}</div>
           <div style={{ fontSize: 12, color: "var(--color-text-muted, #9a9aa3)" }}>
-            {items.length} vidéo(s) — playlist locale
+            {t("aetherfy.vaultTube.userPlaylistMeta", { count: items.length })}
           </div>
         </div>
         <Button onClick={() => handlePlayFrom(0)} disabled={items.length === 0}>
           <Play size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-          Tout lire
+          {t("aetherfy.vaultTube.userPlaylistPlayAll")}
         </Button>
         <Button variant="secondary" onClick={() => void handleDeletePlaylist()}>
           <Trash2 size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-          Supprimer
+          {t("aetherfy.vaultTube.userPlaylistDelete")}
         </Button>
       </div>
 
       {items.length === 0 && (
         <p style={{ color: "var(--color-text-muted, #9a9aa3)", textAlign: "center", padding: 40 }}>
-          Playlist vide — ajoutez des vidéos depuis la recherche ou les grilles (icône ＋).
+          {t("aetherfy.vaultTube.userPlaylistEmpty")}
         </p>
       )}
 
@@ -137,7 +144,7 @@ export function VaultTubeUserPlaylistPage() {
           renderActions={(index) => (
             <>
               <button
-                title="Monter"
+                title={t("aetherfy.vaultTube.moveUp")}
                 style={rowBtn}
                 disabled={index === 0}
                 onClick={() => void handleMove(index, -1)}
@@ -145,14 +152,14 @@ export function VaultTubeUserPlaylistPage() {
                 <ArrowUp size={15} />
               </button>
               <button
-                title="Descendre"
+                title={t("aetherfy.vaultTube.moveDown")}
                 style={rowBtn}
                 disabled={index === items.length - 1}
                 onClick={() => void handleMove(index, 1)}
               >
                 <ArrowDown size={15} />
               </button>
-              <button title="Retirer de la playlist" style={rowBtn} onClick={() => void handleRemove(items[index])}>
+              <button title={t("aetherfy.vaultTube.removeFromPlaylist")} style={rowBtn} onClick={() => void handleRemove(items[index])}>
                 <Trash2 size={15} />
               </button>
             </>
@@ -213,11 +220,11 @@ export function VaultTubeUserPlaylistPage() {
                 {formatDuration(it.duration_seconds)}
               </div>
             </div>
-            <button title="Lire à partir d'ici" style={rowBtn} onClick={() => handlePlayFrom(index)}>
+            <button title={t("aetherfy.vaultTube.playFromHere")} style={rowBtn} onClick={() => handlePlayFrom(index)}>
               <Play size={15} />
             </button>
             <button
-              title="Monter"
+              title={t("aetherfy.vaultTube.moveUp")}
               style={rowBtn}
               disabled={index === 0}
               onClick={() => void handleMove(index, -1)}
@@ -225,14 +232,14 @@ export function VaultTubeUserPlaylistPage() {
               <ArrowUp size={15} />
             </button>
             <button
-              title="Descendre"
+              title={t("aetherfy.vaultTube.moveDown")}
               style={rowBtn}
               disabled={index === items.length - 1}
               onClick={() => void handleMove(index, 1)}
             >
               <ArrowDown size={15} />
             </button>
-            <button title="Retirer de la playlist" style={rowBtn} onClick={() => void handleRemove(it)}>
+            <button title={t("aetherfy.vaultTube.removeFromPlaylist")} style={rowBtn} onClick={() => void handleRemove(it)}>
               <Trash2 size={15} />
             </button>
           </div>

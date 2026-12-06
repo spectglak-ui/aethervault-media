@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import QRCode from "react-qr-code";
 import { Button } from "@aethervault/ui-kit";
+import { useI18n } from "../../i18n";
 
 interface DiffuserInfo {
   url: string;
@@ -40,8 +41,9 @@ interface FfmpegStatus {
   can_install: boolean;
 }
 
-function megabytes(bytes: number): string {
-  return `${(bytes / 1_000_000).toFixed(0)} Mo`;
+function megabytes(bytes: number, locale: string): string {
+  const unit = locale === "en" ? "MB" : "Mo";
+  return `${(bytes / 1_000_000).toFixed(0)} ${unit}`;
 }
 
 /**
@@ -50,6 +52,7 @@ Conversion vidéo : sans ffmpeg, seuls les fichiers que le navigateur lit tels q
 HDR…) sont convertis automatiquement, uniquement quand c'est nécessaire.
 */
 function FfmpegCard() {
+  const { locale, t } = useI18n();
   const [status, setStatus] = useState<FfmpegStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number | null } | null>(null);
@@ -102,40 +105,40 @@ function FfmpegCard() {
 
   return (
     <div style={{ marginTop: 18, paddingTop: 14, borderTop: "1px solid var(--color-border, #2a2e3d)" }}>
-      <h3 style={{ margin: "0 0 6px", fontSize: "1rem" }}>Conversion vidéo (ffmpeg)</h3>
-      {status === null && !error && <p className="avm-settings-muted">Vérification…</p>}
+      <h3 style={{ margin: "0 0 6px", fontSize: "1rem" }}>{t("diffuser.ffmpegTitle")}</h3>
+      {status === null && !error && <p className="avm-settings-muted">{t("diffuser.ffmpegChecking")}</p>}
       {status?.found && (
         <>
           <p style={{ margin: "0 0 4px" }}>
-            ✓ ffmpeg {status.version ?? ""} détecté
+            {t("diffuser.ffmpegDetected", { version: status.version ?? "" })}
             {status.path ? <span className="avm-settings-muted"> · {status.path}</span> : null}
           </p>
           <p className="avm-settings-muted" style={{ margin: 0 }}>
-            Encodage : {status.encoders.length ? status.encoders[0] : "aucun encodeur H.264"}
-            {status.hardware ? " (accélération matérielle)" : " (sur le processeur)"} · conversion HDR vers SDR :{" "}
-            {status.has_tonemap ? "disponible" : "indisponible dans cette version de ffmpeg"}
+            {t("diffuser.ffmpegEncoding", {
+              encoder: status.encoders.length ? status.encoders[0] : t("diffuser.ffmpegNoEncoder"),
+              accel: status.hardware ? t("diffuser.ffmpegHardware") : t("diffuser.ffmpegCpu"),
+              tonemap: status.has_tonemap
+                ? t("diffuser.ffmpegTonemapYes")
+                : t("diffuser.ffmpegTonemapNo"),
+            })}
           </p>
           <p className="avm-settings-muted">
-            Les films sont convertis uniquement quand le navigateur de la télé ne sait pas les lire : audio AC3/DTS
-            converti en AAC, vidéo H.265/HDR convertie en H.264.
+            {t("diffuser.ffmpegDesc")}
           </p>
         </>
       )}
       {status && !status.found && (
         <>
           <p style={{ margin: "0 0 6px" }}>
-            ffmpeg n'est pas installé : la télé lit seulement les fichiers qu'elle comprend directement (beaucoup de
-            films MKV n'auront ni son ni image).
+            {t("diffuser.ffmpegMissing")}
           </p>
           {status.can_install ? (
             <p className="avm-settings-muted">
-              L'installation télécharge ffmpeg (environ 150 Mo, version GPL de BtbN) dans le dossier de données du
-              logiciel.
+              {t("diffuser.ffmpegInstallNote")}
             </p>
           ) : (
             <p className="avm-settings-muted">
-              Installez ffmpeg avec votre gestionnaire de paquets (<code>apt install ffmpeg</code>,{" "}
-              <code>brew install ffmpeg</code>…), puis revérifiez.
+              {t("diffuser.ffmpegOtherOs")}
             </p>
           )}
         </>
@@ -144,12 +147,15 @@ function FfmpegCard() {
         {status && !status.found && status.can_install && (
           <Button variant="primary" disabled={busy} onClick={() => void install()}>
             {progress
-              ? `Téléchargement… ${megabytes(progress.done)}${progress.total ? ` / ${megabytes(progress.total)}` : ""}`
-              : "Installer ffmpeg"}
+              ? t("diffuser.ffmpegDownloading", {
+                  done: megabytes(progress.done, locale),
+                  total: progress.total ? ` / ${megabytes(progress.total, locale)}` : "",
+                })
+              : t("diffuser.ffmpegInstallBtn")}
           </Button>
         )}
         <Button variant="secondary" disabled={busy} onClick={() => void check()}>
-          Revérifier
+          {t("diffuser.ffmpegRecheck")}
         </Button>
       </div>
       {error && <p className="avm-settings-error">{error}</p>}
@@ -166,20 +172,20 @@ function formatCode(code: string): string {
   return code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code;
 }
 
-function since(timestampSeconds: number): string {
-  const seconds = Math.max(0, Math.round(Date.now() / 1000 - timestampSeconds));
-  if (seconds < 60) return "à l'instant";
-  if (seconds < 3600) return `il y a ${Math.round(seconds / 60)} min`;
-  if (seconds < 86400) return `il y a ${Math.round(seconds / 3600)} h`;
-  return `il y a ${Math.round(seconds / 86400)} j`;
-}
-
 /**
 0.8.x — Paramètres → Diffuser : diffuse l'interface du logiciel vers le navigateur
 d'une télé (ou de tout appareil du réseau local). Activable et désactivable à tout
 moment ; l'accès se fait avec un code à 6 chiffres affiché ici, sur le PC.
 */
 export function DiffuserSection() {
+  const { t } = useI18n();
+  const since = (timestampSeconds: number): string => {
+    const seconds = Math.max(0, Math.round(Date.now() / 1000 - timestampSeconds));
+    if (seconds < 60) return t("diffuser.justNow");
+    if (seconds < 3600) return t("diffuser.minsAgo", { n: Math.round(seconds / 60) });
+    if (seconds < 86400) return t("diffuser.hoursAgo", { n: Math.round(seconds / 3600) });
+    return t("diffuser.daysAgo", { n: Math.round(seconds / 86400) });
+  };
   const [info, setInfo] = useState<DiffuserInfo | null>(null);
   const [devices, setDevices] = useState<DiffuserDevice[]>([]);
   const [autostart, setAutostart] = useState(false);
@@ -294,7 +300,7 @@ export function DiffuserSection() {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
     } catch {
-      setError("Copie impossible.");
+      setError(t("common.copyImpossible"));
     }
   };
 
@@ -314,14 +320,9 @@ export function DiffuserSection() {
 
   return (
     <section className="avm-settings-section">
-      <h2>Diffuser</h2>
+      <h2>{t("diffuser.title")}</h2>
       <p className="avm-settings-muted">
-        Affichez AetherVault Media sur votre télé : ouvrez l'adresse ci-dessous dans le navigateur
-        de la télé (même réseau que ce PC) et saisissez le code. L'interface est identique à celle
-        du logiciel, avec votre thème et votre profil actif. Le coffre privé n'est jamais diffusé.
-        La télécommande de la télé (flèches, OK, Retour) suffit pour naviguer. Lecture directe des
-        fichiers que le navigateur sait lire, et conversion automatique (remux / transcodage via
-        ffmpeg) pour les autres formats (MKV, H.265/HDR, audio AC3/DTS…).
+        {t("diffuser.intro")}
       </p>
       <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
         <input
@@ -330,7 +331,7 @@ export function DiffuserSection() {
           disabled={busy}
           onChange={(e) => void toggle(e.target.checked)}
         />
-        Activer Diffuser
+        {t("diffuser.enableLabel")}
       </label>
       <label style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8 }}>
         <input
@@ -338,7 +339,7 @@ export function DiffuserSection() {
           checked={autostart}
           onChange={(e) => void changeAutostart(e.target.checked)}
         />
-        Activer automatiquement au lancement du logiciel
+        {t("diffuser.autostartLabel")}
       </label>
 
       {info && (
@@ -347,9 +348,9 @@ export function DiffuserSection() {
             <QRCode value={info.url} size={148} />
           </div>
           <div style={{ minWidth: 220, flex: 1 }}>
-            <p className="avm-settings-muted" style={{ margin: 0 }}>Adresse à saisir sur la télé</p>
+            <p className="avm-settings-muted" style={{ margin: 0 }}>{t("diffuser.addressLabel")}</p>
             <p style={{ margin: "2px 0 8px", fontSize: "1.15rem", wordBreak: "break-all" }}>{info.url}</p>
-            <p className="avm-settings-muted" style={{ margin: 0 }}>Code d'appairage</p>
+            <p className="avm-settings-muted" style={{ margin: 0 }}>{t("diffuser.codeLabel")}</p>
             <p
               style={{
                 margin: "2px 0 10px",
@@ -362,10 +363,10 @@ export function DiffuserSection() {
             </p>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <Button variant="secondary" onClick={() => void copy()}>
-                {copied ? "Adresse copiée ✓" : "Copier l'adresse"}
+                {copied ? t("diffuser.addressCopied") : t("diffuser.copyAddress")}
               </Button>
               <Button variant="secondary" onClick={() => void newCode()}>
-                Nouveau code
+                {t("diffuser.newCode")}
               </Button>
             </div>
           </div>
@@ -382,9 +383,8 @@ export function DiffuserSection() {
             border: "1px solid var(--color-danger, #e03131)",
           }}
         >
-          <strong>L'interface embarquée dans ce logiciel est plus ancienne que Diffuser.</strong>{" "}
-          La télé afficherait un écran de connexion inutilisable. Reconstruisez l'interface (
-          <code>pnpm build</code>), puis relancez le logiciel.
+          <strong>{t("diffuser.staleBuildTitle")}</strong>{" "}
+          {t("diffuser.staleBuildBody")}
         </div>
       )}
 
@@ -399,29 +399,28 @@ export function DiffuserSection() {
           }}
         >
           <p style={{ margin: "0 0 8px" }}>
-            <strong>La télé risque de ne pas pouvoir charger la page.</strong> Votre réseau
-            {net.network_name ? ` « ${net.network_name} »` : ""} est classé « Public » : le
-            pare-feu Windows bloque alors les connexions entrantes. S'il s'agit de votre réseau
-            personnel, passez-le en « Privé ».
+            <strong>{t("diffuser.netWarnTitle")}</strong>{" "}
+            {t("diffuser.netWarnBody", {
+              name: net.network_name ? ` « ${net.network_name} »` : "",
+            })}
           </p>
           <Button variant="primary" disabled={fixing} onClick={() => void fixNetwork()}>
-            {fixing ? "En attente de l'autorisation Windows…" : "Passer ce réseau en privé"}
+            {fixing ? t("diffuser.netWarnWaiting") : t("diffuser.netWarnBtn")}
           </Button>
           <p className="avm-settings-muted">
-            Windows demandera une autorisation administrateur. À ne faire que sur un réseau de
-            confiance (domicile), jamais sur un Wi-Fi public.
+            {t("diffuser.netWarnHint")}
           </p>
         </div>
       )}
       {info && fixed && !net?.needs_fix && (
-        <p className="avm-settings-success">Réseau passé en privé ✓ — rechargez la page sur la télé.</p>
+        <p className="avm-settings-success">{t("diffuser.netFixed")}</p>
       )}
 
       {info && (
         <div style={{ marginTop: 16 }}>
-          <h3 style={{ margin: "0 0 6px", fontSize: "1rem" }}>Appareils connectés</h3>
+          <h3 style={{ margin: "0 0 6px", fontSize: "1rem" }}>{t("diffuser.devicesTitle")}</h3>
           {devices.length === 0 ? (
-            <p className="avm-settings-muted">Aucun appareil appairé pour le moment.</p>
+            <p className="avm-settings-muted">{t("diffuser.noDevices")}</p>
           ) : (
             <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
               {devices.map((d) => (
@@ -430,11 +429,11 @@ export function DiffuserSection() {
                     <strong>{d.name}</strong> · {d.ip}
                     <span className="avm-settings-muted">
                       {" "}
-                      · {d.usable ? `actif ${since(d.last_seen)}` : "inactif (un autre profil est actif sur le PC)"}
+                      · {d.usable ? t("diffuser.deviceActive", { when: since(d.last_seen) }) : t("diffuser.deviceInactive")}
                     </span>
                   </span>
                   <Button variant="secondary" onClick={() => void disconnect(d.id)}>
-                    Déconnecter
+                    {t("diffuser.disconnect")}
                   </Button>
                 </li>
               ))}

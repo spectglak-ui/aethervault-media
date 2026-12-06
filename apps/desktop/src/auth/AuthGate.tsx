@@ -14,7 +14,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, FormEvent, ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { ArrowLeft, Check, Copy, Lock, UserPlus } from "lucide-react";
+import { ArrowLeft, Check, Copy, Globe, Lock, UserPlus } from "lucide-react";
 import logoUrl from "../assets/logo.png";
 import { applyNearMax } from "../window/nearMax";
 import { metadataApi } from "../features/settings/api";
@@ -22,6 +22,13 @@ import { StarfieldBackdrop } from "../components/StarfieldBackdrop";
 import { playUiSound } from "../features/sound/uiSounds";
 import { RecoveryCodeBox } from "../features/profile/RecoveryCodeBox";
 import { SecretFields } from "../features/profile/SecretFields";
+import {
+  SUPPORTED_LOCALES,
+  detectSystemLocale,
+  hasChosenLocale,
+  useI18n,
+  type Locale,
+} from "../i18n";
 import {
   EMPTY_SECRET_FORM,
   kindOfProfile,
@@ -166,7 +173,99 @@ function Intro({ onDone }: { onDone: () => void }) {
   );
 }
 
+function LanguageSetup({ onDone }: { onDone: () => void }) {
+  const { locale, setLocale, t } = useI18n();
+  const suggested = detectSystemLocale();
+  const [selected, setSelected] = useState<Locale>(() =>
+    SUPPORTED_LOCALES.some((item) => item.code === locale) ? locale : suggested
+  );
+
+  const choose = (code: Locale) => {
+    setSelected(code);
+    setLocale(code);
+  };
+
+  const confirm = () => {
+    setLocale(selected);
+    onDone();
+  };
+
+  return (
+    <div className="avm-auth__card">
+      <div className="avm-auth__form">
+        <div style={{ display: "flex", alignItems: "center", gap: 10, justifyContent: "center" }}>
+          <Globe size={22} style={{ color: "var(--color-accent, #7c5cff)" }} />
+          <h1 className="avm-auth__title" style={{ margin: 0 }}>
+            {t("auth.languagePicker.title")}
+          </h1>
+        </div>
+        <p className="avm-auth__hint" style={{ textAlign: "center", marginTop: 8 }}>
+          {t("auth.languagePicker.subtitle")}
+        </p>
+        <div style={{ display: "grid", gap: 10, marginTop: 14 }}>
+          {SUPPORTED_LOCALES.map((item) => {
+            const active = selected === item.code;
+            return (
+              <button
+                key={item.code}
+                type="button"
+                onClick={() => choose(item.code)}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  padding: "12px 14px",
+                  borderRadius: 10,
+                  border: active
+                    ? "2px solid var(--color-accent, #7c5cff)"
+                    : "1px solid var(--color-border, #2c2c33)",
+                  background: active
+                    ? "rgba(124, 92, 255, 0.14)"
+                    : "rgba(255, 255, 255, 0.03)",
+                  color: "var(--color-text, #f2f2f5)",
+                  cursor: "pointer",
+                  font: "inherit",
+                  textAlign: "left",
+                }}
+              >
+                <span>
+                  <strong style={{ display: "block", fontSize: 15 }}>{item.nativeName}</strong>
+                  <span style={{ fontSize: 12, color: "var(--color-text-muted, #9a9aa3)" }}>
+                    {item.code === "fr" ? "Interface en français" : "English interface"}
+                  </span>
+                </span>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                  {item.code === suggested && (
+                    <span
+                      style={{
+                        fontSize: 11,
+                        padding: "2px 8px",
+                        borderRadius: 999,
+                        background: "rgba(255,255,255,0.08)",
+                        color: "var(--color-text-muted, #9a9aa3)",
+                      }}
+                    >
+                      {t("auth.languagePicker.suggested")}
+                    </span>
+                  )}
+                  {active && <Check size={18} style={{ color: "var(--color-accent, #7c5cff)" }} />}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="avm-auth__actions" style={{ marginTop: 16 }}>
+          <button className="avm-btn avm-btn--primary" type="button" onClick={confirm}>
+            {t("auth.languagePicker.continue")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Login({ profiles, onDone }: { profiles: LoginProfile[]; onDone: () => void }) {
+  const { t } = useI18n();
   const [selected, setSelected] = useState<LoginProfile | null>(null);
   const [password, setPassword] = useState("");
   const [recovering, setRecovering] = useState(false);
@@ -276,13 +375,14 @@ function Login({ profiles, onDone }: { profiles: LoginProfile[]; onDone: () => v
 
   const selectedKind: SecretKind | null = selected ? kindOfProfile(selected) : null;
   const pinMode = selectedKind === "pin";
-  const secretName = selectedKind ? secretLabel(selectedKind) : "mot de passe";
+  const secretName =
+    selectedKind === "pin" ? t("auth.login.secretWordPin") : t("auth.login.secretWordPassword");
 
   return (
     <div className="avm-auth__card">
       {!selected ? (
         <>
-          <h1 className="avm-auth__title">Qui êtes-vous ?</h1>
+          <h1 className="avm-auth__title">{t("auth.login.whoAreYou")}</h1>
           {error && <p className="avm-auth__error">{error}</p>}
           <div className="avm-auth__profiles">
             {profiles.map((p) => (
@@ -319,7 +419,7 @@ function Login({ profiles, onDone }: { profiles: LoginProfile[]; onDone: () => v
               setError(null);
             }}
           >
-            <ArrowLeft size={14} /> Profils
+            <ArrowLeft size={14} /> {t("auth.login.profilesBack")}
           </button>
           <span className="avm-auth__avatar avm-auth__avatar--big" style={avatarStyle(selected.name)}>
             {avatars[selected.id] ? (
@@ -336,7 +436,7 @@ function Login({ profiles, onDone }: { profiles: LoginProfile[]; onDone: () => v
           {recovering ? (
             <>
               <label className="avm-auth__label">
-                Code de récupération
+                {t("auth.login.recoveryCode")}
                 <input
                   className="avm-auth__input"
                   value={recoveryCode}
@@ -346,7 +446,7 @@ function Login({ profiles, onDone }: { profiles: LoginProfile[]; onDone: () => v
                 />
               </label>
               <label className="avm-auth__label">
-                Nouveau {secretName} (optionnel)
+                {t("auth.login.newSecretOptional", { secret: secretName })}
                 <input
                   className="avm-auth__input"
                   type="password"
@@ -360,13 +460,13 @@ function Login({ profiles, onDone }: { profiles: LoginProfile[]; onDone: () => v
                 />
               </label>
               <p className="avm-auth__hint">
-                Laissé vide, ce compte ne sera plus protégé.
+                {t("auth.login.secretClearedHint")}
               </p>
             </>
           ) : (
             selectedKind && (
               <label className="avm-auth__label">
-                {pinMode ? "Code PIN" : "Mot de passe"}
+                {pinMode ? t("auth.login.pinCode") : t("auth.login.password")}
                 <input
                   className="avm-auth__input"
                   type="password"
@@ -385,7 +485,7 @@ function Login({ profiles, onDone }: { profiles: LoginProfile[]; onDone: () => v
           {error && <p className="avm-auth__error">{error}</p>}
           <div className="avm-auth__actions">
             <button className="avm-btn avm-btn--primary" type="submit" disabled={busy}>
-              {recovering ? "Récupérer l'accès" : "Entrer"}
+              {recovering ? t("auth.login.recoverAccess") : t("auth.login.enter")}
             </button>
             {selectedKind && !recovering && (
               <button
@@ -393,7 +493,7 @@ function Login({ profiles, onDone }: { profiles: LoginProfile[]; onDone: () => v
                 type="button"
                 onClick={() => setRecovering(true)}
               >
-                {pinMode ? "Code PIN oublié ?" : "Mot de passe oublié ?"}
+                {pinMode ? t("auth.login.forgotPin") : t("auth.login.forgotPassword")}
               </button>
             )}
             {recovering && (
@@ -402,7 +502,7 @@ function Login({ profiles, onDone }: { profiles: LoginProfile[]; onDone: () => v
                 type="button"
                 onClick={() => setRecovering(false)}
               >
-                Retour
+                {t("auth.login.back")}
               </button>
             )}
           </div>
@@ -413,6 +513,7 @@ function Login({ profiles, onDone }: { profiles: LoginProfile[]; onDone: () => v
 }
 
 function Onboarding({ onDone }: { onDone: () => void }) {
+  const { t } = useI18n();
   const [step, setStep] = useState<"admin" | "code" | "extra">("admin");
   const [name, setName] = useState("");
   const [secretForm, setSecretForm] = useState<SecretFormState>(EMPTY_SECRET_FORM);
@@ -505,36 +606,34 @@ function Onboarding({ onDone }: { onDone: () => void }) {
     <div className="avm-auth__card">
       {step === "admin" && (
         <form onSubmit={submitAdmin} className="avm-auth__form">
-          <h1 className="avm-auth__title">Bienvenue — créez le compte administrateur</h1>
+          <h1 className="avm-auth__title">{t("auth.onboarding.welcomeTitle")}</h1>
           <label className="avm-auth__label">
-            Nom du compte
+            {t("auth.onboarding.accountName")}
             <input
               className="avm-auth__input"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Administrateur"
+              placeholder={t("auth.onboarding.accountPlaceholder")}
               autoFocus
             />
           </label>
           <p className="avm-auth__hint">
-            Protégez ce compte par un mot de passe ou un code PIN (recommandé) — vous pourrez le
-            changer plus tard dans Paramètres.
+            {t("auth.onboarding.accountHint")}
           </p>
           <SecretFields variant="auth" value={secretForm} onChange={setSecretForm} disabled={busy} />
           {error && <p className="avm-auth__error">{error}</p>}
           <div className="avm-auth__actions">
             <button className="avm-btn avm-btn--primary" type="submit" disabled={busy}>
-              Continuer
+              {t("auth.onboarding.continue")}
             </button>
           </div>
         </form>
       )}
       {step === "code" && (
         <div className="avm-auth__form">
-          <h1 className="avm-auth__title">Code de récupération</h1>
+          <h1 className="avm-auth__title">{t("auth.onboarding.recoveryTitle")}</h1>
           <p className="avm-auth__hint">
-            Conservez ce code précieusement : c'est la seule façon de récupérer
-            l'accès si vous oubliez ce mot de passe. Il ne sera plus jamais affiché.
+            {t("auth.onboarding.recoveryHint")}
           </p>
           <div className="avm-auth__code">
             <code>{recoveryCode}</code>
@@ -544,7 +643,7 @@ function Onboarding({ onDone }: { onDone: () => void }) {
           </div>
           <label className="avm-auth__check">
             <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />
-            J'ai noté ce code en lieu sûr
+            {t("auth.onboarding.recoveryAck")}
           </label>
           <div className="avm-auth__actions">
             <button
@@ -553,20 +652,24 @@ function Onboarding({ onDone }: { onDone: () => void }) {
               disabled={!ack}
               onClick={() => setStep("extra")}
             >
-              Continuer
+              {t("auth.onboarding.continue")}
             </button>
           </div>
         </div>
       )}
       {step === "extra" && (
         <div className="avm-auth__form">
-          <h1 className="avm-auth__title">Ajouter d'autres comptes (optionnel)</h1>
+          <h1 className="avm-auth__title">{t("auth.onboarding.addExtraTitle")}</h1>
           {extras.length > 0 && (
             <ul className="avm-auth__extra-list">
               {extras.map((p) => (
                 <li key={p.id}>
                   {p.name} ({p.profile_type})
-                  {p.auth_kind === "pin" ? " — code PIN" : p.auth_kind === "password" ? " — mot de passe" : ""}
+                  {p.auth_kind === "pin"
+                    ? t("auth.onboarding.extraPinSuffix")
+                    : p.auth_kind === "password"
+                      ? t("auth.onboarding.extraPasswordSuffix")
+                      : ""}
                 </li>
               ))}
             </ul>
@@ -574,7 +677,7 @@ function Onboarding({ onDone }: { onDone: () => void }) {
           {extraCodes.length > 0 && (
             <div className="avm-auth__extra-codes">
               <p className="avm-auth__hint">
-                Notez ces codes de récupération : ils ne seront plus affichés.
+                {t("auth.onboarding.extraCodesHint")}
               </p>
               {extraCodes.map((entry) => (
                 <p key={entry.name + entry.code} className="avm-auth__hint">
@@ -588,17 +691,17 @@ function Onboarding({ onDone }: { onDone: () => void }) {
               className="avm-auth__input"
               value={extraName}
               onChange={(e) => setExtraName(e.target.value)}
-              placeholder="Nom du compte"
+              placeholder={t("auth.onboarding.extraPlaceholder")}
             />
             <select
               className="avm-auth__input"
               value={extraType}
               onChange={(e) => setExtraType(e.target.value)}
             >
-              <option>Utilisateur</option>
-              <option>Invité</option>
-              <option>Enfant</option>
-              <option>Administrateur</option>
+              <option value="Utilisateur">{t("auth.onboarding.roleUser")}</option>
+              <option value="Invité">{t("auth.onboarding.roleGuest")}</option>
+              <option value="Enfant">{t("auth.onboarding.roleChild")}</option>
+              <option value="Administrateur">{t("auth.onboarding.roleAdmin")}</option>
             </select>
             <SecretFields
               variant="auth"
@@ -607,13 +710,13 @@ function Onboarding({ onDone }: { onDone: () => void }) {
               disabled={busy}
             />
             <button className="avm-btn avm-btn--ghost" type="submit" disabled={busy}>
-              <UserPlus size={14} /> Ajouter
+              <UserPlus size={14} /> {t("auth.onboarding.add")}
             </button>
           </form>
           {error && <p className="avm-auth__error">{error}</p>}
           <div className="avm-auth__actions">
             <button className="avm-btn avm-btn--primary" type="button" onClick={onDone}>
-              Entrer dans l'application
+              {t("auth.onboarding.enterApp")}
             </button>
           </div>
         </div>
@@ -627,6 +730,7 @@ aucune clé API n'est configurée. Si l'utilisateur clique "Passer",
 la modale réapparaîtra à la prochaine connexion (pas de flag localStorage).
 Si l'utilisateur enregistre une clé, la modale ne s'affichera plus. */
 function TmdbWelcomeModal() {
+  const { t } = useI18n();
   const [visible, setVisible] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [saving, setSaving] = useState(false);
@@ -727,14 +831,13 @@ function TmdbWelcomeModal() {
         }}
       >
         <h1 id="tmdb-welcome-title" style={{ margin: "0 0 12px", fontSize: 20 }}>
-          Bienvenue ! Activez les métadonnées automatiques
+          {t("auth.tmdb.title")}
         </h1>
         <p
           id="tmdb-welcome-desc"
           style={{ marginTop: 0, fontSize: 14, color: "var(--color-text-muted, #9a9aa3)" }}
         >
-          AetherVault Media peut récupérer automatiquement les affiches, synopsis et notes
-          depuis TMDB pour enrichir votre médiathèque.
+          {t("auth.tmdb.description")}
         </p>
         <input
           ref={inputRef}
@@ -742,7 +845,7 @@ function TmdbWelcomeModal() {
           type="text"
           value={apiKey}
           onChange={(e) => setApiKey(e.target.value)}
-          placeholder="Collez votre clé API TMDB (optionnel)"
+          placeholder={t("auth.tmdb.placeholder")}
           onKeyDown={(e) => {
             if (e.key === "Enter") save();
           }}
@@ -758,7 +861,7 @@ function TmdbWelcomeModal() {
           }}
         />
         <p style={{ fontSize: 12, color: "var(--color-text-muted, #9a9aa3)", marginTop: 8 }}>
-          Obtenez une clé gratuite sur{" "}
+          {t("auth.tmdb.freeKeyPrefix")}{" "}
           <a
             href={TMDB_API_URL}
             target="_blank"
@@ -781,7 +884,7 @@ function TmdbWelcomeModal() {
               fontSize: 14,
             }}
           >
-            Passer
+            {t("auth.tmdb.skip")}
           </button>
           <button
             onClick={save}
@@ -798,7 +901,7 @@ function TmdbWelcomeModal() {
               opacity: saving ? 0.6 : 1,
             }}
           >
-            {saving ? "Enregistrement…" : "Activer"}
+            {saving ? t("auth.tmdb.saving") : t("auth.tmdb.activate")}
           </button>
         </div>
       </div>
@@ -807,10 +910,14 @@ function TmdbWelcomeModal() {
 }
 
 export function AuthGate({ children }: { children: ReactNode }) {
+  const { t } = useI18n();
   // 0.8.x — Diffuser : sur la télé, la session est déjà liée au profil actif du PC
   // (appairage par code) ; l'écran de connexion n'a pas lieu d'être.
   const isDiffuserClient = document.documentElement.getAttribute("data-diffuser") === "1";
   const [stage, setStage] = useState<"intro" | "gate">("intro");
+  const [languageChosen, setLanguageChosen] = useState<boolean>(() =>
+    isDiffuserClient || hasChosenLocale()
+  );
   const [ready, setReady] = useState(false);
   const [loginState, setLoginState] = useState<LoginState | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -898,16 +1005,18 @@ export function AuthGate({ children }: { children: ReactNode }) {
               justifyContent: "center",
             }}
           >
-            {loadError ? (
+            {!languageChosen ? (
+              <LanguageSetup onDone={() => setLanguageChosen(true)} />
+            ) : loadError ? (
               <div className="avm-auth__card">
                 <p className="avm-auth__error">{loadError}</p>
                 <button className="avm-btn avm-btn--primary" onClick={() => window.location.reload()}>
-                  Réessayer
+                  {t("common.refresh")}
                 </button>
               </div>
             ) : loginState === null || isDiffuserClient ? (
               <div className="avm-auth__card">
-                <p className="avm-auth__hint">Chargement…</p>
+                <p className="avm-auth__hint">{t("common.loading")}</p>
               </div>
             ) : loginState.is_first_run ? (
               <Onboarding onDone={authenticated} />

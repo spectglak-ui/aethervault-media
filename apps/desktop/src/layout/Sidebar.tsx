@@ -19,6 +19,7 @@ import type { Category } from "@aethervault/shared-types";
 import { categoryApi } from "../features/category/api";
 import { categoryRoute } from "../lib/categoryRoute";
 import { categoryIcon } from "../lib/categoryIcon";
+import { useI18n } from "../i18n";
 import logoUrl from "../assets/logo-small.png";
 
 const SECONDARY_NAV_ITEMS = [
@@ -48,9 +49,18 @@ interface SidebarProps {
   (pages TvPage / TvWatchPage, routes /tv et /tv/watch/:id).
 */
 export function Sidebar({ collapsed, canToggle, onToggleCollapsed }: SidebarProps) {
+  const { t, translateCategory } = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
   const [categories, setCategories] = useState<Category[]>([]);
+  const secondaryNavItems = [
+    { path: "/collections", label: t("nav.collections"), icon: Layers },
+    { path: "/watchlist", label: t("nav.watchlist"), icon: Bookmark },
+    { path: "/share", label: t("nav.share"), icon: Share2 },
+    { path: "/stats", label: t("nav.stats"), icon: BarChart3 },
+    { path: "/profiles", label: t("nav.profiles"), icon: Users },
+    { path: "/settings", label: t("nav.settings"), icon: Settings },
+  ] as const;
   const refresh = useCallback(() => {
     categoryApi
       .list()
@@ -68,7 +78,7 @@ export function Sidebar({ collapsed, canToggle, onToggleCollapsed }: SidebarProp
     path === "/" ? location.pathname === "/" : location.pathname.startsWith(path);
 
   return (
-    <nav className="avm-sidebar" aria-label="Navigation principale">
+    <nav className="avm-sidebar" aria-label={t("nav.mainLabel")}>
       <div className={`avm-sidebar__header${collapsed ? " avm-sidebar__header--collapsed" : ""}`}>
         <span className="avm-sidebar__brandwrap">
           <img src={logoUrl} alt="" className="avm-sidebar__logo" draggable={false} />
@@ -83,7 +93,7 @@ export function Sidebar({ collapsed, canToggle, onToggleCollapsed }: SidebarProp
         </span>
         {canToggle && (
           <IconButton
-            label={collapsed ? "Déplier la barre latérale" : "Réduire la barre latérale"}
+            label={collapsed ? t("nav.expandSidebar") : t("nav.collapseSidebar")}
             onClick={onToggleCollapsed}
           >
             {collapsed ? <PanelLeft size={18} /> : <PanelLeftClose size={18} />}
@@ -94,7 +104,7 @@ export function Sidebar({ collapsed, canToggle, onToggleCollapsed }: SidebarProp
         <li>
           <NavItem
             icon={<Home size={18} />}
-            label="Accueil"
+            label={t("nav.home")}
             collapsed={collapsed}
             active={isActive("/")}
             onClick={() => navigate("/")}
@@ -109,7 +119,7 @@ export function Sidebar({ collapsed, canToggle, onToggleCollapsed }: SidebarProp
           <li key={category.id}>
             <NavItem
               icon={categoryIcon(category.key)}
-              label={category.name}
+              label={translateCategory(category.key, category.name)}
               collapsed={collapsed}
               active={isActive(categoryRoute(category))}
               onClick={() => navigate(categoryRoute(category))}
@@ -123,8 +133,8 @@ export function Sidebar({ collapsed, canToggle, onToggleCollapsed }: SidebarProp
         <li>
           <NavItem
             icon={<Youtube size={18} />}
-            label={<span className="avm-brand-aetherfy">AetherFy</span>}
-            titleText="AetherFy"
+            label={<span className="avm-brand-aetherfy">{t("nav.aetherfy")}</span>}
+            titleText={t("nav.aetherfy")}
             collapsed={collapsed}
             active={isActive("/aetherfy")}
             onClick={() => navigate("/aetherfy")}
@@ -135,10 +145,11 @@ export function Sidebar({ collapsed, canToggle, onToggleCollapsed }: SidebarProp
             icon={<Music size={18} />}
             label={
               <>
-                <span className="avm-brand-aetherfy">AetherFy</span> Musique
+                <span className="avm-brand-aetherfy">{t("nav.aetherfy")}</span>{" "}
+                {t("nav.categories.music")}
               </>
             }
-            titleText="AetherFy Musique"
+            titleText={t("nav.aetherfyMusic")}
             collapsed={collapsed}
             active={isActive("/vaulttube/music")}
             onClick={() => navigate("/vaulttube/music")}
@@ -149,14 +160,14 @@ export function Sidebar({ collapsed, canToggle, onToggleCollapsed }: SidebarProp
         <li>
           <NavItem
             icon={<Tv size={18} />}
-            label="TV"
-            titleText="TV"
+            label={t("nav.tv")}
+            titleText={t("nav.tv")}
             collapsed={collapsed}
             active={isActive("/tv")}
             onClick={() => navigate("/tv")}
           />
         </li>
-        {SECONDARY_NAV_ITEMS.map(({ path, label, icon: Icon }) => (
+        {secondaryNavItems.map(({ path, label, icon: Icon }) => (
           <li key={path}>
             <NavItem
               icon={<Icon size={18} />}

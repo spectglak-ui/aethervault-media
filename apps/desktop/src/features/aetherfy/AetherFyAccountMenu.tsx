@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { UserRound, Link2, Pencil, Trash2, X } from "lucide-react";
 import { vaultTubeApi } from "../vaulttube/api";
+import { getAfyAccountStorageKey } from "./afyLibrary";
+import { useI18n } from "../../i18n";
 
 export interface AfyAccount {
   pseudo: string;
@@ -8,20 +10,20 @@ export interface AfyAccount {
   linkedChannel: string | null;
 }
 
-const KEY = "afy_account_v1";
-
 export function getAfyAccount(): AfyAccount | null {
   try {
-    const raw = localStorage.getItem(KEY);
+    const key = getAfyAccountStorageKey();
+    const raw = localStorage.getItem(key) ?? localStorage.getItem("afy_account_v1");
     return raw ? (JSON.parse(raw) as AfyAccount) : null;
   } catch {
     return null;
   }
 }
 function saveAccount(a: AfyAccount | null) {
+  const key = getAfyAccountStorageKey();
   try {
-    if (a) localStorage.setItem(KEY, JSON.stringify(a));
-    else localStorage.removeItem(KEY);
+    if (a) localStorage.setItem(key, JSON.stringify(a));
+    else localStorage.removeItem(key);
   } catch {}
 }
 
@@ -42,6 +44,7 @@ export function AetherFyAccountMenu({
   onClose: () => void;
   onChanged: () => void;
 }) {
+  const { t } = useI18n();
   const existing = getAfyAccount();
   const [mode, setMode] = useState<"choose" | "create" | "link">(existing ? "create" : "choose");
   const [pseudo, setPseudo] = useState(existing?.pseudo ?? "");
@@ -60,7 +63,7 @@ export function AetherFyAccountMenu({
 
   const submitCreate = () => {
     if (!pseudo.trim()) {
-      setError("Choisis un pseudo.");
+      setError(t("aetherfy.account.choosePseudoError"));
       return;
     }
     saveAccount({
@@ -74,7 +77,7 @@ export function AetherFyAccountMenu({
 
   const submitLink = async () => {
     if (!channelUrl.trim()) {
-      setError("Colle l'URL de ta chaîne YouTube.");
+      setError(t("aetherfy.account.pasteUrlError"));
       return;
     }
     setBusy(true);
@@ -90,7 +93,7 @@ export function AetherFyAccountMenu({
       onChanged();
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Liaison impossible.");
+      setError(e instanceof Error ? e.message : t("aetherfy.account.linkImpossible"));
     } finally {
       setBusy(false);
     }
@@ -100,9 +103,9 @@ export function AetherFyAccountMenu({
     <div className="afy-panel">
       <div className="afy-panel__head">
         <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <UserRound size={16} style={{ color: "#2ec4b6" }} /> Compte AetherFy
+          <UserRound size={16} style={{ color: "#2ec4b6" }} /> {t("aetherfy.account.title")}
         </span>
-        <button type="button" className="afy-playlist__icon-btn" onClick={onClose} title="Fermer">
+        <button type="button" className="afy-playlist__icon-btn" onClick={onClose} title={t("common.close")}>
           <X size={16} />
         </button>
       </div>
@@ -110,10 +113,10 @@ export function AetherFyAccountMenu({
       {mode === "choose" && (
         <>
           <button type="button" className="afy-menu__item" onClick={() => setMode("create")}>
-            <Pencil size={14} /> Créer un compte AetherFy (pseudo + avatar)
+            <Pencil size={14} /> {t("aetherfy.account.createAccountAction")}
           </button>
           <button type="button" className="afy-menu__item" onClick={() => setMode("link")}>
-            <Link2 size={14} /> Lier un compte YouTube
+            <Link2 size={14} /> {t("aetherfy.account.linkYoutubeAction")}
           </button>
         </>
       )}
@@ -125,18 +128,18 @@ export function AetherFyAccountMenu({
               {avatar ? <img src={avatar} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : (pseudo || "?").slice(0, 2).toUpperCase()}
             </div>
             <button type="button" className="afy-btn-secondary" onClick={() => fileRef.current?.click()}>
-              Choisir un avatar
+              {t("aetherfy.account.chooseAvatar")}
             </button>
             <input ref={fileRef} type="file" accept="image/*" style={{ display: "none" }} onChange={(e) => onFile(e.target.files?.[0] ?? null)} />
           </div>
           <label className="afy-field">
-            Pseudo
-            <input type="text" value={pseudo} onChange={(e) => setPseudo(e.target.value)} placeholder="Ton pseudo de rêve…" />
+            {t("aetherfy.account.pseudoLabel")}
+            <input type="text" value={pseudo} onChange={(e) => setPseudo(e.target.value)} placeholder={t("aetherfy.account.pseudoPlaceholder")} />
           </label>
           {error && <div style={{ color: "#fb7185", fontSize: 12 }}>{error}</div>}
           <div style={{ display: "flex", gap: 8 }}>
             <button type="button" className="afy-btn-primary" onClick={submitCreate}>
-              Enregistrer
+              {t("aetherfy.account.save")}
             </button>
             {existing && (
               <button
@@ -148,13 +151,13 @@ export function AetherFyAccountMenu({
                   onClose();
                 }}
               >
-                <Trash2 size={14} /> Supprimer
+                <Trash2 size={14} /> {t("aetherfy.account.delete")}
               </button>
             )}
           </div>
           {!existing && (
             <button type="button" className="afy-menu__item" onClick={() => setMode("link")}>
-              <Link2 size={14} /> …ou lier un compte YouTube
+              <Link2 size={14} /> {t("aetherfy.account.orLinkYoutube")}
             </button>
           )}
         </>
@@ -163,22 +166,19 @@ export function AetherFyAccountMenu({
       {mode === "link" && (
         <>
           <div style={{ fontSize: 12, color: "var(--afy-text-muted)", lineHeight: 1.5 }}>
-            Sans clé API OAuth, AetherFy ne peut pas lire tes abonnements
-            privés YouTube. La liaison importe donc le public : la chaîne
-            indiquée devient un abonnement et ses playlists publiques sont
-            synchronisées.
+            {t("aetherfy.account.oauthNote")}
           </div>
           <label className="afy-field">
-            URL de la chaîne YouTube
+            {t("aetherfy.account.channelUrlLabel")}
             <input type="url" value={channelUrl} onChange={(e) => setChannelUrl(e.target.value)} placeholder="https://www.youtube.com/@…" />
           </label>
           {error && <div style={{ color: "#fb7185", fontSize: 12 }}>{error}</div>}
           <div style={{ display: "flex", gap: 8 }}>
             <button type="button" className="afy-btn-primary" onClick={() => void submitLink()} disabled={busy}>
-              {busy ? "Liaison…" : "Lier la chaîne"}
+              {busy ? t("aetherfy.account.linking") : t("aetherfy.account.linkChannel")}
             </button>
             <button type="button" className="afy-btn-secondary" onClick={() => setMode(existing ? "create" : "choose")}>
-              Retour
+              {t("aetherfy.account.back")}
             </button>
           </div>
         </>

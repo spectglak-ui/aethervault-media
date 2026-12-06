@@ -14,6 +14,7 @@ import {
   type UserPlaylist,
   type VaultTubeSubscription,
 } from "../features/vaulttube/api";
+import { useI18n } from "../i18n";
 import "./aetherfy-gateway.css";
 
 /**
@@ -38,22 +39,22 @@ const LAST_KEY = "afy-gate-last";
 const PORTALS: ReadonlyArray<{
   mode: PlaybackMode;
   route: string;
-  label: string;
-  description: string;
+  labelKey: "aetherfy.gateway.videoLabel" | "aetherfy.gateway.musicLabel";
+  descKey: "aetherfy.gateway.videoDesc" | "aetherfy.gateway.musicDesc";
   Icon: typeof Video;
 }> = [
   {
     mode: "video",
     route: "/aetherfy",
-    label: "Vidéo",
-    description: "Vos chaînes, playlists et recommandations, sur grand écran.",
+    labelKey: "aetherfy.gateway.videoLabel",
+    descKey: "aetherfy.gateway.videoDesc",
     Icon: Video,
   },
   {
     mode: "audio",
     route: "/vaulttube/music",
-    label: "Musique",
-    description: "Playlists et chaînes musicales, avec le visualiseur.",
+    labelKey: "aetherfy.gateway.musicLabel",
+    descKey: "aetherfy.gateway.musicDesc",
     Icon: Music,
   },
 ];
@@ -65,18 +66,6 @@ const EQ_BARS = Array.from({ length: 28 }, (_, i) => ({
   peak: 35 + ((i * 29) % 60),
 }));
 
-function describe(counts: Counts | undefined): string {
-  if (!counts) return "\u00a0";
-  const parts: string[] = [];
-  if (counts.channels > 0) {
-    parts.push(`${counts.channels} chaîne${counts.channels > 1 ? "s" : ""}`);
-  }
-  if (counts.playlists > 0) {
-    parts.push(`${counts.playlists} playlist${counts.playlists > 1 ? "s" : ""}`);
-  }
-  return parts.length > 0 ? parts.join(" · ") : "Rien de suivi pour l'instant";
-}
-
 function readLast(): PlaybackMode | null {
   try {
     const value = localStorage.getItem(LAST_KEY);
@@ -87,10 +76,31 @@ function readLast(): PlaybackMode | null {
 }
 
 export function AetherFyGatewayPage() {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const [counts, setCounts] = useState<Record<PlaybackMode, Counts> | null>(null);
   const [last] = useState<PlaybackMode | null>(readLast);
   const portalRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const describe = (c: Counts | undefined): string => {
+    if (!c) return "\u00a0";
+    const parts: string[] = [];
+    if (c.channels > 0) {
+      parts.push(
+        t(c.channels > 1 ? "aetherfy.gateway.channelsMany" : "aetherfy.gateway.channelsOne", {
+          count: c.channels,
+        })
+      );
+    }
+    if (c.playlists > 0) {
+      parts.push(
+        t(c.playlists > 1 ? "aetherfy.gateway.playlistsMany" : "aetherfy.gateway.playlistsOne", {
+          count: c.playlists,
+        })
+      );
+    }
+    return parts.length > 0 ? parts.join(" · ") : t("aetherfy.gateway.nothingFollowed");
+  };
 
   useEffect(() => {
     let alive = true;
@@ -148,15 +158,18 @@ export function AetherFyGatewayPage() {
         <div className="afy-gate__emblem" aria-hidden="true">
           <Radio size={28} color="#fff" />
         </div>
-        <span className="afy-gate__kicker">Streaming multi-sources</span>
+        <span className="afy-gate__kicker">{t("aetherfy.gateway.kicker")}</span>
         <h1 className="afy-gate__wordmark">
           <span className="avm-brand-aetherfy">AetherFy</span>
         </h1>
-        <p className="afy-gate__lead">Choisis ta fréquence</p>
+        <p className="afy-gate__lead">{t("aetherfy.gateway.lead")}</p>
       </header>
 
       <div className="afy-gate__portals" onKeyDown={onKeyDown}>
-        {PORTALS.map(({ mode, route, label, description, Icon }, index) => (
+        {PORTALS.map(({ mode, route, labelKey, descKey, Icon }, index) => {
+          const label = t(labelKey);
+          const description = t(descKey);
+          return (
           <button
             key={mode}
             ref={(el) => {
@@ -168,7 +181,7 @@ export function AetherFyGatewayPage() {
             onClick={() => enter(mode, route)}
             aria-label={`AetherFy ${label}`}
           >
-            {last === mode && <span className="afy-gate__last">Dernier choix</span>}
+            {last === mode && <span className="afy-gate__last">{t("aetherfy.gateway.lastChoice")}</span>}
 
             <span className={`afy-gate__art afy-gate__art--${mode}`} aria-hidden="true">
               {mode === "video" ? (
@@ -204,7 +217,7 @@ export function AetherFyGatewayPage() {
             <span className="afy-gate__body">
               <span className="afy-gate__label">
                 <Icon size={14} />
-                {mode === "video" ? "Regarder" : "Écouter"}
+                {mode === "video" ? t("aetherfy.gateway.watch") : t("aetherfy.gateway.listen")}
               </span>
               <span className="afy-gate__title">
                 <span className="avm-brand-aetherfy">AetherFy</span> {label}
@@ -212,11 +225,12 @@ export function AetherFyGatewayPage() {
               <span className="afy-gate__desc">{description}</span>
               <span className="afy-gate__stat">{describe(counts?.[mode])}</span>
               <span className="afy-gate__cta">
-                Entrer <ArrowRight size={15} />
+                {t("aetherfy.gateway.enter")} <ArrowRight size={15} />
               </span>
             </span>
           </button>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

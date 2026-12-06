@@ -1,5 +1,6 @@
 import { Check, Eye, Play } from "lucide-react";
-import { WATCH_STATE_LABELS, type WatchState } from "./api";
+import type { WatchState } from "./api";
+import { useI18n } from "../../i18n";
 import "./watchState.css";
 
 interface WatchStateBadgeProps {
@@ -16,16 +17,18 @@ const ICONS = { todo: Eye, in_progress: Play, done: Check } as const;
  * titre, listes d'épisodes). Pour une série « En cours », ajoute « 3/10 ».
  */
 export function WatchStateBadge({ status, watched, total }: WatchStateBadgeProps) {
+  const { t } = useI18n();
   const Icon = ICONS[status];
+  const label = t(`library.watchState.${status}` as const);
   const isSeries = total !== undefined && total > 1;
   const showCount = status === "in_progress" && isSeries && watched !== undefined;
   const tooltip = isSeries
-    ? `${WATCH_STATE_LABELS[status]} — ${watched ?? 0} épisode(s) vu(s) sur ${total}`
-    : WATCH_STATE_LABELS[status];
+    ? t("library.watchState.seriesTooltip", { label, watched: watched ?? 0, total })
+    : label;
   return (
     <span className={`avm-watchstate avm-watchstate--${status}`} title={tooltip}>
       <Icon size={12} aria-hidden="true" />
-      {WATCH_STATE_LABELS[status]}
+      {label}
       {showCount && <span className="avm-watchstate__count">{watched}/{total}</span>}
     </span>
   );
@@ -33,6 +36,7 @@ export function WatchStateBadge({ status, watched, total }: WatchStateBadgeProps
 
 /** Fine barre de progression d'un média « En cours ». */
 export function WatchProgressBar({ ratio }: { ratio: number | null | undefined }) {
+  const { t } = useI18n();
   if (ratio === null || ratio === undefined) return null;
   const percent = Math.min(100, Math.max(0, Math.round(ratio * 100)));
   return (
@@ -42,7 +46,7 @@ export function WatchProgressBar({ ratio }: { ratio: number | null | undefined }
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={percent}
-      aria-label="Avancement"
+      aria-label={t("library.watchState.progressAria")}
     >
       <div className="avm-watchprogress__bar" style={{ width: `${percent}%` }} />
     </div>

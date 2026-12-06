@@ -11,6 +11,7 @@
 //!   titre du catalogue (titre, artiste, durée) et mémorise le choix ;
 //! - **web** (`web`) : recherche de playlists YouTube et de livres audio.
 
+pub mod lyrics;
 pub mod models;
 pub mod musicbrainz;
 pub mod ranking;

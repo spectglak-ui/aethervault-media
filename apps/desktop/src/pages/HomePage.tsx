@@ -19,6 +19,7 @@ import { HeroTrailer } from "../features/trailer/HeroTrailer";
 import { useHeroTrailerKeys } from "../features/trailer/useHeroTrailerKeys";
 import { getHeroTrailerEnabled, subscribeHeroTrailerEnabled } from "../features/trailer/heroTrailerSetting";
 import { HomeProviders } from "./home/HomeProviders";
+import { useI18n } from "../i18n";
 
 /**
  * Accueil v2 : héro « à la une », tuiles catégories 16:9, rangées
@@ -31,6 +32,7 @@ import { HomeProviders } from "./home/HomeProviders";
  * le thème Transparent laisse voir l'image à travers le verre.
  */
 export function HomePage() {
+  const { t, translateCategory } = useI18n();
   const navigate = useNavigate();
   const { play } = usePlayer();
   // FONCTIONNALITÉ : masque le fond statique de CETTE page quand le fond
@@ -172,21 +174,29 @@ export function HomePage() {
                 className="avm-home-hero__sound"
                 data-sound="select"
                 onClick={() => setTrailerMuted((muted) => !muted)}
-                aria-label={trailerMuted ? "Activer le son de la bande-annonce" : "Couper le son de la bande-annonce"}
-                title={trailerMuted ? "Activer le son" : "Couper le son"}
+                aria-label={
+                  trailerMuted
+                    ? t("pages.home.enableTrailerAria")
+                    : t("pages.home.muteTrailerAria")
+                }
+                title={
+                  trailerMuted
+                    ? t("pages.home.enableTrailerSound")
+                    : t("pages.home.muteTrailerSound")
+                }
               >
                 {trailerMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
               </button>
             )}
             <div className="avm-home-hero__overlay" />
             <div className="avm-home-hero__content">
-              <span className="avm-hx-pill">À la une</span>
+              <span className="avm-hx-pill">{t("pages.home.featured")}</span>
               <h1>{hero.name}</h1>
               <p className="avm-home-hero__meta">
                 {[
                   hero.year,
                   hero.rating ? `★ ${hero.rating.toFixed(1)}` : null,
-                  heroCategory?.name ?? null,
+                  heroCategory ? translateCategory(heroCategory.key, heroCategory.name) : null,
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -202,7 +212,7 @@ export function HomePage() {
                     disabled={starting}
                   >
                     <Play size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-                    Lecture
+                    {t("pages.home.play")}
                   </Button>
                 )}
                 <Button
@@ -213,22 +223,22 @@ export function HomePage() {
                   }}
                 >
                   <Info size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-                  Plus d'infos
+                  {t("pages.home.moreInfo")}
                 </Button>
               </div>
             </div>
           </section>
         ) : (
           <PageHeader
-            title="Accueil"
-            description="Toute votre médiathèque, organisée par catégorie."
+            title={t("pages.homeTitle")}
+            description={t("pages.homeSubtitle")}
           />
         )}
         {categories !== null && (
           <HomeUniverses categories={categories} hidePrivate={hidePrivate} />
         )}
         {continueItems !== null && continueItems.length > 0 && (
-          <PosterRow title="Continuer à regarder" count={continueItems.length}>
+          <PosterRow title={t("pages.home.continueWatching")} count={continueItems.length}>
             {continueItems.map((item) => {
               const percent = Math.min(
                 100,
@@ -247,7 +257,9 @@ export function HomePage() {
                   )}
                   <span className="avm-home-poster__overlay avm-home-poster__overlay--visible">
                     <span className="avm-home-poster__name">{item.label}</span>
-                    <span className="avm-home-poster__meta">{percent}% vu</span>
+                    <span className="avm-home-poster__meta">
+                      {t("pages.home.percentWatched", { percent })}
+                    </span>
                   </span>
                   <span className="avm-home-poster__progress" aria-hidden="true">
                     <span style={{ width: `${percent}%` }} />
@@ -258,7 +270,7 @@ export function HomePage() {
           </PosterRow>
         )}
         {recent !== null && recent.length > 0 && (
-          <PosterRow title="Ajouts récents" count={recent.length} live>
+          <PosterRow title={t("pages.home.recentlyAdded")} count={recent.length} live>
             {recent.map((title) => (
               <PosterCard key={`recent-${title.id}`} title={title} onOpen={() => openTitle(title)} />
             ))}
@@ -269,7 +281,11 @@ export function HomePage() {
           categories
             .filter((c) => c.key !== "private" && (rows[c.id]?.length ?? 0) > 0)
             .map((category) => (
-              <PosterRow key={category.id} title={category.name} count={rows[category.id]?.length}>
+              <PosterRow
+                key={category.id}
+                title={translateCategory(category.key, category.name)}
+                count={rows[category.id]?.length}
+              >
                 {(rows[category.id] ?? []).map((title) => (
                   <PosterCard
                     key={`${category.key}-${title.id}`}
@@ -296,12 +312,13 @@ function PosterRow({
   live?: boolean;
   children: ReactNode;
 }) {
+  const { t } = useI18n();
   return (
     <section className="avm-home-row">
       <h2>
         {title}
         {count !== undefined && <span className="avm-hx-count">{count}</span>}
-        {live && <span className="avm-hx-live">Nouveau</span>}
+        {live && <span className="avm-hx-live">{t("pages.home.newBadge")}</span>}
       </h2>
       <div className="avm-home-row__scroll">{children}</div>
     </section>

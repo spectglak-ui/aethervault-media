@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, FlaskConical } from "lucide-react";
 import { PageHeader, Button, EmptyState } from "@aethervault/ui-kit";
 import { ExperimentalVideoPlayer } from "../player/experimental/ExperimentalVideoPlayer";
+import { useI18n } from "../i18n";
 
 /**
  * Page de validation ciblée — Phase 1 du plan de migration `<video>` + MSE
@@ -25,6 +26,7 @@ import { ExperimentalVideoPlayer } from "../player/experimental/ExperimentalVide
  * seul point d'entrée), le temps que la validation soit faite.
  */
 export function ExperimentalPlayerPage() {
+  const { t } = useI18n();
   const [filePath, setFilePath] = useState<string | null>(null);
   const [pickError, setPickError] = useState<string | null>(null);
 
@@ -34,7 +36,10 @@ export function ExperimentalPlayerPage() {
       const selected = await open({
         multiple: false,
         filters: [
-          { name: "Vidéo", extensions: ["mp4", "m4v", "mkv", "webm", "mov", "avi"] },
+          {
+            name: t("socialTv.playerExtra.expFileFilterVideo"),
+            extensions: ["mp4", "m4v", "mkv", "webm", "mov", "avi"],
+          },
         ],
       });
       if (typeof selected === "string") {
@@ -48,27 +53,27 @@ export function ExperimentalPlayerPage() {
   return (
     <div>
       <PageHeader
-        title="Lecteur expérimental (validation <video>)"
-        description="Test isolé, indépendant du lecteur principal : choisissez un fichier vidéo pour vérifier si la lecture native du navigateur élimine la désynchronisation audio/vidéo constatée sur le lecteur actuel."
+        title={t("socialTv.playerExtra.expPageTitle")}
+        description={t("socialTv.playerExtra.expPageDesc")}
         actions={
           <Button onClick={() => void pickFile()}>
             <FolderOpen size={16} />
-            Choisir un fichier vidéo
+            {t("socialTv.playerExtra.expChooseFile")}
           </Button>
         }
       />
 
       {pickError && (
         <div className="avm-experimental-player__pick-error" role="alert">
-          Impossible d'ouvrir le sélecteur de fichier : {pickError}
+          {t("socialTv.playerExtra.expPickError", { err: pickError })}
         </div>
       )}
 
       {!filePath && !pickError && (
         <EmptyState
           icon={<FlaskConical size={32} />}
-          title="Aucun fichier choisi"
-          description="Un fichier déjà en MP4/H.264 ou WebM devrait se lire sans réglage particulier — un MKV avec des codecs non standards affichera une erreur explicite, ce qui est le résultat attendu à ce stade (voir la Phase 2 du plan de migration, pas encore implémentée)."
+          title={t("socialTv.playerExtra.expNoFileTitle")}
+          description={t("socialTv.playerExtra.expNoFileDesc")}
         />
       )}
 

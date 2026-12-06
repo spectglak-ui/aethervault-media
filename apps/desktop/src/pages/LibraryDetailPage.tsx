@@ -13,6 +13,7 @@ import type {
 import { libraryApi } from "../features/library/api";
 import { nasApi } from "../features/nas/api";
 import { usePlayer } from "../player/PlayerContext";
+import { useI18n } from "../i18n";
 import "./pages.css";
 
 function toPlayableMedia(file: MediaFile): PlayableMedia {
@@ -43,7 +44,14 @@ export function LibraryDetailPage() {
   const { id } = useParams<{ id: string }>();
   const libraryId = Number(id);
   const navigate = useNavigate();
+  const { t } = useI18n();
   const { playQueue } = usePlayer();
+  const phaseLabel = (phase: ScanProgressPayload["phase"]) => {
+    if (phase === "scan") return t("library.scanProgress.detailScan");
+    if (phase === "metadata") return t("library.scanProgress.detailMetadata");
+    if (phase === "thumbnails") return t("library.scanProgress.detailThumbnails");
+    return "";
+  };
   const [library, setLibrary] = useState<Library | null>(null);
   const [folders, setFolders] = useState<LibraryFolder[]>([]);
   const [mediaFiles, setMediaFiles] = useState<MediaFile[]>([]);
@@ -78,7 +86,7 @@ export function LibraryDetailPage() {
       setMediaFiles(files);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Chargement impossible.");
+      setError(err instanceof Error ? err.message : t("library.libraries.loadErr"));
     }
   }, [libraryId]);
 
@@ -127,7 +135,7 @@ export function LibraryDetailPage() {
       await libraryApi.addFolder(libraryId, path);
       refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Impossible d'ajouter ce dossier.");
+      setError(err instanceof Error ? err.message : t("library.libraries.addFolderErr"));
       setScanning(false);
     }
   };
@@ -137,7 +145,7 @@ export function LibraryDetailPage() {
     try {
       await libraryApi.scan(libraryId);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Scan impossible.");
+      setError(err instanceof Error ? err.message : t("library.libraries.scanErr"));
       setScanning(false);
     }
   };
@@ -148,7 +156,7 @@ export function LibraryDetailPage() {
       await libraryApi.remove(libraryId);
       navigate("/libraries");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Suppression impossible.");
+      setError(err instanceof Error ? err.message : t("library.category.deleteFailed"));
       setDeleting(false);
       setDeleteModalOpen(false);
     }
@@ -160,11 +168,11 @@ export function LibraryDetailPage() {
     setNasFeedback(null);
     try {
       await nasApi.test(nasServer, nasShare);
-      setNasFeedback({ kind: "success", message: "Connexion réussie !" });
+      setNasFeedback({ kind: "success", message: t("library.libraries.nasTestSuccess") });
     } catch (err) {
       setNasFeedback({
         kind: "error",
-        message: err instanceof Error ? err.message : "Test échoué.",
+        message: err instanceof Error ? err.message : t("library.libraries.nasTestFailed"),
       });
     } finally {
       setNasTesting(false);
@@ -194,7 +202,7 @@ export function LibraryDetailPage() {
     } catch (err) {
       setNasFeedback({
         kind: "error",
-        message: err instanceof Error ? err.message : "Connexion échouée.",
+        message: err instanceof Error ? err.message : t("library.libraries.nasConnectFailed"),
       });
     } finally {
       setNasConnecting(false);
@@ -202,7 +210,7 @@ export function LibraryDetailPage() {
   };
 
   if (!library) {
-    return <p>Chargement…</p>;
+    return <p>{t("library.common.loading")}</p>;
   }
 
   const percent =
@@ -214,17 +222,20 @@ export function LibraryDetailPage() {
     <div>
       <PageHeader
         title={library.name}
-        description={`${mediaFiles.length} fichier(s) détecté(s) dans ${folders.length} dossier(s).`}
+        description={t("library.libraries.detailSummary", {
+          media: mediaFiles.length,
+          folders: folders.length,
+        })}
         actions={
           <div style={{ display: "flex", gap: 8 }}>
             <Button variant="secondary" onClick={handleAddFolder} disabled={scanning}>
               <FolderPlus size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-              Ajouter un dossier
+              {t("library.libraries.addFolder")}
             </Button>
             {/* 0.4.0 : ajout de dossier NAS (serveur distant). */}
             <Button variant="secondary" onClick={() => setNasModalOpen(true)} disabled={scanning}>
               <Network size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-              Ajouter un dossier NAS
+              {t("library.libraries.addNasFolder")}
             </Button>
             <Button
               variant="primary"
@@ -232,11 +243,11 @@ export function LibraryDetailPage() {
               disabled={scanning || folders.length === 0}
             >
               <RefreshCw size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-              {scanning ? "Analyse en cours…" : "Scanner"}
+              {scanning ? t("library.libraries.scanning") : t("library.libraries.scan")}
             </Button>
             <Button variant="danger" onClick={() => setDeleteModalOpen(true)}>
               <Trash2 size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-              Supprimer
+              {t("library.common.delete")}
             </Button>
           </div>
         }
@@ -244,7 +255,7 @@ export function LibraryDetailPage() {
       {progress && progress.phase !== "done" && (
         <div className="avm-scan-progress">
           <div className="avm-scan-progress__labels">
-            <span>{PHASE_LABELS[progress.phase]}</span>
+            <span>{phaseLabel(progress.phase)}</span>
             {progress.total > 0 && (
               <span>
                 {progress.processed}/{progress.total}
@@ -266,20 +277,19 @@ export function LibraryDetailPage() {
       <Modal
         open={deleteModalOpen}
         onClose={() => setDeleteModalOpen(false)}
-        title={`Supprimer « ${library.name} » ?`}
+        title={t("library.libraries.deleteModalTitle", { name: library.name })}
       >
         <p>
-          Cette bibliothèque sera retirée d'AetherVault Media, ainsi que les Titres/Épisodes qui
-          n'apparaissent dans aucune autre bibliothèque. <strong>Les fichiers présents sur le
-          disque ne seront jamais supprimés.</strong>
+          {t("library.libraries.deleteModalBody1")}{" "}
+          <strong>{t("library.category.deleteModalDiskNote")}</strong>
         </p>
-        <p>Cette action est irréversible.</p>
+        <p>{t("library.libraries.deleteModalIrreversible")}</p>
         <div className="avm-form-actions">
           <Button variant="ghost" onClick={() => setDeleteModalOpen(false)} disabled={deleting}>
-            Annuler
+            {t("library.common.cancel")}
           </Button>
           <Button variant="danger" onClick={handleDelete} disabled={deleting}>
-            {deleting ? "Suppression…" : "Supprimer définitivement"}
+            {deleting ? t("library.common.deleting") : t("library.common.deleteForever")}
           </Button>
         </div>
       </Modal>
@@ -292,23 +302,22 @@ export function LibraryDetailPage() {
             setNasFeedback(null);
           }
         }}
-        title="Ajouter un dossier NAS"
+        title={t("library.libraries.nasTitle")}
       >
         <p style={{ marginTop: 0 }}>
-          Connectez-vous à un partage réseau (NAS, serveur Windows, etc.) pour y rechercher des
-          fichiers média. Les identifiants sont stockés dans le Gestionnaire d'identification
-          Windows, <strong>jamais dans la base de données</strong>.
+          {t("library.libraries.nasDescBefore")}{" "}
+          <strong>{t("library.libraries.nasDescStrong")}</strong>.
         </p>
         <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 16 }}>
           <div>
             <label style={{ display: "block", fontSize: 12, marginBottom: 4 }}>
-              Serveur (adresse IP ou nom)
+              {t("library.libraries.nasServerLabel")}
             </label>
             <input
               type="text"
               value={nasServer}
               onChange={(e) => setNasServer(e.target.value)}
-              placeholder="192.168.1.100 ou NAS-MAISON"
+              placeholder={t("library.libraries.nasServerPlaceholder")}
               disabled={nasConnecting}
               style={{
                 width: "100%",
@@ -323,13 +332,13 @@ export function LibraryDetailPage() {
           </div>
           <div>
             <label style={{ display: "block", fontSize: 12, marginBottom: 4 }}>
-              Nom du partage
+              {t("library.libraries.nasShareLabel")}
             </label>
             <input
               type="text"
               value={nasShare}
               onChange={(e) => setNasShare(e.target.value)}
-              placeholder="Films ou Series"
+              placeholder={t("library.libraries.nasSharePlaceholder")}
               disabled={nasConnecting}
               style={{
                 width: "100%",
@@ -344,13 +353,13 @@ export function LibraryDetailPage() {
           </div>
           <div>
             <label style={{ display: "block", fontSize: 12, marginBottom: 4 }}>
-              Nom d'utilisateur (optionnel)
+              {t("library.libraries.nasUserLabel")}
             </label>
             <input
               type="text"
               value={nasUsername}
               onChange={(e) => setNasUsername(e.target.value)}
-              placeholder="Laisser vide si accès anonyme"
+              placeholder={t("library.libraries.nasAnonymousPlaceholder")}
               disabled={nasConnecting}
               style={{
                 width: "100%",
@@ -365,13 +374,13 @@ export function LibraryDetailPage() {
           </div>
           <div>
             <label style={{ display: "block", fontSize: 12, marginBottom: 4 }}>
-              Mot de passe (optionnel)
+              {t("library.libraries.nasPasswordLabel")}
             </label>
             <input
               type="password"
               value={nasPassword}
               onChange={(e) => setNasPassword(e.target.value)}
-              placeholder="Laisser vide si accès anonyme"
+              placeholder={t("library.libraries.nasAnonymousPlaceholder")}
               disabled={nasConnecting}
               style={{
                 width: "100%",
@@ -411,21 +420,21 @@ export function LibraryDetailPage() {
             }}
             disabled={nasConnecting}
           >
-            Annuler
+            {t("library.common.cancel")}
           </Button>
           <Button
             variant="secondary"
             onClick={handleNasTest}
             disabled={nasTesting || nasConnecting || !nasServer || !nasShare}
           >
-            {nasTesting ? "Test en cours…" : "Tester la connexion"}
+            {nasTesting ? t("library.libraries.nasTesting") : t("library.libraries.nasTestBtn")}
           </Button>
           <Button
             variant="primary"
             onClick={handleNasConnect}
             disabled={nasConnecting || !nasServer || !nasShare}
           >
-            {nasConnecting ? "Connexion…" : "Connecter et ajouter"}
+            {nasConnecting ? t("library.libraries.nasConnecting") : t("library.libraries.nasConnectBtn")}
           </Button>
         </div>
       </Modal>
@@ -433,8 +442,8 @@ export function LibraryDetailPage() {
       {folders.length === 0 ? (
         <EmptyState
           icon={<FolderPlus size={32} />}
-          title="Aucun dossier associé"
-          description="Ajoutez un dossier de votre disque ou un partage réseau pour qu'AetherVault Media y recherche des vidéos."
+          title={t("library.libraries.noFoldersTitle")}
+          description={t("library.libraries.noFoldersDesc")}
         />
       ) : (
         <>
@@ -443,15 +452,15 @@ export function LibraryDetailPage() {
               <li key={folder.id} className="avm-folder-list__item">
                 <span className="avm-mono">{folder.path}</span>
                 {!folder.is_available && (
-                  <span className="avm-badge avm-badge--warning">Indisponible</span>
+                  <span className="avm-badge avm-badge--warning">{t("library.libraries.unavailable")}</span>
                 )}
               </li>
             ))}
           </ul>
           {mediaFiles.length === 0 ? (
             <EmptyState
-              title="Aucun fichier détecté pour l'instant"
-              description="Lancez un scan si vous venez d'ajouter des fichiers dans ce dossier."
+              title={t("library.libraries.noFilesTitle")}
+              description={t("library.libraries.noFilesDesc")}
             />
           ) : (
             <ul className="avm-media-list">
@@ -480,7 +489,7 @@ export function LibraryDetailPage() {
                     <span>{file.file_name}</span>
                     <div className="avm-media-list__badges">
                       {!file.is_available && (
-                        <span className="avm-badge avm-badge--warning">Indisponible</span>
+                        <span className="avm-badge avm-badge--warning">{t("library.libraries.unavailable")}</span>
                       )}
                     </div>
                   </li>

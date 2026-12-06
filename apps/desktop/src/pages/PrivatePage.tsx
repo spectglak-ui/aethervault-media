@@ -40,6 +40,7 @@ import { usePlayer } from "../player/PlayerContext";
 import { PersonalizableImage } from "../features/personalization/PersonalizableImage";
 import { assetUrl } from "../lib/assetUrl";
 import { playUiSound } from "../features/sound/uiSounds";
+import { translate, useI18n } from "../i18n";
 import "./privateGallery.css";
 import "./private-modern.css";
 
@@ -135,11 +136,11 @@ function lastSegment(path: string): string {
   const parts = normalized.split(/[\\/]/);
   return parts[parts.length - 1] || path;
 }
-function fmtDate(iso: string | null): string {
+function fmtDate(iso: string | null, dateLocale = "fr-FR"): string {
   if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString("fr-FR", { day: "2-digit", month: "short", year: "numeric" });
+  return d.toLocaleDateString(dateLocale, { day: "2-digit", month: "short", year: "numeric" });
 }
 function itemName(item: GalleryItem): string {
   return item.kind === "album" ? item.name : item.fileName;
@@ -157,13 +158,13 @@ function itemTakenAt(item: GalleryItem): string | null {
   return itemAddedAt(item);
 }
 
-function sortItems(list: GalleryItem[], sortKey: SortKey): GalleryItem[] {
+function sortItems(list: GalleryItem[], sortKey: SortKey, locale = "fr"): GalleryItem[] {
   const copy = [...list];
   switch (sortKey) {
     case "name_asc":
-      return copy.sort((a, b) => itemName(a).localeCompare(itemName(b), "fr"));
+      return copy.sort((a, b) => itemName(a).localeCompare(itemName(b), locale));
     case "name_desc":
-      return copy.sort((a, b) => itemName(b).localeCompare(itemName(a), "fr"));
+      return copy.sort((a, b) => itemName(b).localeCompare(itemName(a), locale));
     case "added_asc":
       return copy.sort((a, b) => (itemAddedAt(a) ?? "").localeCompare(itemAddedAt(b) ?? ""));
     case "taken_desc":
@@ -174,6 +175,7 @@ function sortItems(list: GalleryItem[], sortKey: SortKey): GalleryItem[] {
 }
 
 export function PrivatePage() {
+  const { locale, t } = useI18n();
   const { activeProfile, loading: profileLoading } = useActiveProfile();
   const navigate = useNavigate();
   const viewer = useImageViewer();
@@ -336,11 +338,11 @@ export function PrivatePage() {
       setError(null);
       void refreshTags(photos, videos);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Chargement impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.loadErr"));
     } finally {
       setLoadingData(false);
     }
-  }, [refreshTags]);
+  }, [refreshTags, t]);
 
   const refreshStatus = async () => {
     if (!activeProfile) return;
@@ -359,7 +361,7 @@ export function PrivatePage() {
         void refreshData();
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Chargement impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.loadErr"));
     }
   };
 
@@ -386,34 +388,30 @@ export function PrivatePage() {
       setSelectedTagIds([]);
       setPhase({ kind: "unlock" });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Verrouillage impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.lockErr"));
     }
   };
 
   const handleRenameLibrary = async (library: PrivateLibrary) => {
-    const nextName = window.prompt("Nouveau nom", library.name);
+    const nextName = window.prompt(t("privateReading.vault.newNamePrompt"), library.name);
     if (!nextName || nextName.trim() === library.name) return;
     try {
       await privacyApi.renameLibrary(library.id, nextName.trim());
       void refreshData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Renommage impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.renameErr"));
     }
   };
 
   const handleDeleteLibrary = async (library: PrivateLibrary) => {
-    if (
-      !window.confirm(
-        `Supprimer la bibliothèque privée « ${library.name} » ? Les fichiers présents sur le disque ne seront jamais supprimés.`
-      )
-    ) {
+    if (!window.confirm(t("privateReading.vault.deleteLibConfirm", { name: library.name }))) {
       return;
     }
     try {
       await privacyApi.removeLibrary(library.id);
       void refreshData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Suppression impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.deleteErr"));
     }
   };
 
@@ -421,7 +419,7 @@ export function PrivatePage() {
     try {
       await privateImageApi.setAlbumCover(photo.folderId, photo.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Impossible de changer la couverture.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.setCoverErr"));
     }
   };
 
@@ -433,7 +431,7 @@ export function PrivatePage() {
       await privateTagsApi.add(kind, item.id, name);
       await refreshTags(data.photos, data.videos);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Ajout du tag impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.addTagErr"));
     }
   };
   const handleRemoveTag = async (item: GalleryItem, tagId: number) => {
@@ -443,13 +441,13 @@ export function PrivatePage() {
       await privateTagsApi.remove(kind, item.id, tagId);
       await refreshTags(data.photos, data.videos);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Retrait du tag impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.removeTagErr"));
     }
   };
 
   /* ----- 0.6.5 : albums (photos ET vidéos) depuis la vue Albums ----- */
   const handleRenameAlbum = async (album: AlbumItem) => {
-    const next = window.prompt("Nouveau nom de l'album", album.name);
+    const next = window.prompt(t("privateReading.vault.newAlbumNamePrompt"), album.name);
     if (!next || next.trim() === album.name) return;
     try {
       if (album.mediaType === "videos") {
@@ -459,16 +457,12 @@ export function PrivatePage() {
       }
       await refreshData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Renommage de l'album impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.renameAlbumErr"));
     }
   };
 
   const handleDeleteAlbum = async (album: AlbumItem) => {
-    if (
-      !window.confirm(
-        `Retirer l'album « ${album.name} » du coffre ? Les fichiers présents sur le disque ne seront jamais supprimés.`
-      )
-    ) {
+    if (!window.confirm(t("privateReading.vault.deleteAlbumConfirm", { name: album.name }))) {
       return;
     }
     try {
@@ -482,7 +476,7 @@ export function PrivatePage() {
       }
       await refreshData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Suppression de l'album impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.deleteAlbumErr"));
     }
   };
 
@@ -547,8 +541,8 @@ export function PrivatePage() {
         return (key ? tagsByMedia[key] ?? [] : []).some((t) => t.name.toLowerCase().includes(q));
       });
     }
-    return sortItems(items, sortKey);
-  }, [data, view, chip, query, sortKey, selectedTagIds, tagsByMedia]);
+    return sortItems(items, sortKey, locale);
+  }, [data, view, chip, query, sortKey, selectedTagIds, tagsByMedia, locale]);
 
   /* ----- 0.6.5 : pagination 2 × 11 ----- */
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
@@ -569,8 +563,8 @@ export function PrivatePage() {
       <div className="pvg-gate">
         <div className="pvg-gate__card">
           <span className="pvg-gate__icon"><Lock size={22} /></span>
-          <h2 style={{ margin: "0 0 6px", fontSize: 22, fontWeight: 800 }}>Privé</h2>
-          <p style={{ color: "var(--color-text-muted, #94a3b8)" }}>Chargement…</p>
+          <h2 style={{ margin: "0 0 6px", fontSize: 22, fontWeight: 800 }}>{t("privateReading.vault.gateTitle")}</h2>
+          <p style={{ color: "var(--color-text-muted, #94a3b8)" }}>{t("privateReading.vault.loading")}</p>
         </div>
       </div>
     );
@@ -580,9 +574,9 @@ export function PrivatePage() {
       <div className="pvg-gate">
         <div className="pvg-gate__card">
           <span className="pvg-gate__icon"><Lock size={22} /></span>
-          <h2 style={{ margin: "0 0 6px", fontSize: 22, fontWeight: 800 }}>Accès non autorisé</h2>
+          <h2 style={{ margin: "0 0 6px", fontSize: 22, fontWeight: 800 }}>{t("privateReading.vault.deniedTitle")}</h2>
           <p style={{ color: "var(--color-text-muted, #94a3b8)" }}>
-            Ce profil ne dispose pas de la permission d'accéder à la catégorie Privé.
+            {t("privateReading.vault.deniedDesc")}
           </p>
           {category && <PrivateCategoryBanner category={category} onChanged={refreshCategory} />}
         </div>
@@ -614,11 +608,11 @@ export function PrivatePage() {
   }
 
   const navItems: { key: View; icon: typeof Film; label: string; count: number | null }[] = [
-    { key: "home", icon: LayoutGrid, label: "Galerie", count: data.photos.length + data.videos.length + data.albums.length },
-    { key: "photos", icon: ImageIcon, label: "Photos", count: data.photos.length },
-    { key: "videos", icon: Film, label: "Vidéos", count: data.videos.length },
-    { key: "albums", icon: FolderOpen, label: "Albums", count: data.albums.length },
-    { key: "libraries", icon: FolderPlus, label: "Bibliothèques", count: data.libraries.length },
+    { key: "home", icon: LayoutGrid, label: t("privateReading.vault.navGallery"), count: data.photos.length + data.videos.length + data.albums.length },
+    { key: "photos", icon: ImageIcon, label: t("privateReading.vault.navPhotos"), count: data.photos.length },
+    { key: "videos", icon: Film, label: t("privateReading.vault.navVideos"), count: data.videos.length },
+    { key: "albums", icon: FolderOpen, label: t("privateReading.vault.navAlbums"), count: data.albums.length },
+    { key: "libraries", icon: FolderPlus, label: t("privateReading.vault.navLibraries"), count: data.libraries.length },
   ];
 
   return (
@@ -628,10 +622,10 @@ export function PrivatePage() {
           <span className="pvg-brand__logo"><Lock size={17} /></span>
           <div>
             <div className="pvg-brand__title">VaultGallery</div>
-            <div className="pvg-brand__sub">Espace privé chiffré</div>
+            <div className="pvg-brand__sub">{t("privateReading.vault.brandSub")}</div>
           </div>
         </div>
-        <div className="pvg-nav-label">BIBLIOTHÈQUE</div>
+        <div className="pvg-nav-label">{t("privateReading.vault.navLabel")}</div>
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = view === item.key;
@@ -655,15 +649,19 @@ export function PrivatePage() {
           <div className="pvg-security__head">
             <span className="pvg-security__icon"><ShieldCheck size={15} /></span>
             <div>
-              <div className="pvg-security__title">Protection active</div>
-              <div className="pvg-security__sub">Chiffrement du coffre déverrouillé</div>
+              <div className="pvg-security__title">{t("privateReading.vault.securityActiveTitle")}</div>
+              <div className="pvg-security__sub">{t("privateReading.vault.securityActiveSub")}</div>
             </div>
           </div>
           <div className="pvg-security__stats">
-            {data.photos.length} photos • {data.videos.length} vidéos • {data.albums.length} albums
+            {t("privateReading.vault.securityStats", {
+              photos: data.photos.length,
+              videos: data.videos.length,
+              albums: data.albums.length,
+            })}
           </div>
           <Button variant="ghost" onClick={handleLock}>
-            <Lock size={14} /> Verrouiller
+            <Lock size={14} /> {t("privateReading.vault.lockBtn")}
           </Button>
         </div>
       </aside>
@@ -673,13 +671,13 @@ export function PrivatePage() {
           <label className="pvg-search">
             <Search size={16} />
             <input
-              placeholder="Rechercher par nom ou par tag…"
+              placeholder={t("privateReading.vault.searchPlaceholder")}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
           </label>
           <span className="pvg-badge-e2ee">
-            <ShieldCheck size={15} /> Chiffré E2EE
+            <ShieldCheck size={15} /> {t("privateReading.vault.e2eeBadge")}
           </span>
         </div>
 
@@ -705,21 +703,25 @@ export function PrivatePage() {
         <div className="pvg-header">
           <div>
             <h1 className="pvg-header__title">
-              {view === "home" && "Galerie privée"}
-              {view === "photos" && "Photos"}
-              {view === "videos" && "Vidéos"}
-              {view === "albums" && "Albums"}
-              {view === "libraries" && "Bibliothèques"}
+              {view === "home" && t("privateReading.vault.headerGallery")}
+              {view === "photos" && t("privateReading.vault.navPhotos")}
+              {view === "videos" && t("privateReading.vault.navVideos")}
+              {view === "albums" && t("privateReading.vault.navAlbums")}
+              {view === "libraries" && t("privateReading.vault.navLibraries")}
             </h1>
             <div className="pvg-header__sub">
               {loadingData
-                ? "Chargement…"
-                : `${data.photos.length + data.videos.length} éléments • ${data.albums.length} albums • ${allTags.length} tag(s)`}
+                ? t("privateReading.vault.loading")
+                : t("privateReading.vault.headerSub", {
+                    items: data.photos.length + data.videos.length,
+                    albums: data.albums.length,
+                    tags: allTags.length,
+                  })}
             </div>
           </div>
           <div className="pvg-header__actions">
             <button type="button" className="pvg-btn-accent" onClick={() => setCreateOpen(true)}>
-              <Plus size={16} /> Nouvelle bibliothèque
+              <Plus size={16} /> {t("privateReading.vault.newLibraryBtn")}
             </button>
           </div>
         </div>
@@ -732,11 +734,11 @@ export function PrivatePage() {
               <div className="pvg-chips">
                 {(
                   [
-                    ["all", "Tous"],
-                    ["photos", "Photos"],
-                    ["videos", "Vidéos"],
-                    ["albums", "Albums"],
-                    ["recent", "Récents"],
+                    ["all", t("privateReading.vault.chipAll")],
+                    ["photos", t("privateReading.vault.chipPhotos")],
+                    ["videos", t("privateReading.vault.chipVideos")],
+                    ["albums", t("privateReading.vault.chipAlbums")],
+                    ["recent", t("privateReading.vault.chipRecent")],
                   ] as [Chip, string][]
                 ).map(([key, label]) => (
                   <button
@@ -751,13 +753,13 @@ export function PrivatePage() {
               </div>
             )}
             <label className="pvg-sort">
-              <span>Trier</span>
+              <span>{t("privateReading.vault.sortLabel")}</span>
               <select value={sortKey} onChange={(e) => setSortKey(e.target.value as SortKey)}>
-                <option value="added_desc">Ajout récent</option>
-                <option value="added_asc">Ajout ancien</option>
-                <option value="name_asc">Nom A → Z</option>
-                <option value="name_desc">Nom Z → A</option>
-                <option value="taken_desc">Date de prise</option>
+                <option value="added_desc">{t("privateReading.vault.sortAddedDesc")}</option>
+                <option value="added_asc">{t("privateReading.vault.sortAddedAsc")}</option>
+                <option value="name_asc">{t("privateReading.vault.sortNameAsc")}</option>
+                <option value="name_desc">{t("privateReading.vault.sortNameDesc")}</option>
+                <option value="taken_desc">{t("privateReading.vault.sortTakenDesc")}</option>
               </select>
             </label>
           </div>
@@ -765,13 +767,13 @@ export function PrivatePage() {
 
         {view !== "libraries" && allTags.length > 0 && (
           <div className="pvg-tagrow">
-            <span className="pvg-tagrow__label">Tags</span>
+            <span className="pvg-tagrow__label">{t("privateReading.vault.tagsLabel")}</span>
             {allTags.map((tag) => (
               <button
                 key={tag.id}
                 type="button"
                 className={`pvg-tag${selectedTagIds.includes(tag.id) ? " pvg-tag--active" : ""}`}
-                title={`${tag.count} média(s) tagué(s)`}
+                title={t("privateReading.vault.tagCountTitle", { count: tag.count })}
                 onClick={() =>
                   setSelectedTagIds((prev) =>
                     prev.includes(tag.id) ? prev.filter((x) => x !== tag.id) : [...prev, tag.id]
@@ -783,7 +785,7 @@ export function PrivatePage() {
             ))}
             {selectedTagIds.length > 0 && (
               <button type="button" className="pvg-tag pvg-tag--clear" onClick={() => setSelectedTagIds([])}>
-                Effacer
+                {t("privateReading.vault.clearTags")}
               </button>
             )}
           </div>
@@ -801,8 +803,8 @@ export function PrivatePage() {
         ) : filtered.length === 0 ? (
           <EmptyState
             icon={<LockOpen size={32} />}
-            title="Rien à afficher"
-            description="Ajoutez une bibliothèque privée puis lancez un scan pour remplir votre galerie."
+            title={t("privateReading.vault.emptyTitle")}
+            description={t("privateReading.vault.emptyDesc")}
           />
         ) : (
           <>
@@ -813,19 +815,23 @@ export function PrivatePage() {
                 className="pvg-pager__btn"
                 disabled={safePage === 0}
                 onClick={() => setPage(safePage - 1)}
-                title="Médias précédents"
+                title={t("privateReading.vault.prevMediaTitle")}
               >
                 <ChevronLeft size={16} />
               </button>
               <span className="pvg-pager__label">
-                Page {safePage + 1}/{pageCount} — {filtered.length} média(s)
+                {t("privateReading.vault.pagerLabel", {
+                  page: safePage + 1,
+                  total: pageCount,
+                  count: filtered.length,
+                })}
               </span>
               <button
                 type="button"
                 className="pvg-pager__btn"
                 disabled={safePage >= pageCount - 1}
                 onClick={() => setPage(safePage + 1)}
-                title="Médias suivants"
+                title={t("privateReading.vault.nextMediaTitle")}
               >
                 <ChevronRight size={16} />
               </button>
@@ -852,7 +858,7 @@ export function PrivatePage() {
 
             {view === "home" && recentStrip.length > 0 && (
               <>
-                <h3 className="pvg-strip-title">Ajoutés récemment</h3>
+                <h3 className="pvg-strip-title">{t("privateReading.vault.recentStripTitle")}</h3>
                 <div className="pvg-strip">
                   {recentStrip.map((item) => (
                     <button
@@ -968,21 +974,28 @@ function GalleryCard({
   onRename?: () => void;
   onDelete?: () => void;
 }) {
+  const { dateLocale, t } = useI18n();
   const sub =
     item.kind === "photo"
-      ? `Photo • ${item.albumName} • ${fmtDate(item.takenAt ?? item.addedAt)}`
+      ? t("privateReading.vault.cardPhotoSub", {
+          album: item.albumName,
+          date: fmtDate(item.takenAt ?? item.addedAt, dateLocale),
+        })
       : item.kind === "video"
-        ? `Vidéo • ${item.libraryName} • ${fmtDate(item.addedAt)}`
+        ? t("privateReading.vault.cardVideoSub", {
+            lib: item.libraryName,
+            date: fmtDate(item.addedAt, dateLocale),
+          })
         : item.mediaType === "videos"
-          ? `Album vidéo • ${item.count} élément(s)`
-          : `Album • ${item.count} élément(s)`;
+          ? t("privateReading.vault.cardAlbumVideoSub", { count: item.count })
+          : t("privateReading.vault.cardAlbumSub", { count: item.count });
   return (
     <button
       type="button"
       className={`pvg-card${selected ? " pvg-card--selected" : ""}`}
       onClick={onSelect}
       onDoubleClick={onOpen}
-      title={`${itemName(item)} — clic : détails, double-clic : ouvrir`}
+      title={t("privateReading.vault.cardTitleHint", { name: itemName(item) })}
     >
       <div className="pvg-card__media">
         <CardThumb item={item} />
@@ -994,7 +1007,7 @@ function GalleryCard({
         )}
         {item.kind === "album" && <span className="pvg-card__count">{item.count}</span>}
         {item.kind !== "album" && !item.available && (
-          <span className="pvg-card__badge">Indisponible</span>
+          <span className="pvg-card__badge">{t("privateReading.vault.unavailable")}</span>
         )}
         {/* 0.6.5 : actions album au survol (bas droite, le compteur
             occupant le coin haut droit). */}
@@ -1004,7 +1017,7 @@ function GalleryCard({
               <span
                 className="pvg-iconbtn-dark"
                 role="button"
-                title="Renommer l'album"
+                title={t("privateReading.vault.renameAlbumTitle")}
                 onClick={(e) => {
                   e.stopPropagation();
                   onRename();
@@ -1017,7 +1030,7 @@ function GalleryCard({
               <span
                 className="pvg-iconbtn-dark"
                 role="button"
-                title="Retirer l'album du coffre"
+                title={t("privateReading.vault.removeAlbumTitle")}
                 onClick={(e) => {
                   e.stopPropagation();
                   onDelete();
@@ -1046,6 +1059,7 @@ function GalleryCard({
 }
 
 function TagInput({ onAdd }: { onAdd: (name: string) => void }) {
+  const { t } = useI18n();
   const [value, setValue] = useState("");
   const submit = () => {
     const name = value.trim();
@@ -1056,7 +1070,7 @@ function TagInput({ onAdd }: { onAdd: (name: string) => void }) {
   return (
     <div className="pvg-taginput">
       <input
-        placeholder="Ajouter un tag…"
+        placeholder={t("privateReading.vault.addTagPlaceholder")}
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {
@@ -1066,7 +1080,7 @@ function TagInput({ onAdd }: { onAdd: (name: string) => void }) {
           }
         }}
       />
-      <button type="button" onClick={submit} title="Ajouter ce tag">+</button>
+      <button type="button" onClick={submit} title={t("privateReading.vault.addTagTitle")}>+</button>
     </div>
   );
 }
@@ -1088,36 +1102,45 @@ function DetailsPanel({
   onAddTag?: (name: string) => void;
   onRemoveTag?: (tagId: number) => void;
 }) {
+  const { dateLocale, t } = useI18n();
   const rows: [string, string][] =
     item.kind === "photo"
       ? [
-          ["Type", "Photo"],
-          ["Album", item.albumName],
-          ["Bibliothèque", item.libraryName],
-          ["Prise le", fmtDate(item.takenAt)],
-          ["Appareil", item.camera ?? "—"],
-          ["Ajoutée le", fmtDate(item.addedAt)],
+          [t("privateReading.vault.rowType"), t("privateReading.vault.rowTypePhoto")],
+          [t("privateReading.vault.rowAlbum"), item.albumName],
+          [t("privateReading.vault.rowLibrary"), item.libraryName],
+          [t("privateReading.vault.rowTakenAt"), fmtDate(item.takenAt, dateLocale)],
+          [t("privateReading.vault.rowCamera"), item.camera ?? "—"],
+          [t("privateReading.vault.rowAddedAt"), fmtDate(item.addedAt, dateLocale)],
         ]
       : item.kind === "video"
         ? [
-            ["Type", "Vidéo"],
-            ["Bibliothèque", item.libraryName],
-            ["Ajoutée le", fmtDate(item.addedAt)],
-            ["Statut", item.available ? "Disponible" : "Indisponible"],
+            [t("privateReading.vault.rowType"), t("privateReading.vault.rowTypeVideo")],
+            [t("privateReading.vault.rowLibrary"), item.libraryName],
+            [t("privateReading.vault.rowAddedAt"), fmtDate(item.addedAt, dateLocale)],
+            [
+              t("privateReading.vault.rowStatus"),
+              item.available ? t("privateReading.vault.available") : t("privateReading.vault.unavailable"),
+            ],
           ]
         : [
-            ["Type", item.mediaType === "videos" ? "Album vidéo" : "Album"],
-            ["Bibliothèque", item.libraryName],
-            ["Éléments", String(item.count)],
-            ["Chemin", item.path],
+            [
+              t("privateReading.vault.rowType"),
+              item.mediaType === "videos"
+                ? t("privateReading.vault.rowTypeAlbumVideo")
+                : t("privateReading.vault.rowTypeAlbum"),
+            ],
+            [t("privateReading.vault.rowLibrary"), item.libraryName],
+            [t("privateReading.vault.rowItems"), String(item.count)],
+            [t("privateReading.vault.rowPath"), item.path],
           ];
   return (
     <aside className="pvg-details">
       <div className="pvg-details__head">
         <strong style={{ fontSize: 13, letterSpacing: 0.6, textTransform: "uppercase", color: "var(--color-text-muted, #64748b)" }}>
-          Détails
+          {t("privateReading.vault.detailsHeading")}
         </strong>
-        <IconButton label="Fermer" onClick={onClose}>
+        <IconButton label={t("privateReading.vault.closeLabel")} onClick={onClose}>
           <X size={16} />
         </IconButton>
       </div>
@@ -1127,7 +1150,7 @@ function DetailsPanel({
       <div>
         <div className="pvg-details__name">{itemName(item)}</div>
         <div className="pvg-details__sub">
-          {item.kind === "album" ? `${item.count} élément(s)` : item.fileName}
+          {item.kind === "album" ? t("privateReading.vault.elementCount", { count: item.count }) : item.fileName}
         </div>
       </div>
       <dl style={{ margin: 0 }}>
@@ -1142,16 +1165,16 @@ function DetailsPanel({
         <>
           <div className="pvg-details__tags">
             {tags.length === 0 && (
-              <span className="pvg-details__sub">Aucun tag — ajoutez-en un ci-dessous.</span>
+              <span className="pvg-details__sub">{t("privateReading.vault.noTagsYet")}</span>
             )}
-            {tags.map((t) => (
-              <span key={t.id} className="pvg-tag">
-                #{t.name}
+            {tags.map((tg) => (
+              <span key={tg.id} className="pvg-tag">
+                #{tg.name}
                 <button
                   type="button"
                   className="pvg-tag__x"
-                  title="Retirer ce tag"
-                  onClick={() => onRemoveTag(t.id)}
+                  title={t("privateReading.vault.removeTagTitle")}
+                  onClick={() => onRemoveTag(tg.id)}
                 >
                   ×
                 </button>
@@ -1164,16 +1187,16 @@ function DetailsPanel({
       <div className="pvg-details__secure">
         <span className="pvg-security__icon"><ShieldCheck size={15} /></span>
         <div>
-          <div className="pvg-details__secure-title">Fichier protégé</div>
-          <div className="pvg-details__secure-sub">Catalogue chiffré — coffre privé actif</div>
+          <div className="pvg-details__secure-title">{t("privateReading.vault.protectedFileTitle")}</div>
+          <div className="pvg-details__secure-sub">{t("privateReading.vault.protectedFileSub")}</div>
         </div>
       </div>
       <div className="pvg-details__actions">
         <Button variant="primary" onClick={onOpen}>
-          {item.kind === "video" ? "Lire" : "Ouvrir"}
+          {item.kind === "video" ? t("privateReading.vault.playBtn") : t("privateReading.vault.openBtn")}
         </Button>
         {onSetCover && (
-          <IconButton label="Définir comme couverture de l'album" onClick={onSetCover}>
+          <IconButton label={t("privateReading.vault.setCoverLabel")} onClick={onSetCover}>
             <Star size={16} />
           </IconButton>
         )}
@@ -1193,12 +1216,13 @@ function LibrariesView({
   onRename: (lib: PrivateLibrary) => void;
   onDelete: (lib: PrivateLibrary) => void;
 }) {
+  const { t } = useI18n();
   if (data.libraries.length === 0) {
     return (
       <EmptyState
         icon={<LockOpen size={32} />}
-        title="Coffre déverrouillé — aucune bibliothèque"
-        description="Créez votre première bibliothèque Images ou Vidéos privée."
+        title={t("privateReading.vault.libsEmptyTitle")}
+        description={t("privateReading.vault.libsEmptyDesc")}
       />
     );
   }
@@ -1217,15 +1241,18 @@ function LibrariesView({
             <div style={{ minWidth: 0 }}>
               <div className="pvg-lib-item__name">{lib.name}</div>
               <div className="pvg-lib-item__sub">
-                {isVideos ? "Vidéos" : "Images"} • {count} fichier(s)
+                {t("privateReading.vault.libCardSub", {
+                  kind: isVideos ? t("privateReading.vault.navVideos") : t("privateReading.vault.navPhotos"),
+                  count,
+                })}
               </div>
             </div>
             <div className="pvg-lib-item__actions">
-              <Button variant="secondary" onClick={() => onOpen(lib)}>Ouvrir</Button>
-              <IconButton label="Renommer" onClick={() => onRename(lib)}>
+              <Button variant="secondary" onClick={() => onOpen(lib)}>{t("privateReading.vault.openBtn")}</Button>
+              <IconButton label={t("privateReading.vault.renameLabel")} onClick={() => onRename(lib)}>
                 <Pencil size={15} />
               </IconButton>
-              <IconButton label="Supprimer" onClick={() => onDelete(lib)}>
+              <IconButton label={t("privateReading.vault.deleteLabel")} onClick={() => onDelete(lib)}>
                 <Trash2 size={15} />
               </IconButton>
             </div>
@@ -1241,6 +1268,7 @@ function LibrariesView({
 /* ------------------------------------------------------------------ */
 
 function VaultSetupPanel({ canManage, onDone }: { canManage: boolean; onDone: () => void }) {
+  const { t } = useI18n();
   const [secretKind, setSecretKind] = useState<SecretKind>("pin");
   const [secret, setSecret] = useState("");
   const [confirmSecret, setConfirmSecret] = useState("");
@@ -1252,8 +1280,8 @@ function VaultSetupPanel({ canManage, onDone }: { canManage: boolean; onDone: ()
     return (
       <EmptyState
         icon={<Lock size={32} />}
-        title="Coffre pas encore créé"
-        description="Seul un profil disposant de la permission de gestion des paramètres globaux peut créer le coffre privé — demandez à un profil Administrateur de le faire depuis les Paramètres."
+        title={t("privateReading.vault.setupNotCreatedTitle")}
+        description={t("privateReading.vault.setupNotCreatedDesc")}
       />
     );
   }
@@ -1261,11 +1289,11 @@ function VaultSetupPanel({ canManage, onDone }: { canManage: boolean; onDone: ()
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (secret !== confirmSecret) {
-      setError("Les deux saisies ne correspondent pas.");
+      setError(t("privateReading.vault.setupMismatchErr"));
       return;
     }
     if (!acknowledged) {
-      setError("Vous devez confirmer avoir compris qu'un oubli rendra le coffre illisible.");
+      setError(t("privateReading.vault.setupAckErr"));
       return;
     }
     setSubmitting(true);
@@ -1274,7 +1302,7 @@ function VaultSetupPanel({ canManage, onDone }: { canManage: boolean; onDone: ()
       await privacyApi.setupVault(secretKind, secret);
       onDone();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Création impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.setupCreateErr"));
     } finally {
       setSubmitting(false);
     }
@@ -1283,19 +1311,21 @@ function VaultSetupPanel({ canManage, onDone }: { canManage: boolean; onDone: ()
   return (
     <form onSubmit={handleSubmit} className="avm-vault-form">
       <p>
-        Aucun coffre privé n'existe encore pour cette installation. Choisissez un PIN ou un mot de
-        passe pour le créer — les fichiers vidéo et image d'origine resteront sur le disque, seuls
-        le catalogue et les vignettes du coffre seront chiffrés.
+        {t("privateReading.vault.setupIntro")}
       </p>
       <label className="avm-form-field">
-        <span>Type de secret</span>
+        <span>{t("privateReading.vault.setupSecretTypeLabel")}</span>
         <select value={secretKind} onChange={(event) => setSecretKind(event.target.value as SecretKind)}>
-          <option value="pin">PIN (chiffres)</option>
-          <option value="password">Mot de passe</option>
+          <option value="pin">{t("privateReading.vault.setupOptionPin")}</option>
+          <option value="password">{t("privateReading.vault.setupOptionPassword")}</option>
         </select>
       </label>
       <label className="avm-form-field">
-        <span>{secretKind === "pin" ? "PIN (4 chiffres minimum)" : "Mot de passe (8 caractères minimum)"}</span>
+        <span>
+          {secretKind === "pin"
+            ? t("privateReading.vault.setupPinMinLabel")
+            : t("privateReading.vault.setupPwdMinLabel")}
+        </span>
         <input
           type="password"
           inputMode={secretKind === "pin" ? "numeric" : "text"}
@@ -1305,7 +1335,7 @@ function VaultSetupPanel({ canManage, onDone }: { canManage: boolean; onDone: ()
         />
       </label>
       <label className="avm-form-field">
-        <span>Confirmation</span>
+        <span>{t("privateReading.vault.setupConfirmLabel")}</span>
         <input
           type="password"
           inputMode={secretKind === "pin" ? "numeric" : "text"}
@@ -1314,8 +1344,7 @@ function VaultSetupPanel({ canManage, onDone }: { canManage: boolean; onDone: ()
         />
       </label>
       <p className="avm-vault-warning">
-        ⚠️ En cas d'oubli, il n'existe aucun moyen de récupérer ce PIN/mot de passe : le contenu du
-        coffre deviendrait alors définitivement illisible.
+        {t("privateReading.vault.setupWarning")}
       </p>
       <label className="avm-vault-acknowledge">
         <input
@@ -1323,12 +1352,12 @@ function VaultSetupPanel({ canManage, onDone }: { canManage: boolean; onDone: ()
           checked={acknowledged}
           onChange={(event) => setAcknowledged(event.target.checked)}
         />
-        J'ai compris et j'accepte ce risque.
+        {t("privateReading.vault.setupAckLabel")}
       </label>
       {error && <p className="avm-settings-error">{error}</p>}
       <div className="avm-form-actions">
         <Button type="submit" variant="primary" disabled={submitting}>
-          {submitting ? "Création…" : "Créer le coffre"}
+          {submitting ? t("privateReading.vault.setupCreating") : t("privateReading.vault.setupCreateBtn")}
         </Button>
       </div>
     </form>
@@ -1336,6 +1365,7 @@ function VaultSetupPanel({ canManage, onDone }: { canManage: boolean; onDone: ()
 }
 
 function VaultUnlockPanel({ onUnlocked }: { onUnlocked: () => void }) {
+  const { t } = useI18n();
   const [secret, setSecret] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1350,7 +1380,7 @@ function VaultUnlockPanel({ onUnlocked }: { onUnlocked: () => void }) {
       setSecret("");
       onUnlocked();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "PIN ou mot de passe incorrect.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.unlockWrongErr"));
     } finally {
       setSubmitting(false);
     }
@@ -1358,15 +1388,15 @@ function VaultUnlockPanel({ onUnlocked }: { onUnlocked: () => void }) {
 
   return (
     <form onSubmit={handleSubmit} className="avm-vault-form">
-      <h2 style={{ margin: "0 0 10px", fontSize: 22, fontWeight: 800 }}>Coffre verrouillé</h2>
+      <h2 style={{ margin: "0 0 10px", fontSize: 22, fontWeight: 800 }}>{t("privateReading.vault.unlockTitle")}</h2>
       <label className="avm-form-field">
-        <span>PIN ou mot de passe</span>
+        <span>{t("privateReading.vault.unlockLabel")}</span>
         <input type="password" value={secret} onChange={(event) => setSecret(event.target.value)} autoFocus />
       </label>
       {error && <p className="avm-settings-error">{error}</p>}
       <div className="avm-form-actions">
         <Button type="submit" variant="primary" disabled={submitting}>
-          {submitting ? "Déverrouillage…" : "Déverrouiller"}
+          {submitting ? t("privateReading.vault.unlocking") : t("privateReading.vault.unlockBtn")}
         </Button>
       </div>
     </form>

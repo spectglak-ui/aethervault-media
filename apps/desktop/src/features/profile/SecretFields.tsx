@@ -1,5 +1,6 @@
 import { useId } from "react";
-import { secretHint, type SecretFormState, type SecretMode } from "./secret";
+import { useI18n } from "../../i18n";
+import { type SecretFormState, type SecretMode } from "./secret";
 import "./profileSecret.css";
 
 interface SecretFieldsProps {
@@ -12,12 +13,6 @@ interface SecretFieldsProps {
   disabled?: boolean;
 }
 
-const MODES: { mode: SecretMode; label: string }[] = [
-  { mode: "none", label: "Aucune protection" },
-  { mode: "password", label: "Mot de passe" },
-  { mode: "pin", label: "Code PIN" },
-];
-
 /**
  * Choix de la protection d'un compte : aucune, mot de passe ou code PIN
  * (4 à 8 chiffres), avec confirmation. Un PIN n'accepte que des chiffres.
@@ -29,16 +24,22 @@ export function SecretFields({
   allowNone = true,
   disabled = false,
 }: SecretFieldsProps) {
+  const { t } = useI18n();
   const group = useId();
   const isPin = value.mode === "pin";
   const labelClass = variant === "auth" ? "avm-auth__label" : "avm-form-field";
   const inputClass = variant === "auth" ? "avm-auth__input" : undefined;
   const cleaned = (raw: string) => (isPin ? raw.replace(/\D/g, "").slice(0, 8) : raw);
+  const modes: { mode: SecretMode; label: string }[] = [
+    { mode: "none", label: t("auth.secret.none") },
+    { mode: "password", label: t("auth.secret.password") },
+    { mode: "pin", label: t("auth.secret.pin") },
+  ];
 
   return (
     <div className="avm-secret">
-      <div className="avm-secret__modes" role="radiogroup" aria-label="Protection du compte">
-        {MODES.filter((m) => allowNone || m.mode !== "none").map((m) => (
+      <div className="avm-secret__modes" role="radiogroup" aria-label={t("auth.secret.groupLabel")}>
+        {modes.filter((m) => allowNone || m.mode !== "none").map((m) => (
           <label
             key={m.mode}
             className={`avm-secret__mode${value.mode === m.mode ? " avm-secret__mode--active" : ""}`}
@@ -58,7 +59,7 @@ export function SecretFields({
       {value.mode !== "none" && (
         <>
           <label className={labelClass}>
-            <span>{isPin ? "Code PIN" : "Mot de passe"}</span>
+            <span>{isPin ? t("auth.secret.pin") : t("auth.secret.password")}</span>
             <input
               className={inputClass}
               type="password"
@@ -71,7 +72,7 @@ export function SecretFields({
             />
           </label>
           <label className={labelClass}>
-            <span>{isPin ? "Confirmer le code PIN" : "Confirmer le mot de passe"}</span>
+            <span>{isPin ? t("auth.secret.confirmPin") : t("auth.secret.confirmPassword")}</span>
             <input
               className={inputClass}
               type="password"
@@ -83,7 +84,9 @@ export function SecretFields({
               onChange={(e) => onChange({ ...value, confirm: cleaned(e.target.value) })}
             />
           </label>
-          <p className="avm-secret__hint">{secretHint(value.mode)}</p>
+          <p className="avm-secret__hint">
+            {isPin ? t("auth.secret.hintPin") : t("auth.secret.hintPassword")}
+          </p>
         </>
       )}
     </div>

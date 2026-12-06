@@ -22,6 +22,7 @@ import { CastRow, GenreRow } from "../components/TitleRows";
 import { TitleUserPanel } from "../features/userlists/TitleUserPanel";
 import { TitleWatchPanel } from "../features/watchState/TitleWatchPanel";
 import { usePlayer } from "../player/PlayerContext";
+import { translate, useI18n } from "../i18n";
 import { assetUrl } from "../lib/assetUrl";
 import "./pages.css";
 
@@ -31,8 +32,11 @@ import "./pages.css";
 function formatDuration(totalSeconds: number): string {
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.round((totalSeconds % 3600) / 60);
-  if (hours === 0) return `${minutes} min`;
-  return `${hours} h ${String(minutes).padStart(2, "0")} min`;
+  if (hours === 0) return translate("library.titleDetail.durationMinutes", { minutes });
+  return translate("library.titleDetail.durationHours", {
+    hours,
+    minutes: String(minutes).padStart(2, "0"),
+  });
 }
 
 /**
@@ -45,6 +49,7 @@ function formatDuration(totalSeconds: number): string {
 export function TitleDetailPage() {
   const { key, titleId } = useParams<{ key: string; titleId: string }>();
   const navigate = useNavigate();
+  const { t } = useI18n();
   const { play, currentMedia } = usePlayer();
   // FONCTIONNALITÉ : masque le fond IMAGE statique quand le fond animé
   // global est actif — jamais appliqué à la bande-annonce ci-dessous,
@@ -189,7 +194,7 @@ export function TitleDetailPage() {
         const results = await titleApi.searchTmdbMatches(title.kind, query.trim());
         setTmdbResults(results);
       } catch (err) {
-        setTmdbError(err instanceof Error ? err.message : "Recherche TMDB impossible.");
+        setTmdbError(err instanceof Error ? err.message : t("library.titleDetail.tmdbSearchErr"));
         setTmdbResults([]);
       } finally {
         setTmdbSearching(false);
@@ -216,7 +221,7 @@ export function TitleDetailPage() {
       setTmdbModalOpen(false);
       refresh();
     } catch (err) {
-      setTmdbError(err instanceof Error ? err.message : "Impossible d'appliquer cette correspondance.");
+      setTmdbError(err instanceof Error ? err.message : t("library.titleDetail.tmdbApplyErr"));
     } finally {
       setTmdbApplyingId(null);
     }
@@ -257,17 +262,22 @@ export function TitleDetailPage() {
       play({ id: file.id, title: title.name, path: file.path, libraryId: file.library_id });
     } catch (err) {
       console.warn("[title] lecture impossible :", err);
-      window.alert(err instanceof Error ? err.message : "Lecture impossible (fichier indisponible ?).");
+      window.alert(err instanceof Error ? err.message : t("library.titleDetail.playFailed"));
     } finally {
       setStarting(false);
     }
   };
 
   if (title === undefined) {
-    return <p>Chargement…</p>;
+    return <p>{t("library.common.loading")}</p>;
   }
   if (title === null) {
-    return <EmptyState title="Titre introuvable" description="Ce titre n'existe plus." />;
+    return (
+      <EmptyState
+        title={t("library.titleDetail.notFoundTitle")}
+        description={t("library.titleDetail.notFoundDesc")}
+      />
+    );
   }
 
   const banner = assetUrl(title.banner);
@@ -301,7 +311,7 @@ export function TitleDetailPage() {
         titleApi.listCollectionsForTitle(title.id),
       ]);
       if (all.length === 0) {
-        const name = window.prompt("Première collection — nom :");
+        const name = window.prompt(t("library.titleDetail.firstCollectionPrompt"));
         if (name && name.trim().length > 0) {
           await titleApi.createCollection(name.trim());
         }
@@ -365,18 +375,18 @@ export function TitleDetailPage() {
         )
       )}
       <div className="avm-title-page__wallpaper-actions">
-        <IconButton label="Ajouter à une collection" onClick={() => void openCollectionsMenu()}>
+        <IconButton label={t("library.titleDetail.addToCollection")} onClick={() => void openCollectionsMenu()}>
           <ListPlus size={16} />
         </IconButton>
-        <IconButton label="Changer le fond de page" onClick={() => void handlePickWallpaper()}>
+        <IconButton label={t("library.titleDetail.changeBackdrop")} onClick={() => void handlePickWallpaper()}>
           <ImageUp size={16} />
         </IconButton>
-        <IconButton label="Corriger la correspondance TMDB" onClick={openTmdbModal}>
+        <IconButton label={t("library.titleDetail.fixTmdb")} onClick={openTmdbModal}>
           <Search size={16} />
         </IconButton>
         {title.banner_is_custom && (
           <IconButton
-            label="Réinitialiser le fond automatique"
+            label={t("library.titleDetail.resetAutoBackdrop")}
             onClick={() => void handleResetWallpaper()}
           >
             <RotateCcw size={16} />
@@ -385,7 +395,9 @@ export function TitleDetailPage() {
         {trailerKey && (
           <IconButton
             label={
-              trailerMode === "trailer" ? "Revenir au fond image" : "Bande-annonce en arrière-plan"
+              trailerMode === "trailer"
+                ? t("library.titleDetail.backToImage")
+                : t("library.titleDetail.trailerInBg")
             }
             onClick={() => {
               const next = trailerMode === "trailer" ? "backdrop" : "trailer";
@@ -402,7 +414,7 @@ export function TitleDetailPage() {
         )}
         {trailerKey && trailerActive && (
           <IconButton
-            label={trailerSound ? "Couper le son de la bande-annonce" : "Activer le son"}
+            label={trailerSound ? t("library.titleDetail.muteTrailer") : t("library.titleDetail.unmuteTrailer")}
             onClick={() => setTrailerSound((s) => !s)}
           >
             {trailerSound ? <Volume2 size={16} /> : <VolumeX size={16} />}
@@ -458,12 +470,12 @@ export function TitleDetailPage() {
           <TitleUserPanel titleId={title.id} />
           {title.directors.length > 0 && (
             <p>
-              <strong>Réalisation : </strong> {title.directors.join(", ")}
+              <strong>{t("library.titleDetail.directors")}</strong> {title.directors.join(", ")}
             </p>
           )}
           {title.cast.length > 0 && (
             <p>
-              <strong>Casting : </strong>{" "}
+              <strong>{t("library.titleDetail.cast")}</strong>{" "}
               {title.cast
                 .map((credit) =>
                   credit.character_name ? `${credit.name} (${credit.character_name})` : credit.name
@@ -473,7 +485,7 @@ export function TitleDetailPage() {
           )}
           {title.studios.length > 0 && (
             <p>
-              <strong>Studios : </strong> {title.studios.join(", ")}
+              <strong>{t("library.titleDetail.studios")}</strong> {title.studios.join(", ")}
             </p>
           )}
           {/* 0.7.9 : statut À voir / En cours / Vu, lecture « intelligente »
@@ -492,11 +504,11 @@ export function TitleDetailPage() {
           title.technical.audio_langs.length > 0 ||
           title.technical.subtitle_langs.length > 0) && (
           <div className="avm-title-page__technical">
-            <h3>Informations techniques</h3>
+            <h3>{t("library.titleDetail.technicalTitle")}</h3>
             <div className="avm-title-page__technical-grid">
               {title.technical.resolutions.length > 0 && (
                 <div>
-                  <span className="avm-technical-label">Résolution</span>
+                  <span className="avm-technical-label">{t("library.titleDetail.resolution")}</span>
                   <div className="avm-technical-chips">
                     {title.technical.resolutions.map((res) => (
                       <span key={res} className="avm-badge avm-badge--info">
@@ -508,7 +520,7 @@ export function TitleDetailPage() {
               )}
               {title.technical.codecs.length > 0 && (
                 <div>
-                  <span className="avm-technical-label">Codec vidéo</span>
+                  <span className="avm-technical-label">{t("library.titleDetail.videoCodec")}</span>
                   <div className="avm-technical-chips">
                     {title.technical.codecs.map((codec) => (
                       <span key={codec} className="avm-badge avm-badge--info">
@@ -520,7 +532,7 @@ export function TitleDetailPage() {
               )}
               {title.technical.audio_langs.length > 0 && (
                 <div>
-                  <span className="avm-technical-label">Audio</span>
+                  <span className="avm-technical-label">{t("library.titleDetail.audio")}</span>
                   <div className="avm-technical-chips">
                     {title.technical.audio_langs.map((lang) => (
                       <span key={lang} className="avm-badge">
@@ -532,7 +544,7 @@ export function TitleDetailPage() {
               )}
               {title.technical.subtitle_langs.length > 0 && (
                 <div>
-                  <span className="avm-technical-label">Sous-titres</span>
+                  <span className="avm-technical-label">{t("library.titleDetail.subtitles")}</span>
                   <div className="avm-technical-chips">
                     {title.technical.subtitle_langs.map((lang) => (
                       <span key={lang} className="avm-badge">
@@ -547,11 +559,11 @@ export function TitleDetailPage() {
         )}
       {title.kind === "series" && (
         <section className="avm-title-page__seasons">
-          <h2>Saisons</h2>
+          <h2>{t("library.titleDetail.seasonsTitle")}</h2>
           {title.seasons.length === 0 ? (
             <EmptyState
-              title="Aucun épisode pour l'instant"
-              description="Les épisodes apparaîtront ici après le prochain scan de la bibliothèque."
+              title={t("library.titleDetail.noEpisodesTitle")}
+              description={t("library.titleDetail.noEpisodesDesc")}
             />
           ) : (
             <ul className="avm-media-list">
@@ -561,8 +573,13 @@ export function TitleDetailPage() {
                   className="avm-media-list__item avm-media-list__item--playable"
                   onClick={() => navigate(`/category/${key}/title/${titleId}/season/${season.id}`)}
                 >
-                  <span>{season.name ?? `Saison ${season.season_number}`}</span>
-                  <span className="avm-card__subtitle">{season.episode_count} épisode(s)</span>
+                  <span>
+                    {season.name ??
+                      t("library.titleDetail.seasonFallback", { num: season.season_number })}
+                  </span>
+                  <span className="avm-card__subtitle">
+                    {t("library.titleDetail.episodeCount", { count: season.episode_count })}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -576,7 +593,12 @@ export function TitleDetailPage() {
       {/* FONCTIONNALITÉ : correction manuelle de correspondance TMDB. */}
       {/* `portal` : la fiche force `position: relative` sur ses enfants directs, ce qui sortait
           le panneau du centre de la fenêtre pour le poser en bas de la page. */}
-      <Modal portal open={tmdbModalOpen} onClose={() => setTmdbModalOpen(false)} title="Corriger la correspondance TMDB">
+      <Modal
+        portal
+        open={tmdbModalOpen}
+        onClose={() => setTmdbModalOpen(false)}
+        title={t("library.titleDetail.tmdbModalTitle")}
+      >
         <div style={{ display: "flex", flexDirection: "column", gap: 12, minWidth: 360 }}>
           <div style={{ display: "flex", gap: 8 }}>
             <input
@@ -586,7 +608,7 @@ export function TitleDetailPage() {
               onKeyDown={(e) => {
                 if (e.key === "Enter") void runTmdbSearch(tmdbQuery);
               }}
-              placeholder="Titre à rechercher sur TMDB…"
+              placeholder={t("library.titleDetail.tmdbPlaceholder")}
               style={{
                 flex: 1,
                 padding: "8px 10px",
@@ -601,17 +623,19 @@ export function TitleDetailPage() {
               onClick={() => void runTmdbSearch(tmdbQuery)}
               disabled={tmdbSearching || !tmdbQuery.trim()}
             >
-              Rechercher
+              {t("library.titleDetail.tmdbSearchBtn")}
             </Button>
           </div>
           {tmdbError && (
             <p style={{ color: "#ff6b6b", fontSize: 13, margin: 0 }}>{tmdbError}</p>
           )}
           {tmdbSearching ? (
-            <p style={{ fontSize: 13, color: "var(--color-text-muted, #9a9aa3)" }}>Recherche…</p>
+            <p style={{ fontSize: 13, color: "var(--color-text-muted, #9a9aa3)" }}>
+              {t("library.titleDetail.tmdbSearching")}
+            </p>
           ) : tmdbResults.length === 0 ? (
             <p style={{ fontSize: 13, color: "var(--color-text-muted, #9a9aa3)" }}>
-              Aucun résultat pour l'instant.
+              {t("library.titleDetail.tmdbNoResults")}
             </p>
           ) : (
             <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 8, maxHeight: 420, overflowY: "auto" }}>
@@ -657,7 +681,7 @@ export function TitleDetailPage() {
                     onClick={() => void applyTmdbMatch(candidate)}
                     disabled={tmdbApplyingId !== null}
                   >
-                    {tmdbApplyingId === candidate.tmdb_id ? "…" : "Choisir"}
+                    {tmdbApplyingId === candidate.tmdb_id ? "…" : t("library.titleDetail.tmdbPickBtn")}
                   </Button>
                 </li>
               ))}

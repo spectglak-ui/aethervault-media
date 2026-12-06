@@ -1,10 +1,20 @@
-import { useEffect } from "react";
-import { ChevronUp, Music, Pause, Play, SkipForward } from "lucide-react";
-import { usePlayer, FULLSCREEN_TARGET_ID, isAetherFyInlineVideo } from "../player/PlayerContext";
+import { useEffect, useState } from "react";
+import { ChevronUp, Heart, Music, Pause, Play, SkipBack, SkipForward } from "lucide-react";
+import { usePlayerCore, usePlayerProgress, FULLSCREEN_TARGET_ID, isAetherFyInlineVideo } from "../player/PlayerContext";
 import { PlayerSurface } from "../player/PlayerSurface";
 import { PlayerControls } from "../player/PlayerControls";
 import { useControlsAutoHide } from "../player/useControlsAutoHide";
 import { useLocation } from "react-router-dom";
+import { useI18n } from "../i18n";
+import { useActiveProfile } from "../profile/ActiveProfileContext";
+import {
+  isTrackLiked,
+  listMusicLikes,
+  MUSIC_LIKES_EVENT,
+  recordMusicPlay,
+  toggleMusicLike,
+  type LikedMusicTrack,
+} from "../features/aetherfy/musicStats";
 
 /** 0.4.0 — Déduit la miniature depuis les métadonnées OU l'URL de lecture. */
 function artFromMedia(m: {
@@ -25,22 +35,56 @@ function artFromMedia(m: {
  * 0.4.0 — Mini-barre audio : le lecteur musique se réduit en bas de
  * l'écran pour le multitâche ; ⌃ rouvre la vue immersive Spotify.
  */
+function MiniBarProgressLine() {
+  const { position, duration } = usePlayerProgress();
+  const pct = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
+  return (
+    <div
+      style={{
+        position: "absolute",
+        top: -1,
+        left: 0,
+        height: 2,
+        width: `${pct}%`,
+        background: "var(--color-accent, #7c5cff)",
+        transition: "width .2s linear",
+      }}
+    />
+  );
+}
+
 function AudioMiniBar() {
+  const { t } = useI18n();
+  const { activeProfile } = useActiveProfile();
+  const profileId = activeProfile?.id ?? null;
   const {
     currentMedia,
     isPlaying,
-    position,
     duration,
     hasNext,
+    hasPrevious,
     togglePlay,
     playNext,
+    playPrevious,
     openImmersive,
-  } = usePlayer();
+  } = usePlayerCore();
+
+  const [likes, setLikes] = useState<LikedMusicTrack[]>(() => listMusicLikes(profileId));
+
+  useEffect(() => {
+    setLikes(listMusicLikes(profileId));
+  }, [profileId]);
+
+  useEffect(() => {
+    const sync = () => setLikes(listMusicLikes(profileId));
+    window.addEventListener(MUSIC_LIKES_EVENT, sync);
+    return () => window.removeEventListener(MUSIC_LIKES_EVENT, sync);
+  }, [profileId]);
 
   if (!currentMedia) return null;
 
   const thumb = artFromMedia(currentMedia);
-  const pct = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
+  const liked = isTrackLiked(likes, String(currentMedia.id), currentMedia.title);
 
   return (
     <div
@@ -50,95 +94,112 @@ function AudioMiniBar() {
         right: 0,
         bottom: 0,
         height: 64,
-        background: "rgba(18,16,24,.97)",
-        borderTop: "1px solid rgba(255,255,255,.08)",
+        background: "var(--color-surface, rgba(18,16,24,.96))",
+        borderTop: "1px solid var(--color-border, rgba(255,255,255,.08))",
         display: "flex",
         alignItems: "center",
-        gap: 12,
+        gap: 10,
         padding: "0 16px",
         zIndex: 800,
-        backdropFilter: "blur(8px)",
+        backdropFilter: "blur(12px)",
       }}
     >
-      {/* FONCTIONNALITÉ (refonte UI AetherFy, Phase 3) : cette mini-barre
-          existait déjà et remplissait déjà le rôle demandé (lecture
-          persistante en bas d'écran). Seule retouche : le violet
-          générique devient le vert Spotify, cohérent avec le reste de
-          l'habillage "Musique" (badges, playlists). */}
-      <div
-        style={{
-          position: "absolute",
-          top: -1,
-          left: 0,
-          height: 2,
-          width: `${pct}%`,
-          background: "#1db954",
-          transition: "width .3s linear",
-        }}
-      />
-      {thumb ? (
-        <img
-          src={thumb}
-          alt=""
-          style={{ width: 42, height: 42, borderRadius: 6, objectFit: "cover", background: "#000" }}
-        />
-      ) : (
-        <div
-          style={{
-            width: 42,
-            height: 42,
-            borderRadius: 6,
-            background: "#241b4d",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <Music size={18} style={{ opacity: 0.5 }} />
-        </div>
-      )}
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div
-          style={{
-            fontSize: 13,
-            fontWeight: 600,
-            whiteSpace: "nowrap",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-          }}
-        >
-          {currentMedia.title}
-        </div>
-        <div
-          style={{
-            fontSize: 11,
-            color: "var(--color-text-muted, #9a9aa3)",
-            whiteSpace: "nowrap",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-          }}
-        >
-          {currentMedia.channel ?? "AetherFy"}
-        </div>
-      </div>
+      <MiniBarProgressLine />
       <button
-        onClick={togglePlay}
-        title={isPlaying ? "Pause" : "Lecture"}
+        type="button"
+        onClick={openImmersive}
+        title={t("aetherfy.musicPlayer.miniBarExpand")}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 12,
+          flex: 1,
+          minWidth: 0,
+          background: "transparent",
+          border: "none",
+          color: "inherit",
+          cursor: "pointer",
+          textAlign: "left",
+          padding: 0,
+        }}
+      >
+        {thumb ? (
+          <img
+            src={thumb}
+            alt=""
+            style={{ width: 42, height: 42, borderRadius: 8, objectFit: "cover", background: "#000", flexShrink: 0 }}
+          />
+        ) : (
+          <div
+            style={{
+              width: 42,
+              height: 42,
+              borderRadius: 8,
+              background: "rgba(124,92,255,.22)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              flexShrink: 0,
+            }}
+          >
+            <Music size={18} style={{ opacity: 0.65 }} />
+          </div>
+        )}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div
+            style={{
+              fontSize: 13,
+              fontWeight: 600,
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+            }}
+          >
+            {currentMedia.title}
+          </div>
+          <div
+            style={{
+              fontSize: 11,
+              color: "var(--color-text-muted, #9a9aa3)",
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+            }}
+          >
+            {currentMedia.channel ?? "AetherFy"}
+          </div>
+        </div>
+      </button>
+
+      <button
+        type="button"
+        onClick={() =>
+          toggleMusicLike(profileId, {
+            id: String(currentMedia.id),
+            title: currentMedia.title,
+            artist: currentMedia.channel ?? "",
+            cover: thumb,
+            duration: duration > 0 ? Math.round(duration) : null,
+          })
+        }
+        title={liked ? t("aetherfy.musicPlayer.unlike") : t("aetherfy.musicPlayer.like")}
         style={{
           background: "transparent",
           border: "none",
-          color: "#fff",
+          color: liked ? "#fb7185" : "var(--color-text-muted, #9a9aa3)",
           cursor: "pointer",
           display: "inline-flex",
           padding: 6,
         }}
       >
-        {isPlaying ? <Pause size={20} /> : <Play size={20} />}
+        <Heart size={16} fill={liked ? "currentColor" : "none"} />
       </button>
-      {hasNext && (
+
+      {hasPrevious && (
         <button
-          onClick={playNext}
-          title="Suivant"
+          type="button"
+          onClick={playPrevious}
+          title={t("player.previous")}
           style={{
             background: "transparent",
             border: "none",
@@ -148,12 +209,49 @@ function AudioMiniBar() {
             padding: 6,
           }}
         >
-          <SkipForward size={17} />
+          <SkipBack size={16} />
         </button>
       )}
       <button
+        type="button"
+        onClick={togglePlay}
+        title={isPlaying ? t("player.pause") : t("player.play")}
+        style={{
+          background: "var(--color-accent, #7c5cff)",
+          border: "none",
+          borderRadius: "50%",
+          width: 34,
+          height: 34,
+          color: "var(--color-accent-contrast, #fff)",
+          cursor: "pointer",
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        {isPlaying ? <Pause size={17} /> : <Play size={17} />}
+      </button>
+      {hasNext && (
+        <button
+          type="button"
+          onClick={playNext}
+          title={t("player.next")}
+          style={{
+            background: "transparent",
+            border: "none",
+            color: "#e8e8ec",
+            cursor: "pointer",
+            display: "inline-flex",
+            padding: 6,
+          }}
+        >
+          <SkipForward size={16} />
+        </button>
+      )}
+      <button
+        type="button"
         onClick={openImmersive}
-        title="Agrandir le lecteur"
+        title={t("aetherfy.musicPlayer.miniBarExpand")}
         style={{
           background: "rgba(255,255,255,.08)",
           border: "none",
@@ -178,10 +276,23 @@ function AudioMiniBar() {
  */
 export function PlayerDock() {
   const location = useLocation();
-  const { currentMedia, isDetached, isPlaying, immersiveOpen, stop } = usePlayer();
+  const { activeProfile } = useActiveProfile();
+  const { currentMedia, isDetached, isPlaying, duration, immersiveOpen, stop } = usePlayerCore();
   const active = Boolean(currentMedia) && !isDetached;
   const { visible: controlsVisible, onActivity, controlsHoverHandlers } =
     useControlsAutoHide(active, isPlaying);
+
+  // Enregistre chaque écoute audio démarrée pour l'onglet Statistiques & Récents.
+  useEffect(() => {
+    if (!currentMedia || currentMedia.mode !== "audio" || !isPlaying) return;
+    recordMusicPlay(activeProfile?.id ?? null, {
+      id: String(currentMedia.id),
+      title: currentMedia.title,
+      artist: currentMedia.channel ?? "",
+      cover: artFromMedia(currentMedia),
+      durationSec: duration > 0 ? duration : undefined,
+    });
+  }, [currentMedia, isPlaying, duration, activeProfile?.id]);
 
   // Vidéo AetherFy dont plus rien n'affiche l'image : on a quitté la page de
   // lecture (clic sur « Films » dans la barre latérale, etc.) sans passer par

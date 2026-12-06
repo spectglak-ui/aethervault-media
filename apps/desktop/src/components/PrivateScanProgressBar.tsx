@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { useI18n } from "../i18n";
 
 /** Payload de `private:scan-progress` (Étape 6d-privé) — événement séparé
  * de `library:scan-progress` pour éviter toute collision d'ids entre le
@@ -12,17 +13,12 @@ interface PrivateScanProgressPayload {
   current: string;
 }
 
-const PHASE_LABELS: Record<PrivateScanProgressPayload["phase"], string> = {
-  scan: "Analyse des fichiers…",
-  thumbnails: "Génération des vignettes…",
-  done: "",
-};
-
 /** Barre de progression du scan privé : mêmes classes CSS que la barre
  * publique (`avm-scan-progress`, déjà dans pages.css). Pendant la phase
  * "scan", la ligne du bas affiche le dossier en cours («
  * sous-bibliothèque ») puis le fichier courant. */
 export function PrivateScanProgressBar({ privateLibraryId }: { privateLibraryId: number }) {
+  const { t } = useI18n();
   const [progress, setProgress] = useState<PrivateScanProgressPayload | null>(null);
 
   useEffect(() => {
@@ -45,11 +41,15 @@ export function PrivateScanProgressBar({ privateLibraryId }: { privateLibraryId:
     progress.total > 0
       ? Math.min(100, Math.round((progress.processed / progress.total) * 100))
       : 0;
+  const phaseLabel =
+    progress.phase === "scan"
+      ? t("privateReading.vault.scanPhaseScan")
+      : t("privateReading.vault.scanPhaseThumbnails");
 
   return (
     <div className="avm-scan-progress">
       <div className="avm-scan-progress__labels">
-        <span>{PHASE_LABELS[progress.phase]}</span>
+        <span>{phaseLabel}</span>
         {progress.total > 0 && (
           <span>
             {progress.processed}/{progress.total}

@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import QRCode from "react-qr-code";
 import { Button } from "@aethervault/ui-kit";
+import { useI18n } from "../../i18n";
 
 interface RemoteInfo {
   url: string;
@@ -59,6 +60,7 @@ const DEFAULT_TARGETS: TargetsSnapshot = {
  * (activation du serveur et pare-feu Windows restent sur le PC).
  */
 export function RemoteControlSection() {
+  const { t } = useI18n();
   const isDiffuser = isDiffuserClient();
   const [info, setInfo] = useState<RemoteInfo | null>(null);
   const [targets, setTargets] = useState<TargetsSnapshot>(DEFAULT_TARGETS);
@@ -173,10 +175,12 @@ export function RemoteControlSection() {
         const started = await invoke<RemoteInfo>("remote_start");
         setInfo(started);
         localStorage.setItem("avm-remote-enabled", "1");
+        window.dispatchEvent(new Event("avm-remote-enabled-changed"));
       } else {
         await invoke("remote_stop");
         setInfo(null);
         localStorage.setItem("avm-remote-enabled", "0");
+        window.dispatchEvent(new Event("avm-remote-enabled-changed"));
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -233,10 +237,7 @@ export function RemoteControlSection() {
         result.needs_fix
       ) {
         setFixed(false);
-        setError(
-          "Windows n'a pas confirmé le passage du réseau en profil privé. " +
-          "La correction n'est pas considérée comme réussie."
-        );
+        setError(t("remote.netPrivateNotConfirmed"));
         return;
       }
 
@@ -258,39 +259,38 @@ export function RemoteControlSection() {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
     } catch {
-      setError("Copie impossible dans ce navigateur (copiez le lien manuellement).");
+      setError(t("remote.copyError"));
     }
   };
 
-  const diffuserTargets = targets.targets.filter((t) => t.kind === "diffuser");
+  const diffuserTargets = targets.targets.filter((item) => item.kind === "diffuser");
   const activeTarget =
-    targets.targets.find((t) => t.id === targets.active) ?? targets.targets[0];
-  const formatTargetLabel = (t: RemoteTarget) => {
-    const selfTag = isDiffuser && currentDeviceId && t.id === currentDeviceId ? " (cet appareil)" : "";
-    const ipTag = t.detail ? ` · ${t.detail}` : "";
-    return `${t.label}${selfTag}${ipTag}`;
+    targets.targets.find((item) => item.id === targets.active) ?? targets.targets[0];
+  const formatTargetLabel = (item: RemoteTarget) => {
+    const selfTag =
+      isDiffuser && currentDeviceId && item.id === currentDeviceId
+        ? t("remote.thisDeviceTag")
+        : "";
+    const ipTag = item.detail ? ` · ${item.detail}` : "";
+    return `${item.label}${selfTag}${ipTag}`;
   };
 
   return (
     <section className="avm-settings-section">
-      <h2>Télécommande mobile</h2>
+      <h2>{t("remote.title")}</h2>
 
       <p className="avm-settings-muted">
-        Transforme votre téléphone en télécommande : même réseau Wi-Fi que ce PC,
-        scannez le QR code (ou ouvrez le lien), puis pilotez la lecture,
-        la navigation et la recherche. La page est installable sur l'écran
-        d'accueil du téléphone (PWA).
+        {t("remote.intro")}
       </p>
 
       {isDiffuser ? (
         info ? (
           <p className="avm-settings-success" style={{ margin: "0 0 8px" }}>
-            Télécommande mobile active sur le PC.
+            {t("remote.activeOnPc")}
           </p>
         ) : (
           <p className="avm-settings-muted" style={{ margin: "0 0 8px" }}>
-            La télécommande mobile est actuellement désactivée sur le PC. Activez-la depuis
-            Paramètres → Télécommande mobile sur le logiciel PC pour afficher le QR code.
+            {t("remote.disabledOnPc")}
           </p>
         )
       ) : (
@@ -301,7 +301,7 @@ export function RemoteControlSection() {
             disabled={busy}
             onChange={(e) => void toggle(e.target.checked)}
           />
-          Activer la télécommande mobile
+          {t("remote.enableLabel")}
         </label>
       )}
 
@@ -318,14 +318,14 @@ export function RemoteControlSection() {
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
           <div>
             <strong style={{ display: "block", fontSize: "0.95rem" }}>
-              Appareil piloté : {formatTargetLabel(activeTarget)}
+              {t("remote.targetLabel", { target: formatTargetLabel(activeTarget) })}
             </strong>
             <span className="avm-settings-muted" style={{ fontSize: "0.85rem" }}>
               {diffuserTargets.length === 0
-                ? "Aucun appareil Diffuser actif pour le moment — la télécommande pilote le PC (source)."
+                ? t("remote.noDiffuserHint")
                 : diffuserTargets.length === 1
-                  ? "Un appareil Diffuser est actif : basculez en un clic entre le PC et l'appareil de diffusion."
-                  : `${diffuserTargets.length} appareils Diffuser actifs : choisissez exactement lequel la télécommande pilote.`}
+                  ? t("remote.singleDiffuserHint")
+                  : t("remote.multiDiffuserHint", { count: diffuserTargets.length })}
             </span>
           </div>
 
@@ -339,24 +339,24 @@ export function RemoteControlSection() {
               }}
             >
               {activeTarget.kind === "diffuser"
-                ? "Passer sur PC (source)"
-                : `Passer sur ${formatTargetLabel(diffuserTargets[0])}`}
+                ? t("remote.passToPc")
+                : t("remote.passToDevice", { target: formatTargetLabel(diffuserTargets[0]) })}
             </Button>
           )}
         </div>
 
         {diffuserTargets.length > 1 && (
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
-            {targets.targets.map((t) => {
-              const selected = t.id === activeTarget.id;
+            {targets.targets.map((item) => {
+              const selected = item.id === activeTarget.id;
               return (
                 <Button
-                  key={t.id}
+                  key={item.id}
                   variant={selected ? "primary" : "secondary"}
                   disabled={switchingTarget || selected}
-                  onClick={() => void selectTarget(t.id)}
+                  onClick={() => void selectTarget(item.id)}
                 >
-                  {formatTargetLabel(t)}
+                  {formatTargetLabel(item)}
                 </Button>
               );
             })}
@@ -387,13 +387,12 @@ export function RemoteControlSection() {
             </p>
 
             <Button variant="secondary" onClick={() => void copy()}>
-              {copied ? "Lien copié ✓" : "Copier le lien"}
+              {copied ? t("remote.linkCopied") : t("remote.copyLink")}
             </Button>
 
             <p className="avm-settings-muted">
-              Port {info.port} · token d'appairage intégré au lien.
-              {!isDiffuser &&
-                " Si Windows demande une autorisation pare-feu, acceptez-la sur votre réseau privé."}
+              {t("remote.portMeta", { port: info.port })}
+              {!isDiffuser && t("remote.portMetaFirewall")}
             </p>
           </div>
         </div>
@@ -402,8 +401,7 @@ export function RemoteControlSection() {
       {/* Diagnostic impossible : erreur d'exécution PowerShell ou Tauri. */}
       {info && networkCheckFailed && (
         <p role="alert" className="avm-settings-error">
-          Le diagnostic réseau Windows n'a pas pu être exécuté.
-          Impossible de confirmer la configuration du pare-feu.
+          {t("remote.netFailed")}
         </p>
       )}
 
@@ -412,8 +410,7 @@ export function RemoteControlSection() {
         net?.platform === "windows" &&
         net.category === null && (
           <p role="status" className="avm-settings-error">
-            Profil réseau inconnu. Windows n'a pas permis d'identifier
-            le réseau utilisé par la télécommande.
+            {t("remote.netUnknown")}
           </p>
         )}
 
@@ -429,15 +426,10 @@ export function RemoteControlSection() {
           }}
         >
           <p style={{ margin: "0 0 8px" }}>
-            <strong>
-              Le téléphone risque de ne pas pouvoir charger la page.
-            </strong>{" "}
-            Votre réseau
-            {net.network_name ? ` « ${net.network_name} »` : ""}
-            est classé « Public ». Le pare-feu Windows peut alors
-            bloquer les connexions entrantes.
-            S'il s'agit de votre réseau personnel de confiance,
-            vous pouvez le passer en « Privé ».
+            <strong>{t("remote.netPublicTitle")}</strong>{" "}
+            {t("remote.netPublicBody", {
+              name: net.network_name ? ` « ${net.network_name} »` : "",
+            })}
           </p>
 
           <Button
@@ -445,15 +437,11 @@ export function RemoteControlSection() {
             disabled={fixing}
             onClick={() => void fixNetwork()}
           >
-            {fixing
-              ? "En attente de l'autorisation Windows…"
-              : "Passer ce réseau en privé"}
+            {fixing ? t("remote.netPublicWaiting") : t("remote.netPublicBtn")}
           </Button>
 
           <p className="avm-settings-muted">
-            Windows demandera une autorisation administrateur.
-            À ne faire que sur un réseau de confiance (domicile),
-            jamais sur un Wi-Fi public.
+            {t("remote.netPublicHint")}
           </p>
         </div>
       )}
@@ -463,7 +451,7 @@ export function RemoteControlSection() {
         networkIsPrivate &&
         !fixed && (
           <p role="status" className="avm-settings-success">
-            Windows confirme que ce réseau est classé « Privé ».
+            {t("remote.netPrivateConfirmed")}
           </p>
         )}
 
@@ -472,8 +460,7 @@ export function RemoteControlSection() {
         fixed &&
         networkIsPrivate && (
           <p role="status" className="avm-settings-success">
-            Profil réseau privé confirmé et règle pare-feu configurée.
-            Rescannez le QR code sur votre téléphone.
+            {t("remote.netPrivateFixed")}
           </p>
         )}
 
@@ -482,18 +469,14 @@ export function RemoteControlSection() {
         net?.platform === "windows" &&
         net.category === "DomainAuthenticated" && (
           <p role="status" className="avm-settings-muted">
-            Ce réseau utilise le profil Domaine.
-            Sa configuration de sécurité peut être gérée par
-            l'administrateur réseau. Aucune modification automatique
-            ne sera effectuée.
+            {t("remote.netDomain")}
           </p>
         )}
 
       {/* Autres plateformes : pas de diagnostic Windows. */}
       {info && net?.platform === "other" && (
         <p role="status" className="avm-settings-muted">
-          Le diagnostic automatique du pare-feu Windows n'est pas
-          disponible sur cette plateforme.
+          {t("remote.netOther")}
         </p>
       )}
 

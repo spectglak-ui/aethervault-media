@@ -4,15 +4,18 @@ import { ArrowLeft, Plus } from "lucide-react";
 import { Button } from "@aethervault/ui-kit";
 import { vaultTubeApi, type PlaybackMode, type VaultTubeVideo } from "../features/vaulttube/api";
 import { addSubscriptionInMode } from "../features/vaulttube/followMode";
-import { usePlayer } from "../player/PlayerContext";
+import { usePlayerCore } from "../player/PlayerContext";
+import { artistFromChannel } from "../features/vaulttube/artist";
 import { useGoBack } from "../hooks/useGoBack";
 import { VaultTubeVideoGrid } from "./VaultTubeVideoGrid";
 import { VaultTubePlaylistPicker, type PickableVideo } from "../components/VaultTubePlaylistPicker";
+import { useI18n } from "../i18n";
 import "./pages.css";
 
 /** 0.4.0 — Aperçu d'une playlist NON suivie : vidéos chargées en direct
  * via yt-dlp, lecture immédiate, et « Suivre » pour l'ajouter. */
 export function VaultTubePlaylistPreviewPage() {
+  const { t } = useI18n();
   const { playlistId } = useParams<{ playlistId: string }>();
   const navigate = useNavigate();
   const [params] = useSearchParams();
@@ -20,8 +23,8 @@ export function VaultTubePlaylistPreviewPage() {
   // playlist est suivie DANS cet espace, puis on y retourne.
   const asked = params.get("mode");
   const mode: PlaybackMode | undefined = asked === "audio" || asked === "video" ? asked : undefined;
-  const goBack = useGoBack(mode === "audio" ? "/vaulttube/music" : "/vaulttube/video");
-  const { playQueue } = usePlayer();
+  const goBack = useGoBack(mode === "audio" ? "/vaulttube/music" : "/aetherfy");
+  const { playQueue } = usePlayerCore();
   const [videos, setVideos] = useState<VaultTubeVideo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [following, setFollowing] = useState(false);
@@ -44,7 +47,7 @@ export function VaultTubePlaylistPreviewPage() {
     setFollowing(true);
     try {
       await addSubscriptionInMode(url, mode);
-      navigate(mode === "audio" ? "/vaulttube/music" : mode === "video" ? "/vaulttube/video" : "/vaulttube");
+      navigate(mode === "audio" ? "/vaulttube/music" : mode === "video" ? "/aetherfy" : "/vaulttube");
     } catch (e) {
       setError(String(e));
       setFollowing(false);
@@ -58,6 +61,10 @@ export function VaultTubePlaylistPreviewPage() {
       title: v.title,
       path: `https://www.youtube.com/watch?v=${v.youtube_id}`,
       libraryId: -1,
+      mode: mode === "audio" ? ("audio" as const) : undefined,
+      thumbnail: v.thumbnail_url ?? `https://i.ytimg.com/vi/${v.youtube_id}/hqdefault.jpg`,
+      youtubeId: v.youtube_id,
+      channel: artistFromChannel(v.channel) ?? v.channel ?? undefined,
     }));
     const index = list.findIndex((v) => v.youtube_id === clicked.youtube_id);
     if (index !== -1) playQueue(queue, index);
@@ -68,14 +75,14 @@ export function VaultTubePlaylistPreviewPage() {
       <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 18 }}>
         <Button variant="secondary" onClick={goBack}>
           <ArrowLeft size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-          Retour
+          {t("aetherfy.vaultTube.previewBack")}
         </Button>
         <div style={{ flex: 1, fontSize: 20, fontWeight: 700 }}>
-          {videos === null ? "Chargement de la playlist…" : `Playlist (${videos.length} vidéos)`}
+          {videos === null ? t("aetherfy.vaultTube.previewLoading") : t("aetherfy.vaultTube.previewTitle", { count: videos.length })}
         </div>
         <Button onClick={() => void handleFollow()} disabled={following}>
           <Plus size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-          {following ? "Ajout…" : "Suivre cette playlist"}
+          {following ? t("aetherfy.vaultTube.adding") : t("aetherfy.vaultTube.previewFollow")}
         </Button>
       </div>
 
@@ -96,7 +103,7 @@ export function VaultTubePlaylistPreviewPage() {
 
       {videos !== null && videos.length === 0 && !error && (
         <p style={{ color: "var(--color-text-muted, #9a9aa3)", textAlign: "center", padding: 40 }}>
-          Aucune vidéo dans cette playlist.
+          {t("aetherfy.vaultTube.previewEmpty")}
         </p>
       )}
 

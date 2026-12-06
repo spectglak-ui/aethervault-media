@@ -1,45 +1,62 @@
 import { useCallback, useEffect, useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, ListVideo, Play } from "lucide-react";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { ArrowLeft, Check, ListVideo, Play, Plus } from "lucide-react";
 import type { VaultTubeVideo } from "../vaulttube/api";
 import { vaultTubeApi } from "../vaulttube/api";
+import { addSubscriptionInMode } from "../vaulttube/followMode";
+import { VaultTubePlaylistPicker, type PickableVideo } from "../../components/VaultTubePlaylistPicker";
 import { AetherFyVideoCard } from "./AetherFyVideoCard";
+import { useAetherFyTint } from "./AetherFyShell";
+import { invalidateVideoFeedCache } from "./aetherfyCache";
 import { setPlaylistSession } from "./playlistSession";
+import { useI18n } from "../../i18n";
 
 const PAGE = 48;
 
-/**
- * Contenu d'une playlist PUBLIQUE d'une chaîne (ouverte depuis l'onglet
- * « Playlists » de la page de chaîne). Les vidéos sont lues en direct sur
- * YouTube (`previewVideos`) : le chargement peut prendre quelques secondes.
- */
 export function AetherFyChannelPlaylistPage() {
+  const { t } = useI18n();
   const { ytId } = useParams<{ ytId: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const state = (useLocation().state as {
-    title?: string;
-    channel?: string | null;
-    count?: number | null;
-  } | null) ?? null;
+  const { setTintImage } = useAetherFyTint();
+
+  const state =
+    (useLocation().state as {
+      title?: string;
+      channel?: string | null;
+      count?: number | null;
+    } | null) ?? null;
+
+  const rawUrl = searchParams.get("url");
+  const targetUrl = rawUrl
+    ? rawUrl
+    : ytId
+      ? `https://www.youtube.com/playlist?list=${ytId}`
+      : "";
 
   const [videos, setVideos] = useState<VaultTubeVideo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [shown, setShown] = useState(PAGE);
-  const playlistKey = `yt:${ytId ?? ""}`;
-  const playlistTitle = state?.title ?? "Playlist";
+  const [following, setFollowing] = useState(false);
+  const [followed, setFollowed] = useState(false);
+  const [pickerVideo, setPickerVideo] = useState<PickableVideo | null>(null);
+
+  const playlistKey = rawUrl ? `url:${rawUrl}` : `yt:${ytId ?? ""}`;
+  const playlistTitle =
+    state?.title ?? searchParams.get("title") ?? t("aetherfy.channelPlaylist.defaultTitle");
 
   const load = useCallback(async () => {
-    if (!ytId) return;
+    if (!targetUrl) return;
     setVideos(null);
     setError(null);
     setShown(PAGE);
     try {
-      setVideos(await vaultTubeApi.previewVideos(`https://www.youtube.com/playlist?list=${ytId}`));
+      setVideos(await vaultTubeApi.previewVideos(targetUrl));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setVideos([]);
     }
-  }, [ytId]);
+  }, [targetUrl]);
 
   useEffect(() => {
     void load();
@@ -50,12 +67,16 @@ export function AetherFyChannelPlaylistPage() {
     [state?.channel]
   );
 
-  // La page de lecture lira cette liste : SEULEMENT les vidéos de la playlist, dans l'ordre.
   useEffect(() => {
     if (videos && videos.length > 0) {
-      setPlaylistSession({ key: playlistKey, title: playlistTitle, videos: videos.map(withChannel) });
+      setPlaylistSession({
+        key: playlistKey,
+        title: playlistTitle,
+        videos: videos.map(withChannel),
+      });
+      setTintImage(videos[0]?.thumbnail_url ?? null);
     }
-  }, [videos, playlistKey, playlistTitle, withChannel]);
+  }, [videos, playlistKey, playlistTitle, withChannel, setTintImage]);
 
   const playAll = () => {
     const first = videos?.[0];
@@ -66,78 +87,125 @@ export function AetherFyChannelPlaylistPage() {
     }
   };
 
+  const handleFollow = async () => {
+    if (!targetUrl || following || followed) return;
+    setFollowing(true);
+    try {
+      await addSubscriptionInMode(targetUrl, "video");
+      setFollowed(true);
+      invalidateVideoFeedCache();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setFollowing(false);
+    }
+  };
+
   return (
-    <div>
-      <header className="afy-sub-head">
-        <button
-          type="button"
-          className="afy-topbar__back"
-          onClick={() => navigate(-1)}
-          title="Retour"
-          aria-label="Retour"
-        >
-          <ArrowLeft size={20} />
-        </button>
-        <div className="afy-sub-head__info">
-          <h1 className="afy-sub-head__name">{playlistTitle}</h1>
-          <div className="afy-sub-head__meta">
-            <ListVideo size={13} />
-            {videos === null
-              ? "Chargement de la playlist…"
-              : `${videos.length} vidéo(s)${state?.channel ? ` • ${state.channel}` : ""}`}
+    <section className="avm-vh-panel">
+      <header className="avm-vh-head">
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <button
+            type="button"
+            className="avm-vh-icon-btn"
+            onClick={() => navigate(-1)}
+            title={t("aetherfy.channelPlaylist.back")}
+            aria-label={t("aetherfy.channelPlaylist.back")}
+          >
+            <ArrowLeft size={15} />
+          </button>
+          <div>
+            <h1>
+              <ListVideo size={18} />
+              <span>{playlistTitle}</span>
+            </h1>
+            <div className="avm-vh-head-sub">
+              {videos === null
+                ? t("aetherfy.channelPlaylist.loading")
+                : `${t("aetherfy.channelPlaylist.videosCount", { count: videos.length })}${state?.channel ? ` • ${state.channel}` : ""}`}
+            </div>
           </div>
         </div>
-        <button
-          type="button"
-          className="afy-btn-secondary"
-          onClick={playAll}
-          disabled={!videos || videos.length === 0}
-        >
-          <Play size={14} /> Tout lire
-        </button>
+
+        <div className="avm-vh-toolbar">
+          {targetUrl && (
+            <button
+              type="button"
+              className={`avm-vh-btn avm-vh-btn--small${followed ? " avm-vh-btn--active" : ""}`}
+              onClick={() => void handleFollow()}
+              disabled={following || followed}
+            >
+              {followed ? <Check size={13} /> : <Plus size={13} />}
+              <span>
+                {followed
+                  ? t("aetherfy.videoHub.searchFollowing")
+                  : following
+                    ? t("aetherfy.vaultTube.adding")
+                    : t("aetherfy.vaultTube.follow")}
+              </span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="avm-vh-btn avm-vh-btn--primary avm-vh-btn--small"
+            onClick={playAll}
+            disabled={!videos || videos.length === 0}
+          >
+            <Play size={13} fill="#fff" /> {t("aetherfy.channelPlaylist.playAll")}
+          </button>
+        </div>
       </header>
 
-      {videos === null && <div className="afy-loader">Chargement de la playlist…</div>}
+      {videos === null && <div className="afy-loader">{t("aetherfy.channelPlaylist.loading")}</div>}
 
       {error && (
-        <div className="afy-empty">
-          <div className="afy-empty__title">{error}</div>
-          <button type="button" className="afy-btn-secondary" onClick={() => void load()}>
-            Réessayer
+        <div className="avm-vh-empty">
+          <strong>{error}</strong>
+          <button type="button" className="avm-vh-btn avm-vh-btn--small" onClick={() => void load()}>
+            {t("aetherfy.channelPlaylist.retry")}
           </button>
         </div>
       )}
 
       {videos !== null && videos.length === 0 && !error && (
-        <div className="afy-empty">
-          <div className="afy-empty__title">Cette playlist est vide</div>
+        <div className="avm-vh-empty">
+          <strong>{t("aetherfy.channelPlaylist.empty")}</strong>
         </div>
       )}
 
       {videos !== null && videos.length > 0 && (
-        <section className="afy-row">
-          <div className="afy-grid">
+        <>
+          <div className="avm-vh-grid">
             {videos.slice(0, shown).map((v) => (
               <AetherFyVideoCard
                 key={`${v.source}-${v.youtube_id}`}
                 video={withChannel(v)}
                 navState={{ playlistKey, playlistTitle }}
+                onPickPlaylist={setPickerVideo}
               />
             ))}
           </div>
           {shown < videos.length && (
-            <div className="afy-more">
+            <div style={{ display: "flex", justifyContent: "center", marginTop: 14 }}>
               <button
                 type="button"
-                className="afy-btn-secondary"
+                className="avm-vh-btn avm-vh-btn--small"
                 onClick={() => setShown((n) => n + PAGE)}
               >
-                Afficher plus ({videos.length - shown} restantes)
+                {t("aetherfy.channelPlaylist.showMore", { count: videos.length - shown })}
               </button>
             </div>
           )}
-        </section>
+        </>
       )}
-    </div>
+
+      {pickerVideo && (
+        <VaultTubePlaylistPicker
+          video={pickerVideo}
+          mode="video"
+          onClose={() => setPickerVideo(null)}
+        />
+      )}
+    </section>
   );
 }

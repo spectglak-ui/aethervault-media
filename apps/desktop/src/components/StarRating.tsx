@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { KeyboardEvent } from "react";
 import { Star } from "lucide-react";
+import { useI18n } from "../i18n";
 import "./StarRating.css";
 
 interface StarRatingProps {
@@ -26,8 +27,10 @@ export function StarRating({
   onChange,
   size = 20,
   showValue = false,
-  label = "Ma note",
+  label,
 }: StarRatingProps) {
+  const { t } = useI18n();
+  const effectiveLabel = label ?? t("library.common.myRating");
   const [hover, setHover] = useState<number | null>(null);
   const interactive = onChange !== undefined;
   const shown = hover ?? value ?? 0;
@@ -55,11 +58,11 @@ export function StarRating({
     <div
       className={`avm-stars${interactive ? " avm-stars--interactive" : ""}`}
       role={interactive ? "slider" : "img"}
-      aria-label={label}
+      aria-label={effectiveLabel}
       aria-valuemin={interactive ? 0 : undefined}
       aria-valuemax={interactive ? 5 : undefined}
       aria-valuenow={interactive ? (value ?? 0) : undefined}
-      aria-valuetext={value ? `${value} sur 5` : "Pas de note"}
+      aria-valuetext={value ? t("library.common.ratingOutOfFive", { rating: value }) : t("library.common.noRating")}
       tabIndex={interactive ? 0 : undefined}
       onKeyDown={interactive ? onKeyDown : undefined}
       onMouseLeave={interactive ? () => setHover(null) : undefined}

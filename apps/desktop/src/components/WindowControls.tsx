@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Copy, Minus, Square, X } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { IconButton } from "@aethervault/ui-kit";
+import { useI18n } from "../i18n";
 
 /**
  * Boutons réduire / agrandir / fermer de la fenêtre principale frameless
@@ -10,6 +11,7 @@ import { IconButton } from "@aethervault/ui-kit";
  * est resynchronisé à chaque redimensionnement pour basculer l'icône.
  */
 export function WindowControls() {
+  const { t } = useI18n();
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
@@ -30,16 +32,16 @@ export function WindowControls() {
 
   return (
     <div className="avm-window-controls">
-      <IconButton label="Réduire" onClick={() => void win.minimize()}>
+      <IconButton label={t("window.minimize")} onClick={() => void win.minimize()}>
         <Minus size={14} />
       </IconButton>
       <IconButton
-        label={maximized ? "Restaurer" : "Agrandir"}
+        label={maximized ? t("window.restore") : t("window.maximize")}
         onClick={() => void win.toggleMaximize()}
       >
         {maximized ? <Copy size={13} /> : <Square size={13} />}
       </IconButton>
-      <IconButton label="Fermer" onClick={() => void win.close()}>
+      <IconButton label={t("window.close")} onClick={() => void win.close()}>
         <X size={14} />
       </IconButton>
     </div>

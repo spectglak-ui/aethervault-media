@@ -8,28 +8,18 @@ import { StarRating } from "../components/StarRating";
 import { categoryApi } from "../features/category/api";
 import {
   userListsApi,
-  WATCH_STATUS_LABELS,
   type WatchStatus,
   type WatchlistEntry,
 } from "../features/userlists/api";
 import { assetUrl } from "../lib/assetUrl";
+import { useI18n } from "../i18n";
 import "./pages.css";
 
 type StatusFilter = "all" | WatchStatus;
 type SortKey = "added" | "rating" | "name";
-
-const STATUS_TABS: { key: StatusFilter; label: string }[] = [
-  { key: "all", label: "Tous" },
-  { key: "todo", label: WATCH_STATUS_LABELS.todo },
-  { key: "in_progress", label: WATCH_STATUS_LABELS.in_progress },
-  { key: "done", label: WATCH_STATUS_LABELS.done },
-];
-
-const SORT_LABELS: Record<SortKey, string> = {
-  added: "Ajout récent",
-  rating: "Ma note",
-  name: "Titre (A → Z)",
-};
+const STATUS_KEYS: StatusFilter[] = ["all", "todo", "in_progress", "done"];
+const WATCH_STATUS_KEYS: WatchStatus[] = ["todo", "in_progress", "done"];
+const SORT_KEYS: SortKey[] = ["added", "rating", "name"];
 
 /**
  * Watchlist du profil actif : titres « à voir », « en cours » et « vus »,
@@ -39,6 +29,14 @@ const SORT_LABELS: Record<SortKey, string> = {
  */
 export function WatchlistPage() {
   const navigate = useNavigate();
+  const { locale, t, translateCategory } = useI18n();
+  const statusLabel = (k: StatusFilter) =>
+    k === "all" ? t("library.watchlist.all") : t(`library.watchStatus.${k}` as const);
+  const sortLabel = (k: SortKey) => {
+    if (k === "added") return t("library.watchlist.sortAdded");
+    if (k === "rating") return t("library.watchlist.sortRating");
+    return t("library.watchlist.sortName");
+  };
   const [entries, setEntries] = useState<WatchlistEntry[] | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [status, setStatus] = useState<StatusFilter>("all");
@@ -55,9 +53,9 @@ export function WatchlistPage() {
       })
       .catch((err) => {
         setEntries([]);
-        setError(typeof err === "string" ? err : "Chargement impossible.");
+        setError(typeof err === "string" ? err : t("library.userPanel.loadErr"));
       });
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     refresh();
@@ -70,7 +68,7 @@ export function WatchlistPage() {
       await action();
       refresh();
     } catch (err) {
-      setError(typeof err === "string" ? err : err instanceof Error ? err.message : "Échec.");
+      setError(typeof err === "string" ? err : err instanceof Error ? err.message : t("library.userPanel.actionErr"));
     }
   };
 
@@ -98,10 +96,10 @@ export function WatchlistPage() {
       // Les titres non notés passent après les notés.
       copy.sort((a, b) => (b.rating ?? -1) - (a.rating ?? -1) || a.title.name.localeCompare(b.title.name));
     } else if (sort === "name") {
-      copy.sort((a, b) => a.title.name.localeCompare(b.title.name, "fr"));
+      copy.sort((a, b) => a.title.name.localeCompare(b.title.name, locale));
     }
     return copy; // « added » : ordre renvoyé par le backend (ajout le plus récent d'abord)
-  }, [inCategory, status, sort]);
+  }, [inCategory, status, sort, locale]);
 
   const openTitle = (entry: WatchlistEntry) => {
     const category = categories.find((c) => c.id === entry.title.category_id);
@@ -113,52 +111,52 @@ export function WatchlistPage() {
       <ModernPageHeader
         icon={<Bookmark size={26} />}
         tint={PAGE_TINTS.watchlist}
-        kicker="Votre liste"
-        title="Watchlist"
-        description="Ce que vous voulez voir, ce que vous regardez, et ce que vous avez vu — avec votre note."
+        kicker={t("library.watchlist.kicker")}
+        title={t("library.watchlist.title")}
+        description={t("library.watchlist.description")}
       />
 
       <div className="avm-watchlist__bar">
-        <div className="avm-watchlist__tabs" role="tablist" aria-label="Statut">
-          {STATUS_TABS.map((t) => (
+        <div className="avm-watchlist__tabs" role="tablist" aria-label={t("library.watchlist.statusAria")}>
+          {STATUS_KEYS.map((key) => (
             <button
-              key={t.key}
+              key={key}
               type="button"
               role="tab"
-              aria-selected={status === t.key}
-              className={`avm-watchlist__tab${status === t.key ? " avm-watchlist__tab--active" : ""}`}
-              onClick={() => setStatus(t.key)}
+              aria-selected={status === key}
+              className={`avm-watchlist__tab${status === key ? " avm-watchlist__tab--active" : ""}`}
+              onClick={() => setStatus(key)}
             >
-              {t.label} <span className="avm-watchlist__count">{counts[t.key]}</span>
+              {statusLabel(key)} <span className="avm-watchlist__count">{counts[key]}</span>
             </button>
           ))}
         </div>
         <div className="avm-watchlist__filters">
           <label>
-            Catégorie{" "}
+            {t("library.watchlist.categoryLabel")}{" "}
             <select
               className="avm-user-panel__select"
               value={categoryId ?? ""}
               onChange={(e) => setCategoryId(e.target.value === "" ? null : Number(e.target.value))}
             >
-              <option value="">Toutes</option>
+              <option value="">{t("library.watchlist.allCategories")}</option>
               {presentCategories.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name}
+                  {translateCategory(c.key, c.name)}
                 </option>
               ))}
             </select>
           </label>
           <label>
-            Trier par{" "}
+            {t("library.watchlist.sortByLabel")}{" "}
             <select
               className="avm-user-panel__select"
               value={sort}
               onChange={(e) => setSort(e.target.value as SortKey)}
             >
-              {(Object.keys(SORT_LABELS) as SortKey[]).map((k) => (
+              {SORT_KEYS.map((k) => (
                 <option key={k} value={k}>
-                  {SORT_LABELS[k]}
+                  {sortLabel(k)}
                 </option>
               ))}
             </select>
@@ -169,15 +167,15 @@ export function WatchlistPage() {
       {error && <p className="avm-settings-error">{error}</p>}
 
       {entries === null ? (
-        <p>Chargement…</p>
+        <p>{t("library.common.loading")}</p>
       ) : entries.length === 0 ? (
         <EmptyState
           icon={<Bookmark size={32} />}
-          title="Votre watchlist est vide"
-          description="Ajoutez des titres depuis leur page (bouton « Ajouter à ma watchlist »)."
+          title={t("library.watchlist.emptyTitle")}
+          description={t("library.watchlist.emptyDesc")}
         />
       ) : visible.length === 0 ? (
-        <EmptyState title="Aucun titre ici" description="Changez de statut ou de catégorie." />
+        <EmptyState title={t("library.watchlist.noFilterTitle")} description={t("library.watchlist.noFilterDesc")} />
       ) : (
         <div className="avm-category-grid avm-category-grid--posters">
           {visible.map((entry) => (
@@ -191,7 +189,7 @@ export function WatchlistPage() {
                 <span className="avm-explore-card__name">{entry.title.name}</span>
               </button>
               <IconButton
-                label="Retirer de la watchlist"
+                label={t("library.watchlist.removeLabel")}
                 onClick={() => void run(() => userListsApi.watchlistRemove(entry.title.id))}
               >
                 <X size={14} />
@@ -199,7 +197,7 @@ export function WatchlistPage() {
               <div className="avm-watchlist__controls">
                 <select
                   className="avm-user-panel__select"
-                  aria-label={`Statut de ${entry.title.name}`}
+                  aria-label={t("library.watchlist.statusOfAria", { name: entry.title.name })}
                   value={entry.status}
                   onChange={(e) =>
                     void run(() =>
@@ -207,16 +205,16 @@ export function WatchlistPage() {
                     )
                   }
                 >
-                  {(Object.keys(WATCH_STATUS_LABELS) as WatchStatus[]).map((s) => (
+                  {WATCH_STATUS_KEYS.map((s) => (
                     <option key={s} value={s}>
-                      {WATCH_STATUS_LABELS[s]}
+                      {t(`library.watchStatus.${s}` as const)}
                     </option>
                   ))}
                 </select>
                 <StarRating
                   value={entry.rating}
                   size={16}
-                  label={`Ma note pour ${entry.title.name}`}
+                  label={t("library.watchlist.ratingForAria", { name: entry.title.name })}
                   onChange={(next) => void run(() => userListsApi.setRating(entry.title.id, next))}
                 />
               </div>

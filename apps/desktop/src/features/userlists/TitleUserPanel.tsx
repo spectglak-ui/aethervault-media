@@ -4,16 +4,19 @@ import { Button } from "@aethervault/ui-kit";
 import { StarRating } from "../../components/StarRating";
 import {
   userListsApi,
-  WATCH_STATUS_LABELS,
   type TitleUserState,
   type WatchStatus,
 } from "./api";
+import { useI18n } from "../../i18n";
+
+const WATCH_STATUS_KEYS: WatchStatus[] = ["todo", "in_progress", "done"];
 
 /**
  * Note personnelle (demi-étoiles) et watchlist d'un titre, pour le profil
  * actif — affichés sur la page du titre.
  */
 export function TitleUserPanel({ titleId }: { titleId: number }) {
+  const { t } = useI18n();
   const [state, setState] = useState<TitleUserState | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -24,8 +27,8 @@ export function TitleUserPanel({ titleId }: { titleId: number }) {
         setState(s);
         setError(null);
       })
-      .catch((err) => setError(typeof err === "string" ? err : "Chargement impossible."));
-  }, [titleId]);
+      .catch((err) => setError(typeof err === "string" ? err : t("library.userPanel.loadErr")));
+  }, [titleId, t]);
 
   useEffect(() => {
     setState(null);
@@ -38,7 +41,7 @@ export function TitleUserPanel({ titleId }: { titleId: number }) {
       await action();
       refresh();
     } catch (err) {
-      setError(typeof err === "string" ? err : err instanceof Error ? err.message : "Échec.");
+      setError(typeof err === "string" ? err : err instanceof Error ? err.message : t("library.userPanel.actionErr"));
     }
   };
 
@@ -48,7 +51,7 @@ export function TitleUserPanel({ titleId }: { titleId: number }) {
   return (
     <div className="avm-user-panel">
       <div className="avm-user-panel__row">
-        <span className="avm-user-panel__label">Ma note</span>
+        <span className="avm-user-panel__label">{t("library.userPanel.myRating")}</span>
         <StarRating
           value={state.rating}
           size={24}
@@ -57,32 +60,32 @@ export function TitleUserPanel({ titleId }: { titleId: number }) {
         />
       </div>
       <div className="avm-user-panel__row">
-        <span className="avm-user-panel__label">Watchlist</span>
+        <span className="avm-user-panel__label">{t("library.userPanel.watchlist")}</span>
         {status === null ? (
           <Button variant="secondary" onClick={() => void run(() => userListsApi.watchlistAdd(titleId))}>
             <Bookmark size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-            Ajouter à ma watchlist
+            {t("library.userPanel.addToWatchlist")}
           </Button>
         ) : (
           <>
             <BookmarkCheck size={16} aria-hidden="true" />
             <select
               className="avm-user-panel__select"
-              aria-label="Statut dans la watchlist"
+              aria-label={t("library.userPanel.watchlistStatusAria")}
               value={status}
               onChange={(e) =>
                 void run(() => userListsApi.watchlistSetStatus(titleId, e.target.value as WatchStatus))
               }
             >
-              {(Object.keys(WATCH_STATUS_LABELS) as WatchStatus[]).map((s) => (
+              {WATCH_STATUS_KEYS.map((s) => (
                 <option key={s} value={s}>
-                  {WATCH_STATUS_LABELS[s]}
+                  {t(`library.watchStatus.${s}` as const)}
                 </option>
               ))}
             </select>
             <Button variant="secondary" onClick={() => void run(() => userListsApi.watchlistRemove(titleId))}>
               <BookmarkX size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-              Retirer
+              {t("library.userPanel.remove")}
             </Button>
           </>
         )}

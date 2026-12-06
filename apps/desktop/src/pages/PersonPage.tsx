@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { EmptyState, PageHeader } from "@aethervault/ui-kit";
 import type { Category, TitleSummary } from "@aethervault/shared-types";
 import { categoryApi } from "../features/category/api";
+import { useI18n } from "../i18n";
 import { assetUrl } from "../lib/assetUrl";
 import "./pages.css";
 
@@ -22,6 +23,7 @@ interface PersonInfo {
 export function PersonPage() {
   const { personId } = useParams<{ personId: string }>();
   const navigate = useNavigate();
+  const { t } = useI18n();
   const [person, setPerson] = useState<PersonInfo | null | undefined>(undefined);
   const [titles, setTitles] = useState<TitleSummary[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -55,12 +57,12 @@ export function PersonPage() {
     };
   }, [personId, id]);
 
-  if (person === undefined) return <p>Chargement…</p>;
+  if (person === undefined) return <p>{t("library.common.loading")}</p>;
   if (person === null) {
     return (
       <EmptyState
-        title="Personne introuvable"
-        description="Fiche TMDB indisponible (clé API absente, réseau coupé ou commande non enregistrée)."
+        title={t("library.person.notFoundTitle")}
+        description={t("library.person.notFoundDesc")}
       />
     );
   }
@@ -99,12 +101,12 @@ export function PersonPage() {
       </div>
       {titles.length === 0 ? (
         <EmptyState
-          title="Aucun titre possédé"
-          description="Cette personne apparaît dans des titres que vous ne possédez pas (ou pas encore scannés)."
+          title={t("library.person.noOwnedTitle")}
+          description={t("library.person.noOwnedDesc")}
         />
       ) : (
         <section className="avm-title-page__similar">
-          <h2>Dans votre bibliothèque</h2>
+          <h2>{t("library.person.inLibrary")}</h2>
           <div className="avm-category-grid avm-category-grid--posters">
             {titles.map((t) => (
               <button key={t.id} className="avm-explore-card" onClick={() => open(t)}>

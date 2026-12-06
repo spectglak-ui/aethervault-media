@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { ReadingPage } from "./types";
 import { usePageFlip } from "./usePageFlip";
+import { useI18n } from "../../i18n";
 import "./book-reader.css";
 
 interface Props {
@@ -20,6 +21,7 @@ export function BookSpreadReader({
   onFlip,
   filterClass = "",
 }: Props) {
+  const { t } = useI18n();
   const imageUrls = pages.map((p) => convertFileSrc(p.path));
 
   const { containerRef, flipNext, flipPrev } = usePageFlip({
@@ -60,7 +62,7 @@ export function BookSpreadReader({
           type="button"
           className="avm-book-spread__nav"
           onClick={flipPrev}
-          aria-label="Page précédente"
+          aria-label={t("privateReading.reading.prevPageAria")}
         >
           {isRtl ? "➡" : "⬅"}
         </button>
@@ -68,7 +70,7 @@ export function BookSpreadReader({
           type="button"
           className="avm-book-spread__nav"
           onClick={flipNext}
-          aria-label="Page suivante"
+          aria-label={t("privateReading.reading.nextPageAria")}
         >
           {isRtl ? "⬅" : "➡"}
         </button>

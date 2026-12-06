@@ -5,6 +5,7 @@ import { Button } from "@aethervault/ui-kit";
 import { friendsApi, type FriendRequest } from "./api";
 import { titleApi } from "../title/api";
 import { shareApi } from "../share/api";
+import { useI18n } from "../../i18n";
 
 interface FriendRequestEvent {
   friend_name: string;
@@ -16,6 +17,7 @@ interface FriendRequestEvent {
  * « Partager » ouvre le flux P2P existant vers le titre local.
  */
 export function FriendRequestsNotifier() {
+  const { t } = useI18n();
   const [requests, setRequests] = useState<FriendRequest[]>([]);
   const [processing, setProcessing] = useState<number | null>(null);
 
@@ -105,7 +107,7 @@ export function FriendRequestsNotifier() {
             }}
           >
             <div style={{ fontSize: 11, color: "var(--color-text-muted, #9a9aa3)" }}>
-              Demande de média
+              {t("socialTv.friends.reqBannerTitle")}
             </div>
             <button
               type="button"
@@ -122,7 +124,7 @@ export function FriendRequestsNotifier() {
             </button>
           </div>
           <div style={{ fontSize: 13, marginBottom: 8 }}>
-            <strong>{req.friend_name}</strong> souhaite regarder{" "}
+            <strong>{req.friend_name}</strong> {t("socialTv.friends.reqWantsToWatchBefore")}{" "}
             <strong>{req.title_name}</strong>
           </div>
           <div style={{ display: "flex", gap: 6 }}>
@@ -132,7 +134,7 @@ export function FriendRequestsNotifier() {
               disabled={processing === req.id}
               style={{ flex: 1, fontSize: 12 }}
             >
-              {processing === req.id ? "Partage…" : "Partager"}
+              {processing === req.id ? t("socialTv.friends.reqSharing") : t("socialTv.friends.reqShare")}
             </Button>
             <Button
               variant="ghost"
@@ -140,7 +142,7 @@ export function FriendRequestsNotifier() {
               disabled={processing === req.id}
               style={{ fontSize: 12 }}
             >
-              Refuser
+              {t("socialTv.friends.reqRefuse")}
             </Button>
           </div>
         </div>

@@ -370,6 +370,10 @@ pub struct PlaybackEngineHandle {
     /// Incrémenté à CHAQUE chargement de média (fichier local, flux, audio seul) : permet à
     /// `attach_surface` de savoir qu'un chargement plus récent a eu lieu pendant son délai.
     load_epoch: Arc<AtomicU64>,
+    /// Génération de requête de chargement : incrémentée à chaque appel à
+    /// `load` / `load_with_mode` / `load_url_quality` / `stop` pour annuler
+    /// les extractions yt-dlp obsolètes lors d'un zapping rapide.
+    request_epoch: Arc<AtomicU64>,
     /// Flux résolus à l'avance pour le média SUIVANT (voir `prefetch`).
     stream_cache: Arc<StreamCache>,
     /// 0.6.0 (visualiseur) : URL d'origine demandée par le frontend
@@ -507,8 +511,8 @@ impl PlaybackEngineHandle {
         // mpv (plus de `demuxer-cache-wait`) : c'est la « start gate » Rust
         // qui démarre la lecture à 30 % de buffer (timeout 45 s).
         let _ = set_option(&functions, mpv, "cache", "yes");
-        let _ = set_option(&functions, mpv, "demuxer-max-bytes", "512MiB");
-        let _ = set_option(&functions, mpv, "demuxer-max-back-bytes", "256MiB");
+        let _ = set_option(&functions, mpv, "demuxer-max-bytes", "192MiB");
+        let _ = set_option(&functions, mpv, "demuxer-max-back-bytes", "64MiB");
         // 20 s (et non 60) : une connexion googlevideo muette depuis 20 s est
         // morte ; 60 s figeait l'UI en « chargement » pendant une minute.
         let _ = set_option(&functions, mpv, "network-timeout", "20");
@@ -564,6 +568,7 @@ impl PlaybackEngineHandle {
             surface: Mutex::new(None),
             last_source: Arc::new(Mutex::new(None)),
             load_epoch: Arc::new(AtomicU64::new(0)),
+            request_epoch: Arc::new(AtomicU64::new(0)),
             stream_cache: Arc::new(StreamCache::new(PREFETCH_TTL, PREFETCH_MAX_ENTRIES)),
             audio_origin: Mutex::new(None),
             audio_session: AtomicBool::new(false),
@@ -592,25 +597,31 @@ impl PlaybackEngineHandle {
     /// l'extraction Cobalt/yt-dlp (`load_url`), tout le reste (fichiers
     /// locaux, flux directs déjà extraits) passe par `load_direct`.
     pub fn load(&self, path: &str) -> Result<(), String> {
+        let req_epoch = self.request_epoch.fetch_add(1, Ordering::SeqCst) + 1;
         // 0.6.1 : sans mode explicite, comportement historique (gate
         // armée pour les flux réseau) — évite qu'une session audio
         // précédente ne « fuie » vers une session vidéo.
         self.audio_session.store(false, Ordering::Relaxed);
-        self.load_inner(path)
+        self.load_inner(path, req_epoch)
     }
 
     /// 0.6.1 : chargement avec mode explicite ("audio" | "video").
     /// Le mode audio désactive la start gate (voir `load_split`) :
     /// lecture immédiate de chaque piste suivante d'une playlist.
     pub fn load_with_mode(&self, path: &str, mode: Option<&str>) -> Result<(), String> {
+        let req_epoch = self.request_epoch.fetch_add(1, Ordering::SeqCst) + 1;
         self.audio_session
             .store(mode == Some("audio"), Ordering::Relaxed);
-        self.load_inner(path)
+        self.load_inner(path, req_epoch)
     }
 
-    fn load_inner(&self, path: &str) -> Result<(), String> {
+    fn load_inner(&self, path: &str, req_epoch: u64) -> Result<(), String> {
         if path.starts_with("http://") || path.starts_with("https://") {
-            return self.load_url(path);
+            let pref = *self
+                .preferred_quality
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            return self.load_url_quality_inner_with_epoch(path, pref, req_epoch);
         }
         self.load_direct(path)
     }
@@ -700,8 +711,18 @@ impl PlaybackEngineHandle {
     /// 2. yt-dlp web + POT (si sidecar dispo) — 1080p/4K VP9 non-throtté
     /// 3. yt-dlp cascade tv/android/ios (fallback) — 720p H.264
     pub fn load_url_quality(&self, url: &str, height: Option<i64>) -> Result<(), String> {
+        let req_epoch = self.request_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        self.load_url_quality_inner_with_epoch(url, height, req_epoch)
+    }
+
+    fn load_url_quality_inner_with_epoch(
+        &self,
+        url: &str,
+        height: Option<i64>,
+        req_epoch: u64,
+    ) -> Result<(), String> {
         let t0 = Instant::now();
-        let res = self.load_url_quality_inner(url, height);
+        let res = self.load_url_quality_inner(url, height, req_epoch);
         log::info!(
             "[playback] load_url_quality terminé en {} ms (ok={}, thread={:?})",
             t0.elapsed().as_millis(),
@@ -711,10 +732,22 @@ impl PlaybackEngineHandle {
         res
     }
 
-    fn load_url_quality_inner(&self, url: &str, height: Option<i64>) -> Result<(), String> {
+    fn is_request_stale(&self, req_epoch: u64) -> bool {
+        self.request_epoch.load(Ordering::SeqCst) != req_epoch
+    }
+
+    fn load_url_quality_inner(
+        &self,
+        url: &str,
+        height: Option<i64>,
+        req_epoch: u64,
+    ) -> Result<(), String> {
         // 0.9.2 — flux direct (HLS/HTTP) : mpv lit l'URL telle quelle,
         // sans Cobalt ni yt-dlp (démarrage immédiat, aucun échec d'extraction).
         if is_direct_stream(url) {
+            if self.is_request_stale(req_epoch) {
+                return Ok(());
+            }
             log::info!("[playback] flux direct détecté : {url} (lecture immédiate, pas d'extraction)");
             *self.audio_origin.lock().unwrap_or_else(|p| p.into_inner()) =
                 Some(url.to_string());
@@ -733,24 +766,37 @@ impl PlaybackEngineHandle {
         if self.audio_session.load(Ordering::Relaxed) {
             // Préchargé pendant la piste précédente : démarrage sans extraction.
             if let Some(ready) = self.stream_cache.get(PrefetchKind::Audio, url) {
+                if self.is_request_stale(req_epoch) {
+                    return Ok(());
+                }
                 log::info!("[playback] piste préchargée utilisée : extraction évitée");
                 return self.load_split(&ready.video, None);
             }
             let ytdlp = locate_ytdlp().ok_or_else(|| "yt-dlp introuvable".to_string())?;
             log::info!("[playback] extraction AUDIO seul : {url}");
             let audio = extract_audio_url(&ytdlp, url, &self.pot_extractor_args())?;
+            if self.is_request_stale(req_epoch) {
+                log::info!("[playback] piste audio obsolète ignorée après extraction");
+                return Ok(());
+            }
             return self.load_split(&audio, None);
         }
         // Vidéo en qualité automatique : flux préchargé pendant la vidéo précédente (Cobalt ou
         // yt-dlp, selon ce qui a répondu à ce moment-là).
         if height.is_none() {
             if let Some(ready) = self.stream_cache.get(PrefetchKind::Video, url) {
+                if self.is_request_stale(req_epoch) {
+                    return Ok(());
+                }
                 log::info!("[playback] vidéo préchargée utilisée : extraction évitée");
                 return self.load_split(&ready.video, ready.audio.as_deref());
             }
         }
         // 1. Cobalt d'abord (si dispo, le plus rapide).
         if let Some(cobalt_url) = cobalt_extract(url, height) {
+            if self.is_request_stale(req_epoch) {
+                return Ok(());
+            }
             log::info!("[playback] lecture via Cobalt (qualité {:?})", height);
             return self.load_split(&cobalt_url, None);
         }
@@ -770,6 +816,9 @@ impl PlaybackEngineHandle {
             if !pot_args.is_empty() {
                 if let Some(json) = ytdlp_json_owned(&ytdlp, url, &sel, &pot_args) {
                     if json.get("height").and_then(|v| v.as_i64()) == Some(h) {
+                        if self.is_request_stale(req_epoch) {
+                            return Ok(());
+                        }
                         let (video, audio) = urls_from_json(&json);
                         log::info!("[playback] {h}p exacte via web+POT");
                         self.load_split(&video, audio.as_deref())?;
@@ -788,8 +837,14 @@ impl PlaybackEngineHandle {
                 &["--extractor-args", "youtube:player_client=ios"],
             ];
             for extra in exact_configs {
+                if self.is_request_stale(req_epoch) {
+                    return Ok(());
+                }
                 if let Some(json) = ytdlp_json(&ytdlp, url, &sel, extra) {
                     if json.get("height").and_then(|v| v.as_i64()) == Some(h) {
+                        if self.is_request_stale(req_epoch) {
+                            return Ok(());
+                        }
                         let (video, audio) = urls_from_json(&json);
                         log::info!("[playback] {h}p exacte via client {:?}", extra);
                         self.load_split(&video, audio.as_deref())?;
@@ -804,6 +859,9 @@ impl PlaybackEngineHandle {
         }
         // 3. Auto : web+POT d'abord (4K possible), puis cascade (voir `resolve_video_auto`).
         let stream = resolve_video_auto(&ytdlp, url, &self.pot_extractor_args(), prefer_avc())?;
+        if self.is_request_stale(req_epoch) {
+            return Ok(());
+        }
         self.load_split(&stream.video, stream.audio.as_deref())
     }
 
@@ -1284,6 +1342,7 @@ impl PlaybackEngineHandle {
         //    (ou déjà en attente) rechargeait `last_source` 300 ms plus
         //    tard et relançait l'audio après le stop.
         self.stop_epoch.fetch_add(1, Ordering::SeqCst);
+        self.request_epoch.fetch_add(1, Ordering::SeqCst);
         *self.last_source.lock().unwrap_or_else(|p| p.into_inner()) = None;
         // 1. Pause immédiate : coupe l'audio avant même que le stop
         //    n'ait fini de démonter le démuxeur.
@@ -1294,6 +1353,7 @@ impl PlaybackEngineHandle {
         let t_stop = t0.elapsed();
         // 3. Détache la surface (arrête le thread sw_render).
         self.detach_internal();
+        sw_render::clear_latest_frame();
         let t_detach = t0.elapsed();
         // 4. Désarme la start gate (un load suivant repart propre).
         self.gate.disarm();
@@ -2345,18 +2405,27 @@ fn locate_ytdlp() -> Option<PathBuf> {
     }
 }
 
-/// Essai : `AVM_POS_HZ=4` limite à 4/s les événements de position envoyés
-/// à l'interface (chacun re-rend tous les composants qui lisent le contexte
-/// du lecteur — jusqu'à 30–60 fois par seconde sans limite). Le PTS interne
-/// du rendu reste mis à jour à chaque événement. Désactivé par défaut.
+/// Limite par défaut à 5 Hz (200 ms) les événements de position envoyés
+/// à l'interface (évite 30–60 re-rendus/s des composants abonnés).
+/// `AVM_POS_HZ=0` désactive le bridage ; toute valeur positive le personnalise.
 fn pos_emit_min_gap() -> Option<Duration> {
     static V: OnceLock<Option<Duration>> = OnceLock::new();
-    *V.get_or_init(|| {
-        std::env::var("AVM_POS_HZ")
-            .ok()
-            .and_then(|s| s.trim().parse::<f64>().ok())
-            .filter(|hz| hz.is_finite() && *hz > 0.0)
-            .map(|hz| Duration::from_secs_f64(1.0 / hz))
+    *V.get_or_init(|| match std::env::var("AVM_POS_HZ") {
+        Ok(raw) => {
+            let trimmed = raw.trim();
+            if trimmed == "0" || trimmed.eq_ignore_ascii_case("off") {
+                None
+            } else if let Ok(hz) = trimmed.parse::<f64>() {
+                if hz.is_finite() && hz > 0.0 {
+                    Some(Duration::from_secs_f64(1.0 / hz))
+                } else {
+                    Some(Duration::from_millis(200))
+                }
+            } else {
+                Some(Duration::from_millis(200))
+            }
+        }
+        Err(_) => Some(Duration::from_millis(200)),
     })
 }
 
@@ -2585,14 +2654,17 @@ pub fn player_list_qualities(
 }
 
 /// 0.5.0 : (re)charge une URL AetherFy à la résolution demandée
-/// (`height = null` → auto).
+/// (`height = null` → auto) hors du thread principal.
 #[tauri::command]
-pub fn player_load_url_quality(
+pub async fn player_load_url_quality(
     state: tauri::State<'_, crate::state::AppState>,
     url: String,
     height: Option<i64>,
 ) -> Result<(), String> {
-    state.playback_engine.handle()?.load_url_quality(&url, height)
+    let engine = state.playback_engine.handle()?.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.load_url_quality(&url, height))
+        .await
+        .map_err(|e| format!("Chargement interrompu : {e}"))?
 }
 
 /// Préchargement du média suivant (voir `PlaybackEngineHandle::prefetch`). Retourne tout de

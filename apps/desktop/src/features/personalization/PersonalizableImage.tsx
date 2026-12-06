@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ImageUp, RotateCcw } from "lucide-react";
 import { IconButton } from "@aethervault/ui-kit";
 import { categoryApi } from "../category/api";
+import { useI18n } from "../../i18n";
 import "./personalization.css";
 
 interface PersonalizableImageProps {
@@ -46,6 +47,7 @@ export function PersonalizableImage({
   onPick,
   onReset,
 }: PersonalizableImageProps) {
+  const { t } = useI18n();
   const [busy, setBusy] = useState(false);
 
   const handlePick = async () => {
@@ -78,12 +80,12 @@ export function PersonalizableImage({
       )}
 
       <div className="avm-personalizable__actions">
-        <IconButton label="Changer l'image" onClick={() => void handlePick()} disabled={busy}>
+        <IconButton label={t("library.personalization.changeImage")} onClick={() => void handlePick()} disabled={busy}>
           <ImageUp size={16} />
         </IconButton>
         {isCustom && (
           <IconButton
-            label="Réinitialiser l'image automatique"
+            label={t("library.personalization.resetAutoImage")}
             onClick={() => void handleReset()}
             disabled={busy}
           >

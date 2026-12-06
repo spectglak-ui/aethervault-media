@@ -12,13 +12,21 @@ import {
   validateSecretForm,
   type SecretFormState,
 } from "./secret";
+import { useI18n } from "../../i18n";
 
-const TYPE_LABELS: Record<ProfileType, string> = {
-  admin: "Administrateur",
-  user: "Utilisateur",
-  guest: "Invité",
-  child: "Enfant",
-  custom: "Personnalisé",
+const TYPE_LABEL_KEYS: Record<
+  ProfileType,
+  | "socialTv.profiles.typeAdmin"
+  | "socialTv.profiles.typeUser"
+  | "socialTv.profiles.typeGuest"
+  | "socialTv.profiles.typeChild"
+  | "socialTv.profiles.typeCustom"
+> = {
+  admin: "socialTv.profiles.typeAdmin",
+  user: "socialTv.profiles.typeUser",
+  guest: "socialTv.profiles.typeGuest",
+  child: "socialTv.profiles.typeChild",
+  custom: "socialTv.profiles.typeCustom",
 };
 
 /** Miroir de `security::permissions::defaults_for` côté Rust — uniquement
@@ -43,6 +51,7 @@ interface ProfileFormModalProps {
 }
 
 export function ProfileFormModal({ open, profile, onClose, onSaved }: ProfileFormModalProps) {
+  const { t } = useI18n();
   const isEditing = profile !== null;
   const { activeProfile } = useActiveProfile();
   // Protection du nouveau compte (création) et code de récupération à montrer.
@@ -91,7 +100,7 @@ export function ProfileFormModal({ open, profile, onClose, onSaved }: ProfileFor
     event.preventDefault();
     const trimmed = name.trim();
     if (!trimmed) {
-      setError("Le nom est obligatoire.");
+      setError(t("socialTv.profiles.formNameRequired"));
       return;
     }
 
@@ -133,7 +142,11 @@ export function ProfileFormModal({ open, profile, onClose, onSaved }: ProfileFor
       onClose();
     } catch (err) {
       setError(
-        typeof err === "string" ? err : err instanceof Error ? err.message : "Enregistrement impossible."
+        typeof err === "string"
+          ? err
+          : err instanceof Error
+            ? err.message
+            : t("socialTv.profiles.formSaveFailed")
       );
     } finally {
       setSubmitting(false);
@@ -142,7 +155,7 @@ export function ProfileFormModal({ open, profile, onClose, onSaved }: ProfileFor
 
   if (createdRecovery) {
     return (
-      <Modal open={open} onClose={onClose} title="Profil créé">
+      <Modal open={open} onClose={onClose} title={t("socialTv.profiles.formCreatedTitle")}>
         <RecoveryCodeBox
           code={createdRecovery.code}
           profileName={createdRecovery.name}
@@ -156,45 +169,51 @@ export function ProfileFormModal({ open, profile, onClose, onSaved }: ProfileFor
   }
 
   return (
-    <Modal open={open} onClose={onClose} title={isEditing ? "Modifier le profil" : "Créer un profil"}>
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={isEditing ? t("socialTv.profiles.formEditTitle") : t("socialTv.profiles.formCreateTitle")}
+    >
       <form onSubmit={handleSubmit} className="avm-profile-form">
         <label className="avm-form-field">
-          <span>Nom</span>
+          <span>{t("socialTv.profiles.formNameLabel")}</span>
           <input
             type="text"
             value={name}
             onChange={(event) => setName(event.target.value)}
-            placeholder="Ex. Camille"
+            placeholder={t("socialTv.profiles.formNamePlaceholder")}
             autoFocus
           />
         </label>
 
         {!isEditing && (
           <label className="avm-form-field">
-            <span>Type</span>
+            <span>{t("socialTv.profiles.formTypeLabel")}</span>
             <select
               value={profileType}
               onChange={(event) => handleTypeChange(event.target.value as ProfileType)}
             >
-              {Object.entries(TYPE_LABELS).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
+              {(Object.entries(TYPE_LABEL_KEYS) as Array<[ProfileType, typeof TYPE_LABEL_KEYS[ProfileType]]>).map(
+                ([value, key]) => (
+                  <option key={value} value={value}>
+                    {t(key)}
+                  </option>
+                )
+              )}
             </select>
           </label>
         )}
 
         {!isEditing && (
           <fieldset className="avm-profile-form__secret">
-            <legend>Protection du compte</legend>
+            <legend>{t("socialTv.profiles.formSecretLegend")}</legend>
             <SecretFields value={secretForm} onChange={setSecretForm} disabled={submitting} />
           </fieldset>
         )}
 
         {isEditing && profile && (
           <fieldset className="avm-profile-form__secret">
-            <legend>Mot de passe / code PIN</legend>
+            <legend>{t("socialTv.profiles.formEditSecretLegend")}</legend>
             <ProfileSecurityPanel
               profile={profile}
               isSelf={profile.id === activeProfile?.id}
@@ -204,14 +223,14 @@ export function ProfileFormModal({ open, profile, onClose, onSaved }: ProfileFor
         )}
 
         <fieldset className="avm-profile-form__permissions">
-          <legend>Permissions</legend>
+          <legend>{t("socialTv.profiles.formPermissionsLegend")}</legend>
           <label>
             <input
               type="checkbox"
               checked={permissions.can_access_private}
               onChange={() => togglePermission("can_access_private")}
             />
-            Accès à la catégorie Privé
+            {t("socialTv.profiles.permPrivate")}
           </label>
           <label>
             <input
@@ -219,7 +238,7 @@ export function ProfileFormModal({ open, profile, onClose, onSaved }: ProfileFor
               checked={permissions.can_manage_global_settings}
               onChange={() => togglePermission("can_manage_global_settings")}
             />
-            Modification des paramètres globaux
+            {t("socialTv.profiles.permGlobalSettings")}
           </label>
           <label>
             <input
@@ -227,7 +246,7 @@ export function ProfileFormModal({ open, profile, onClose, onSaved }: ProfileFor
               checked={permissions.can_manage_profiles}
               onChange={() => togglePermission("can_manage_profiles")}
             />
-            Gestion des autres profils
+            {t("socialTv.profiles.permManageProfiles")}
           </label>
         </fieldset>
 
@@ -235,10 +254,14 @@ export function ProfileFormModal({ open, profile, onClose, onSaved }: ProfileFor
 
         <div className="avm-form-actions">
           <Button type="button" variant="ghost" onClick={onClose}>
-            Annuler
+            {t("socialTv.profiles.formCancel")}
           </Button>
           <Button type="submit" variant="primary" disabled={submitting}>
-            {submitting ? "Enregistrement…" : isEditing ? "Enregistrer" : "Créer"}
+            {submitting
+              ? t("socialTv.profiles.formSaving")
+              : isEditing
+                ? t("socialTv.profiles.formSave")
+                : t("socialTv.profiles.formCreate")}
           </Button>
         </div>
       </form>

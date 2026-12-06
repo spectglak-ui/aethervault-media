@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { getRenderQuality, setRenderQuality, type RenderQuality } from "../player/renderQuality";
+import { useI18n } from "../i18n";
 
 /**
  * Paramètres → Qualité de rendu : propose les deux méthodes de lecture
  * (1080p natif = qualité maximale, stable / 720p upscalé = plus léger).
  */
 export function RenderQualitySection() {
+  const { t } = useI18n();
   const [quality, setQuality] = useState<RenderQuality>(() => getRenderQuality());
   const choose = (q: RenderQuality) => {
     setQuality(q);
@@ -13,10 +15,9 @@ export function RenderQualitySection() {
   };
   return (
     <section className="avm-settings-section">
-      <h2>Qualité de rendu (lecture locale)</h2>
+      <h2>{t("settingsFull.renderQuality.title")}</h2>
       <p className="avm-settings-muted">
-        Le rendu vidéo est logiciel (libmpv → canvas). Choisissez le compromis
-        qualité / fluidité appliqué au lecteur.
+        {t("settingsFull.renderQuality.description")}
       </p>
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <label style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
@@ -27,11 +28,10 @@ export function RenderQualitySection() {
             onChange={() => choose("fluid")}
           />
           <span>
-            <strong>720p upscalé — économe</strong>
+            <strong>{t("settingsFull.renderQuality.fluidTitle")}</strong>
             <br />
             <span className="avm-settings-muted">
-              Rendu interne ≈720p puis upscale GPU vers l'écran : charge processeur
-              réduite, utile sur une machine modeste ou pour de la 4K.
+              {t("settingsFull.renderQuality.fluidDesc")}
             </span>
           </span>
         </label>
@@ -43,11 +43,10 @@ export function RenderQualitySection() {
             onChange={() => choose("native")}
           />
           <span>
-            <strong>1080p natif — qualité maximale</strong>
+            <strong>{t("settingsFull.renderQuality.nativeTitle")}</strong>
             <br />
             <span className="avm-settings-muted">
-              Rendu interne 1080p : image la plus nette, lecture stable. Si la machine
-              ne suit pas, l'application baisse automatiquement la résolution de rendu.
+              {t("settingsFull.renderQuality.nativeDesc")}
             </span>
           </span>
         </label>

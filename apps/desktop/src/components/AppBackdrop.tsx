@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { getBuiltinImage, getBuiltinVideo } from "../lib/builtinBackdrops";
 import { getSelectedCustomPath } from "../lib/animatedBackdropLibrary";
+import { usePlayer } from "../player/PlayerContext";
 
 /**
 0.5.4 — Fond d'arrière-plan GLOBAL : une couche FIXE plein-fenêtre,
@@ -26,6 +27,11 @@ est PRIORITAIRE sur la vidéo personnelle historique et sur les fonds
 intégrés ; « Revenir aux fonds par défaut » restaure l'ancien ordre.
 */
 export function AppBackdrop() {
+  const { currentMedia, isPlaying, immersiveOpen } = usePlayer();
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [docHidden, setDocHidden] = useState(
+    () => typeof document !== "undefined" && document.hidden
+  );
   const [backdrop, setBackdrop] = useState<string | null>(null);
   const [videoBackdrop, setVideoBackdrop] = useState<string | null>(null);
   // Activé par défaut (même défaut que le backend) : évite un flash du fond image au démarrage.
@@ -72,6 +78,14 @@ export function AppBackdrop() {
     };
   }, []);
 
+  // Pause automatique du fond vidéo animé quand la fenêtre est masquée ou
+  // qu'une lecture vidéo / vue immersive recouvre l'interface.
+  useEffect(() => {
+    const onVisibility = () => setDocHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+
   // 0.8.0 — priorité : bibliothèque personnelle > vidéo personnelle
   // historique > fond animé intégré.
   const videoSrc = customPath
@@ -80,14 +94,30 @@ export function AppBackdrop() {
       ? convertFileSrc(videoBackdrop)
       : (builtinVideo?.src ?? null);
 
+  const shouldPauseVideo =
+    docHidden ||
+    immersiveOpen ||
+    (isPlaying && currentMedia !== null && currentMedia.mode !== "audio");
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || !videoEnabled || !videoSrc) return;
+    if (shouldPauseVideo) {
+      el.pause();
+    } else {
+      void el.play().catch(() => {});
+    }
+  }, [shouldPauseVideo, videoEnabled, videoSrc]);
+
   if (videoEnabled && videoSrc) {
     return (
       <video
+        ref={videoRef}
         key={videoSrc}
         className="avm-app-backdrop avm-app-backdrop--video"
         aria-hidden="true"
         src={videoSrc}
-        autoPlay
+        autoPlay={!shouldPauseVideo}
         loop
         muted
         playsInline

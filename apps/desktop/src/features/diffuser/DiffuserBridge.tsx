@@ -43,9 +43,12 @@ export function DiffuserBridge() {
       }
     };
     void tick();
+    const onLocaleChanged = () => void tick();
+    window.addEventListener("avm-locale-changed", onLocaleChanged);
     const id = window.setInterval(() => void tick(), 10000);
     return () => {
       stopped = true;
+      window.removeEventListener("avm-locale-changed", onLocaleChanged);
       window.clearInterval(id);
     };
   }, []);

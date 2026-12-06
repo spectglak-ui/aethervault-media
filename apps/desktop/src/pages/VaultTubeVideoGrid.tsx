@@ -1,5 +1,6 @@
 import { ListPlus, Play } from "lucide-react";
 import { videoThumb, type VaultTubeVideo } from "../features/vaulttube/api";
+import { useI18n } from "../i18n";
 
 export function formatDuration(seconds: number | null): string {
   if (seconds === null || seconds <= 0) return "";
@@ -19,6 +20,7 @@ export function VaultTubeVideoGrid({
   onPlay: (video: VaultTubeVideo) => void;
   onAddToPlaylist?: (video: VaultTubeVideo) => void;
 }) {
+  const { t, dateLocale } = useI18n();
   return (
     <div
       style={{
@@ -76,7 +78,7 @@ export function VaultTubeVideoGrid({
             {onAddToPlaylist && (
               <button
                 className="avm-vt-card__add"
-                title="Ajouter à une playlist"
+                title={t("aetherfy.vaultTube.addToPlaylistTitle")}
                 onClick={(e) => {
                   e.stopPropagation();
                   onAddToPlaylist(video);
@@ -132,7 +134,7 @@ export function VaultTubeVideoGrid({
             </div>
             {video.published_at !== null && (
               <div style={{ fontSize: 11, color: "var(--color-text-muted, #9a9aa3)", marginTop: 5 }}>
-                {new Date(video.published_at * 1000).toLocaleDateString()}
+                {new Date(video.published_at * 1000).toLocaleDateString(dateLocale)}
               </div>
             )}
           </div>

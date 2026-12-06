@@ -7,6 +7,7 @@ import { libraryApi } from "../features/library/api";
 import { privacyApi } from "../features/privacy/api";
 import { privateImageApi } from "../features/privateImage/api";
 import { PrivateThumbnailImage } from "../features/privateImage/PrivateThumbnailImage";
+import { translate, useI18n } from "../i18n";
 import "./privateGallery.css";
 import "./private-modern.css";
 
@@ -16,9 +17,13 @@ function describeSummary(summary: {
   removed: number;
   failed: number;
 }): string {
-  const base = `${summary.added} ajouté(s), ${summary.updated} mis à jour, ${summary.removed} retiré(s).`;
+  const base = translate("privateReading.vault.summaryBase", {
+    added: summary.added,
+    updated: summary.updated,
+    removed: summary.removed,
+  });
   return summary.failed > 0
-    ? `${base} ${summary.failed} fichier(s) ignoré(s) (erreur de lecture).`
+    ? translate("privateReading.vault.summaryFailed", { base, failed: summary.failed })
     : base;
 }
 
@@ -34,6 +39,7 @@ interface AlbumCard {
 }
 
 export function PrivateImageLibraryPage() {
+  const { t } = useI18n();
   const { id } = useParams<{ id: string }>();
   const privateLibraryId = Number(id);
   const navigate = useNavigate();
@@ -52,7 +58,7 @@ export function PrivateImageLibraryPage() {
       ]);
       const library = libraries.find((c) => c.id === privateLibraryId) ?? null;
       if (!library) {
-        setError("Bibliothèque privée introuvable.");
+        setError(t("privateReading.vault.libNotFound"));
         setLibraryName(null);
         return;
       }
@@ -66,9 +72,9 @@ export function PrivateImageLibraryPage() {
       setAlbums(withCounts);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Chargement impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.loadErr"));
     }
-  }, [privateLibraryId]);
+  }, [privateLibraryId, t]);
 
   useEffect(() => {
     void refresh();
@@ -85,7 +91,7 @@ export function PrivateImageLibraryPage() {
       setScanGeneration((g) => g + 1);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Impossible d'ajouter ce dossier.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.addFolderErr"));
     } finally {
       setBusy(false);
     }
@@ -99,7 +105,7 @@ export function PrivateImageLibraryPage() {
       await privateImageApi.removeFolder(folderId);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Suppression de l'album impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.removeAlbumErr"));
     } finally {
       setBusy(false);
     }
@@ -108,7 +114,7 @@ export function PrivateImageLibraryPage() {
   // ← AJOUT : renommer un album (dossier sur disque + base)
   const handleRenameFolder = async (event: MouseEvent, folder: PrivateImageFolder) => {
     event.stopPropagation();
-    const next = window.prompt("Nouveau nom de l'album", folderDisplayName(folder.path));
+    const next = window.prompt(t("privateReading.vault.newAlbumNamePrompt"), folderDisplayName(folder.path));
     if (!next || next.trim() === folderDisplayName(folder.path)) return;
     setBusy(true);
     setError(null);
@@ -117,7 +123,7 @@ export function PrivateImageLibraryPage() {
       setScanGeneration((g) => g + 1);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Renommage impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.renameErr"));
     } finally {
       setBusy(false);
     }
@@ -132,7 +138,7 @@ export function PrivateImageLibraryPage() {
       setScanGeneration((g) => g + 1);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Scan impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.scanErr"));
     } finally {
       setBusy(false);
     }
@@ -140,42 +146,38 @@ export function PrivateImageLibraryPage() {
 
   const handleDeleteLibrary = async () => {
     if (!libraryName) return;
-    if (
-      !window.confirm(
-        `Supprimer la bibliothèque privée « ${libraryName} » ? Les fichiers présents sur le disque ne seront jamais supprimés.`
-      )
-    ) {
+    if (!window.confirm(t("privateReading.vault.deleteLibConfirm", { name: libraryName }))) {
       return;
     }
     try {
       await privacyApi.removeLibrary(privateLibraryId);
       navigate("/private");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Suppression impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.deleteErr"));
     }
   };
 
   if (libraryName === null && !error) {
-    return <p>Chargement…</p>;
+    return <p>{t("privateReading.vault.loading")}</p>;
   }
 
   return (
     <div className="pvg-sub">
       <nav className="pvg-crumb">
         <Link to="/private">
-          <ArrowLeft size={15} /> Privé
+          <ArrowLeft size={15} /> {t("privateReading.vault.gateTitle")}
         </Link>
         <span> / </span>
-        <span>{libraryName ?? "Images"}</span>
+        <span>{libraryName ?? t("privateReading.vault.navPhotos")}</span>
       </nav>
       <div className="pvg-sub__head">
         <div>
-          <h1 className="pvg-header__title">{libraryName ?? "Bibliothèque introuvable"}</h1>
-          <div className="pvg-header__sub">{albums.length} album(s) • catalogue chiffré</div>
+          <h1 className="pvg-header__title">{libraryName ?? t("privateReading.vault.libNotFoundTitle")}</h1>
+          <div className="pvg-header__sub">{t("privateReading.vault.imageHeaderSub", { count: albums.length })}</div>
         </div>
         <div className="pvg-sub__actions">
           <button type="button" className="pvg-btn-soft" onClick={handleAddFolder} disabled={busy}>
-            <FolderPlus size={15} /> Ajouter un album
+            <FolderPlus size={15} /> {t("privateReading.vault.addAlbumBtn")}
           </button>
           <button
             type="button"
@@ -183,7 +185,7 @@ export function PrivateImageLibraryPage() {
             onClick={handleScan}
             disabled={busy || albums.length === 0}
           >
-            <RefreshCw size={15} /> {busy ? "Analyse…" : "Scanner"}
+            <RefreshCw size={15} /> {busy ? t("privateReading.vault.scanningBtn") : t("privateReading.vault.scanBtn")}
           </button>
           <button
             type="button"
@@ -191,7 +193,7 @@ export function PrivateImageLibraryPage() {
             onClick={handleDeleteLibrary}
             style={{ color: "#fb7185" }}
           >
-            <Trash2 size={15} /> Supprimer
+            <Trash2 size={15} /> {t("privateReading.vault.deleteBtn")}
           </button>
         </div>
       </div>
@@ -200,8 +202,8 @@ export function PrivateImageLibraryPage() {
       {albums.length === 0 ? (
         <EmptyState
           icon={<Images size={32} />}
-          title="Aucun album"
-          description="Ajoutez un dossier de votre disque pour qu'AetherVault Media y recherche des photos."
+          title={t("privateReading.vault.noAlbumTitle")}
+          description={t("privateReading.vault.noAlbumDesc")}
         />
       ) : (
         <div className="pvg-grid" key={scanGeneration}>
@@ -225,20 +227,20 @@ export function PrivateImageLibraryPage() {
                 </div>
                 <div className="pvg-card__meta">
                   <span className="pvg-card__title">{folderDisplayName(folder.path)}</span>
-                  <span className="pvg-card__sub">Album • {count} photo(s)</span>
+                  <span className="pvg-card__sub">{t("privateReading.vault.albumPhotoCount", { count })}</span>
                 </div>
               </button>
               <div className="pvg-card__footer">
                 <span className="pvg-card__sub">{folder.path}</span>
                 {/* ← AJOUT : boutons Renommer + Retirer */}
                 <IconButton
-                  label="Renommer cet album"
+                  label={t("privateReading.vault.renameAlbumLabel")}
                   onClick={(event) => handleRenameFolder(event, folder)}
                 >
                   <Pencil size={14} />
                 </IconButton>
                 <IconButton
-                  label="Retirer cet album"
+                  label={t("privateReading.vault.removeAlbumLabel")}
                   onClick={(event) => handleRemoveFolder(event, folder.id)}
                 >
                   <Trash2 size={14} />

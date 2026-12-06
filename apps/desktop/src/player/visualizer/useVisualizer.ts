@@ -72,7 +72,6 @@ export function useVisualizer(canvasRef: React.RefObject<HTMLCanvasElement | nul
   useEffect(() => {
     let unlisten: UnlistenFn | null = null;
     listen<SpectrumFrame>("visualizer-frame", (event) => {
-      console.log("[visualizer] frame reçue :", event.payload.bass.toFixed(2));
       vizRef.current?.setFrame(event.payload);
     }).then((fn) => {
       unlisten = fn;

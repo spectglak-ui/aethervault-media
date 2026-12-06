@@ -9,6 +9,7 @@ import { privateImageApi } from "../features/privateImage/api";
 import { PrivateThumbnailImage } from "../features/privateImage/PrivateThumbnailImage";
 import { ImageViewer } from "../features/privateImage/ImageViewer";
 import { useImageViewer } from "../features/privateImage/useImageViewer";
+import { useI18n } from "../i18n";
 import "./pages.css";
 
 function folderDisplayName(path: string): string {
@@ -18,6 +19,7 @@ function folderDisplayName(path: string): string {
 }
 
 export function PrivateAlbumPage() {
+  const { t } = useI18n();
   const { libraryId, folderId } = useParams<{ libraryId: string; folderId: string }>();
   const privateLibraryId = Number(libraryId);
   const privateFolderId = Number(folderId);
@@ -35,7 +37,7 @@ export function PrivateAlbumPage() {
       ]);
       const found = folders.find((candidate) => candidate.id === privateFolderId) ?? null;
       if (!found) {
-        setError("Album introuvable.");
+        setError(t("privateReading.vault.albumNotFound"));
         setFolder(null);
         return;
       }
@@ -43,9 +45,9 @@ export function PrivateAlbumPage() {
       setFiles(fileList);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Chargement impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.loadErr"));
     }
-  }, [privateLibraryId, privateFolderId]);
+  }, [privateLibraryId, privateFolderId, t]);
 
   useEffect(() => {
     refresh();
@@ -57,7 +59,7 @@ export function PrivateAlbumPage() {
       await privateImageApi.setAlbumCover(privateFolderId, fileId);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Impossible de changer la couverture.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.setCoverErr"));
     }
   };
 
@@ -66,43 +68,39 @@ export function PrivateAlbumPage() {
       await privateImageApi.setAlbumCover(privateFolderId, null);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Impossible de réinitialiser la couverture.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.resetCoverErr"));
     }
   };
 
   // ← AJOUT : renommer l'album depuis la vue détaillée
   const handleRename = async () => {
     if (!folder) return;
-    const next = window.prompt("Nouveau nom de l'album", folderDisplayName(folder.path));
+    const next = window.prompt(t("privateReading.vault.newAlbumNamePrompt"), folderDisplayName(folder.path));
     if (!next || next.trim() === folderDisplayName(folder.path)) return;
     try {
       await privateImageApi.renameFolder(folder.id, next.trim());
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Renommage impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.renameErr"));
     }
   };
 
   // ← AJOUT : supprimer l'album depuis la vue détaillée
   const handleDelete = async () => {
     if (!folder) return;
-    if (
-      !window.confirm(
-        `Retirer l'album « ${folderDisplayName(folder.path)} » du coffre ? Les photos resteront sur le disque.`
-      )
-    ) {
+    if (!window.confirm(t("privateReading.vault.deleteAlbumConfirm", { name: folderDisplayName(folder.path) }))) {
       return;
     }
     try {
       await privateImageApi.removeFolder(folder.id);
       navigate(`/private/images/${privateLibraryId}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Suppression impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.deleteErr"));
     }
   };
 
   if (folder === null && !error) {
-    return <p>Chargement…</p>;
+    return <p>{t("privateReading.vault.loading")}</p>;
   }
 
   const availableFiles = files.filter((file) => file.is_available);
@@ -112,23 +110,27 @@ export function PrivateAlbumPage() {
       <ModernPageHeader
         icon={<ImagePlaceholder size={26} />}
         tint="148, 163, 184"
-        kicker="Album privé"
-        title={folder ? folderDisplayName(folder.path) : "Album introuvable"}
-        description={folder ? `${files.length} photo(s) — ${folder.path}` : undefined}
+        kicker={t("privateReading.vault.albumKicker")}
+        title={folder ? folderDisplayName(folder.path) : t("privateReading.vault.albumNotFound")}
+        description={
+          folder
+            ? t("privateReading.vault.albumSub", { count: files.length, path: folder.path })
+            : undefined
+        }
         actions={
           folder ? (
             <div style={{ display: "flex", gap: 8 }}>
               {folder.cover_file_id && (
-                <IconButton label="Réinitialiser la couverture de l'album" onClick={handleResetCover}>
+                <IconButton label={t("privateReading.vault.albumResetCoverLabel")} onClick={handleResetCover}>
                   <RotateCcw size={16} />
                 </IconButton>
               )}
               {/* ← AJOUT : Renommer l'album */}
-              <IconButton label="Renommer l'album" onClick={handleRename}>
+              <IconButton label={t("privateReading.vault.albumRenameLabel")} onClick={handleRename}>
                 <Pencil size={16} />
               </IconButton>
               {/* ← AJOUT : Supprimer l'album */}
-              <IconButton label="Supprimer l'album" onClick={handleDelete}>
+              <IconButton label={t("privateReading.vault.albumDeleteLabel")} onClick={handleDelete}>
                 <Trash2 size={16} />
               </IconButton>
             </div>
@@ -139,8 +141,8 @@ export function PrivateAlbumPage() {
       {files.length === 0 ? (
         <EmptyState
           icon={<ImagePlaceholder size={32} />}
-          title="Aucune photo détectée pour l'instant"
-          description="Lancez un scan depuis la liste des albums si vous venez d'ajouter des fichiers dans ce dossier."
+          title={t("privateReading.vault.albumNoPhotoTitle")}
+          description={t("privateReading.vault.albumNoPhotoDesc")}
         />
       ) : (
         <div className="avm-photo-grid">
@@ -165,9 +167,15 @@ export function PrivateAlbumPage() {
                     className="avm-photo-card__thumb"
                   />
                 </button>
-                {!file.is_available && <span className="avm-badge avm-badge--warning">Indisponible</span>}
+                {!file.is_available && (
+                  <span className="avm-badge avm-badge--warning">{t("privateReading.vault.unavailable")}</span>
+                )}
                 <IconButton
-                  label={isCover ? "Couverture actuelle de l'album" : "Définir comme couverture de l'album"}
+                  label={
+                    isCover
+                      ? t("privateReading.vault.albumCurrentCoverLabel")
+                      : t("privateReading.vault.setCoverLabel")
+                  }
                   onClick={(event: React.MouseEvent) => handleSetCover(event, file.id)}
                   className={`avm-photo-card__cover-toggle${isCover ? " avm-photo-card__cover-toggle--active" : ""}`}
                 >

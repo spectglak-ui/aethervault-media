@@ -3,6 +3,7 @@ import { Play, Pause, Volume2, VolumeX } from "lucide-react";
 import { IconButton, Slider } from "@aethervault/ui-kit";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { formatTime } from "../formatTime";
+import { useI18n } from "../../i18n";
 import "./experimentalVideoPlayer.css";
 
 interface ExperimentalVideoPlayerProps {
@@ -17,12 +18,12 @@ interface ExperimentalVideoPlayerProps {
  * précisément ce que la Phase 2 (remuxage à la volée) devra résoudre. Les
  * codes 1-3 indiqueraient au contraire un vrai problème.
  */
-const MEDIA_ERROR_MESSAGES: Record<number, string> = {
-  1: "Chargement interrompu (MEDIA_ERR_ABORTED).",
-  2: "Erreur réseau pendant le chargement (MEDIA_ERR_NETWORK).",
-  3: "Décodage impossible — fichier corrompu, ou codec partiellement pris en charge (MEDIA_ERR_DECODE).",
-  4: "Conteneur/codec non pris en charge nativement par le lecteur du navigateur (MEDIA_ERR_SRC_NOT_SUPPORTED). C'est attendu pour un fichier qui nécessiterait un remuxage — voir la Phase 2 du plan de migration, pas encore implémentée.",
-};
+const MEDIA_ERROR_KEYS = {
+  1: "socialTv.playerExtra.expMediaErr1",
+  2: "socialTv.playerExtra.expMediaErr2",
+  3: "socialTv.playerExtra.expMediaErr3",
+  4: "socialTv.playerExtra.expMediaErr4",
+} as const;
 
 /**
  * Lecteur `<video>` natif, entièrement séparé de `PlayerContext`/
@@ -47,6 +48,7 @@ const MEDIA_ERROR_MESSAGES: Record<number, string> = {
  * continue qu'un curseur, sans avoir besoin de notre propre correctif.
  */
 export function ExperimentalVideoPlayer({ filePath }: ExperimentalVideoPlayerProps) {
+  const { t } = useI18n();
   const videoRef = useRef<HTMLVideoElement>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [position, setPosition] = useState(0);
@@ -91,10 +93,13 @@ export function ExperimentalVideoPlayer({ filePath }: ExperimentalVideoPlayerPro
   const handleError = () => {
     const video = videoRef.current;
     const code = video?.error?.code;
+    const key = code !== undefined ? MEDIA_ERROR_KEYS[code as keyof typeof MEDIA_ERROR_KEYS] : undefined;
     setError(
       code !== undefined
-        ? MEDIA_ERROR_MESSAGES[code] ?? `Erreur de lecture inconnue (code ${code}).`
-        : "Erreur de lecture inconnue."
+        ? key
+          ? t(key)
+          : t("socialTv.playerExtra.expUnknownErrCode", { code })
+        : t("socialTv.playerExtra.expUnknownErr")
     );
   };
 
@@ -124,7 +129,10 @@ export function ExperimentalVideoPlayer({ filePath }: ExperimentalVideoPlayerPro
       )}
 
       <div className="avm-experimental-player__controls">
-        <IconButton label={isPlaying ? "Pause" : "Lecture"} onClick={togglePlay}>
+        <IconButton
+          label={isPlaying ? t("socialTv.playerExtra.pauseTitle") : t("socialTv.playerExtra.playTitle")}
+          onClick={togglePlay}
+        >
           {isPlaying ? <Pause size={16} /> : <Play size={16} />}
         </IconButton>
 
@@ -139,14 +147,14 @@ export function ExperimentalVideoPlayer({ filePath }: ExperimentalVideoPlayerPro
               setPosition(value);
               if (videoRef.current) videoRef.current.currentTime = value;
             }}
-            ariaLabel="Progression"
+            ariaLabel={t("socialTv.playerExtra.expProgressAria")}
           />
         </div>
 
         <span className="avm-experimental-player__time">{formatTime(duration)}</span>
 
         <IconButton
-          label={muted ? "Réactiver le son" : "Couper le son"}
+          label={muted ? t("socialTv.playerExtra.unmute") : t("socialTv.playerExtra.mute")}
           onClick={() => {
             const next = !muted;
             setMuted(next);
@@ -165,7 +173,7 @@ export function ExperimentalVideoPlayer({ filePath }: ExperimentalVideoPlayerPro
               setVolume(value);
               if (videoRef.current) videoRef.current.volume = value;
             }}
-            ariaLabel="Volume"
+            ariaLabel={t("socialTv.playerExtra.expVolumeAria")}
           />
         </div>
       </div>

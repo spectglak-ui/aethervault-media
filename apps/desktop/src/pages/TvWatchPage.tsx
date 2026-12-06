@@ -7,8 +7,10 @@ import { tvApi, type TvChannel } from "../features/tv/api";
 import { usePlayer } from "../player/PlayerContext";
 import { PlayerSurface } from "../player/PlayerSurface";
 import { playerApi } from "../features/player/api";
+import { useI18n } from "../i18n";
 
 export function TvWatchPage() {
+  const { t } = useI18n();
   const { id } = useParams<{ id: string }>();
   const channelId = Number(id);
   const navigate = useNavigate();
@@ -78,7 +80,7 @@ export function TvWatchPage() {
   };
 
   if (!channel) {
-    return <div className="afy-loader">Chargement de la chaîne…</div>;
+    return <div className="afy-loader">{t("socialTv.tv.loadingChannel")}</div>;
   }
 
   return (
@@ -101,11 +103,11 @@ export function TvWatchPage() {
               navigate("/tv");
             }}
           >
-            <ArrowLeft size={14} /> Chaînes
+            <ArrowLeft size={14} /> {t("socialTv.tv.channelsBackBtn")}
           </button>
           <div style={{ fontSize: 18, fontWeight: 800, color: "#eaf3f4" }}>{channel.name}</div>
           <span className="afy-card__live-dot" style={{ position: "static" }}>
-            EN DIRECT
+            {t("socialTv.tv.liveBadge")}
           </span>
         </div>
         <div className="afy-player-wrap" ref={wrapRef}>
@@ -127,11 +129,11 @@ export function TvWatchPage() {
               }}
             >
               <div>
-                <div style={{ fontWeight: 700, marginBottom: 6 }}>Flux indisponible</div>
+                <div style={{ fontWeight: 700, marginBottom: 6 }}>
+                  {t("socialTv.tv.streamUnavailable")}
+                </div>
                 <div style={{ color: "#93a8af" }}>
-                  Cette chaîne ne répond pas (les listes IPTV publiques contiennent
-                  des flux morts). Zappez vers une autre chaîne via la colonne
-                  « Zapping ».
+                  {t("socialTv.tv.streamUnavailableDesc")}
                 </div>
               </div>
             </div>
@@ -142,19 +144,19 @@ export function TvWatchPage() {
                 type="button"
                 className="afy-controls__btn"
                 onClick={togglePlay}
-                title={isPlaying ? "Pause" : "Lecture"}
+                title={isPlaying ? t("socialTv.playerExtra.pauseTitle") : t("socialTv.playerExtra.playTitle")}
               >
                 {isPlaying ? <Pause size={18} /> : <Play size={18} />}
               </button>
               <span className="afy-controls__time">
-                <Radio size={14} style={{ verticalAlign: "text-bottom" }} /> direct
+                <Radio size={14} style={{ verticalAlign: "text-bottom" }} /> {t("socialTv.tv.liveLabel")}
               </span>
               <span style={{ flex: 1 }} />
               <button
                 type="button"
                 className="afy-controls__btn"
                 onClick={toggleMuted}
-                title={muted ? "Réactiver le son" : "Couper le son"}
+                title={muted ? t("socialTv.playerExtra.unmute") : t("socialTv.playerExtra.mute")}
               >
                 {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
               </button>
@@ -171,7 +173,7 @@ export function TvWatchPage() {
                 type="button"
                 className="afy-controls__btn"
                 onClick={toggleLocalFs}
-                title="Plein écran"
+                title={t("socialTv.tv.fullscreenTitle")}
               >
                 {localFs ? <Minimize size={16} /> : <Maximize size={16} />}
               </button>
@@ -183,8 +185,10 @@ export function TvWatchPage() {
         <div className="afy-playlist">
           <div className="afy-playlist__head">
             <div>
-              <div className="afy-playlist__title">Zapping</div>
-              <div className="afy-playlist__sub">{channels.length} chaîne(s)</div>
+              <div className="afy-playlist__title">{t("socialTv.tv.zappingTitle")}</div>
+              <div className="afy-playlist__sub">
+                {t("socialTv.tv.channelCount", { count: channels.length })}
+              </div>
             </div>
           </div>
           <div className="afy-playlist__list">
@@ -210,8 +214,8 @@ export function TvWatchPage() {
                   <div className="afy-playlist-item__info">
                     <div className="afy-playlist-item__title">{c.name}</div>
                     <div className="afy-playlist-item__channel">
-                      {c.group_name ?? "Sans catégorie"}
-                      {isActive && " • à l'antenne"}
+                      {c.group_name ?? t("socialTv.tv.uncategorized")}
+                      {isActive && ` ${t("socialTv.tv.onAirSuffix")}`}
                     </div>
                   </div>
                 </button>

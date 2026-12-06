@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { loadYouTubeApi } from "./youtubeApi";
+import { usePlayer } from "../../player/PlayerContext";
 import "./hero-trailer.css";
 
 interface HeroTrailerProps {
@@ -17,10 +18,14 @@ interface HeroTrailerProps {
  * se met en pause quand le Héro sort de l'écran ou que la fenêtre est masquée.
  */
 export function HeroTrailer({ keys, muted, onPlaying }: HeroTrailerProps) {
+  const { isPlaying, immersiveOpen } = usePlayer();
   const hostRef = useRef<HTMLDivElement>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const playerRef = useRef<any>(null);
   const mutedRef = useRef(muted);
+  const visibleRef = useRef(true);
+  const playbackBusyRef = useRef(isPlaying || immersiveOpen);
+  playbackBusyRef.current = isPlaying || immersiveOpen;
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
   const key = keys[index];
@@ -64,7 +69,11 @@ export function HeroTrailer({ keys, muted, onPlaying }: HeroTrailerProps) {
             }
             if (mutedRef.current) event.target.mute();
             else event.target.unMute();
-            event.target.playVideo();
+            if (visibleRef.current && !document.hidden && !playbackBusyRef.current) {
+              event.target.playVideo();
+            } else {
+              event.target.pauseVideo();
+            }
           },
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           onStateChange: (event: any) => {
@@ -102,35 +111,38 @@ export function HeroTrailer({ keys, muted, onPlaying }: HeroTrailerProps) {
     }
   }, [muted]);
 
-  // Économie de ressources : pause hors de l'écran / fenêtre masquée.
+  // Économie de ressources : pause hors de l'écran, fenêtre masquée ou lecteur actif.
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    let visible = true;
     const sync = () => {
       const player = playerRef.current;
       if (!player) return;
       try {
-        if (visible && !document.hidden) player.playVideo();
-        else player.pauseVideo();
+        if (visibleRef.current && !document.hidden && !playbackBusyRef.current) {
+          player.playVideo();
+        } else {
+          player.pauseVideo();
+        }
       } catch {
         // best-effort
       }
     };
     const observer = new IntersectionObserver(
       (entries) => {
-        visible = entries.some((entry) => entry.isIntersecting);
+        visibleRef.current = entries.some((entry) => entry.isIntersecting);
         sync();
       },
       { threshold: 0.2 }
     );
     observer.observe(host);
     document.addEventListener("visibilitychange", sync);
+    sync();
     return () => {
       observer.disconnect();
       document.removeEventListener("visibilitychange", sync);
     };
-  }, []);
+  }, [isPlaying, immersiveOpen]);
 
   return (
     <div

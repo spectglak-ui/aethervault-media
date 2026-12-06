@@ -3,6 +3,7 @@ import { UserPlus } from "lucide-react";
 import { Avatar, Button, Modal } from "@aethervault/ui-kit";
 import type { Profile } from "@aethervault/shared-types";
 import { friendsApi } from "./api";
+import { useI18n } from "../../i18n";
 
 interface AddFriendModalProps {
   open: boolean;
@@ -26,6 +27,7 @@ export function AddFriendModal({
   allProfiles,
   onAdded,
 }: AddFriendModalProps) {
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -53,24 +55,22 @@ export function AddFriendModal({
       await friendsApi.add(profileId);
       onAdded();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Ajout impossible.");
+      setError(err instanceof Error ? err.message : t("socialTv.friends.addErr"));
     } finally {
       setAdding(null);
     }
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Ajouter un ami">
+    <Modal open={open} onClose={onClose} title={t("socialTv.friends.addTitle")}>
       <p style={{ marginTop: 0 }}>
-        Recherchez un profil existant sur cette machine pour l'ajouter à votre
-        liste d'amis. Vous pourrez voir ce qu'il regarde (s'il partage son
-        activité) et lui partager des médias facilement.
+        {t("socialTv.friends.addDesc")}
       </p>
       <input
         type="text"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder="Rechercher un profil par nom…"
+        placeholder={t("socialTv.friends.searchPlaceholder")}
         autoFocus
         style={{
           width: "100%",
@@ -103,8 +103,8 @@ export function AddFriendModal({
             }}
           >
             {query.trim()
-              ? "Aucun profil ne correspond."
-              : "Tous les profils sont déjà dans votre liste d'amis."}
+              ? t("socialTv.friends.noMatch")
+              : t("socialTv.friends.allFriendsAlready")}
           </p>
         )}
         {availableProfiles.map((p) => (
@@ -142,7 +142,7 @@ export function AddFriendModal({
                   color: "var(--color-text-muted, #9a9aa3)",
                 }}
               >
-                Profil #{p.id}
+                {t("socialTv.friends.profileNum", { id: p.id })}
               </div>
             </div>
             <UserPlus
@@ -160,7 +160,7 @@ export function AddFriendModal({
       )}
       <div className="avm-form-actions">
         <Button variant="ghost" onClick={onClose}>
-          Fermer
+          {t("socialTv.friends.close")}
         </Button>
       </div>
     </Modal>

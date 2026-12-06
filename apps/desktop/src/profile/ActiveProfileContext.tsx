@@ -9,6 +9,7 @@ import {
 } from "react";
 import type { Profile } from "@aethervault/shared-types";
 import { profileApi } from "../features/profile/api";
+import { setAfyLibraryProfile } from "../features/aetherfy/afyLibrary";
 
 /**
  * Miroir côté frontend de l'autorité côté Rust (`AppState::active_profile_id`,
@@ -35,6 +36,7 @@ export function ActiveProfileProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     const [active, list] = await Promise.all([profileApi.getActive(), profileApi.list()]);
+    setAfyLibraryProfile(active?.id ?? null);
     setActiveProfile(active);
     setProfiles(list);
   }, []);
@@ -45,6 +47,7 @@ export function ActiveProfileProvider({ children }: { children: ReactNode }) {
 
   const switchTo = useCallback(async (profileId: number) => {
     const profile = await profileApi.switchActive(profileId);
+    setAfyLibraryProfile(profile?.id ?? null);
     setActiveProfile(profile);
   }, []);
 

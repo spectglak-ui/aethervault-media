@@ -4,6 +4,7 @@ import { usePlayer } from "./PlayerContext";
 import { PlayerSurface } from "./PlayerSurface";
 import { PlayerControls } from "./PlayerControls";
 import { windowApi } from "../features/window/api";
+import { useI18n } from "../i18n";
 import "../layout/layout.css";
 import "./detachedPlayerWindow.css";
 
@@ -21,6 +22,7 @@ import "./detachedPlayerWindow.css";
  * reste muet (observé en test réel).
  */
 export function DetachedPlayerWindow() {
+  const { t } = useI18n();
   const { currentMedia } = usePlayer();
   const [active, setActive] = useState(false);
 
@@ -45,7 +47,7 @@ export function DetachedPlayerWindow() {
           </span>
         </div>
         <div className="avm-detached-player__empty">
-          {active ? "Aucune lecture en cours." : "Lecteur détaché inactif."}
+          {active ? t("socialTv.playerExtra.detachedEmptyActive") : t("socialTv.playerExtra.detachedEmptyIdle")}
         </div>
       </div>
     );

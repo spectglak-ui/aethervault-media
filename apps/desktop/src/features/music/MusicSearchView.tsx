@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ListMusic, Play } from "lucide-react";
-import { usePlayer } from "../../player/PlayerContext";
+import { usePlayerCore } from "../../player/PlayerContext";
 import { vaultTubeApi, type SearchResult } from "../vaulttube/api";
 import { AlbumCard } from "./AlbumCard";
 import { TrackRow } from "./TrackRow";
@@ -14,17 +14,27 @@ import {
   type MusicTrack,
 } from "./api";
 import { usePlayTrack } from "./usePlayTrack";
+import { useI18n } from "../../i18n";
 import "./music.css";
 
 export type SearchTab = "all" | "tracks" | "playlists" | "albums" | "artists" | "audiobooks";
 
-const TABS: { tab: SearchTab; label: string }[] = [
-  { tab: "all", label: "Tout" },
-  { tab: "tracks", label: "Titres" },
-  { tab: "playlists", label: "Playlists" },
-  { tab: "albums", label: "Albums" },
-  { tab: "artists", label: "Artistes" },
-  { tab: "audiobooks", label: "Livres audio" },
+const TABS: {
+  tab: SearchTab;
+  labelKey:
+    | "aetherfy.music.tabs.all"
+    | "aetherfy.music.tabs.tracks"
+    | "aetherfy.music.tabs.playlists"
+    | "aetherfy.music.tabs.albums"
+    | "aetherfy.music.tabs.artists"
+    | "aetherfy.music.tabs.audiobooks";
+}[] = [
+  { tab: "all", labelKey: "aetherfy.music.tabs.all" },
+  { tab: "tracks", labelKey: "aetherfy.music.tabs.tracks" },
+  { tab: "playlists", labelKey: "aetherfy.music.tabs.playlists" },
+  { tab: "albums", labelKey: "aetherfy.music.tabs.albums" },
+  { tab: "artists", labelKey: "aetherfy.music.tabs.artists" },
+  { tab: "audiobooks", labelKey: "aetherfy.music.tabs.audiobooks" },
 ];
 
 /** Données chargées pour une recherche, par catégorie. */
@@ -89,6 +99,27 @@ interface MusicSearchViewProps {
   followedPlaylistIds?: ReadonlySet<string>;
 }
 
+const SEARCH_CACHE_LIMIT = 15;
+const searchCache = new Map<string, Store>();
+
+function getCachedStore(query: string): Store | undefined {
+  const hit = searchCache.get(query);
+  if (!hit) return undefined;
+  // Rafraîchit l'ordre LRU
+  searchCache.delete(query);
+  searchCache.set(query, hit);
+  return hit;
+}
+
+function putCachedStore(query: string, store: Store) {
+  if (!query) return;
+  if (searchCache.size >= SEARCH_CACHE_LIMIT && !searchCache.has(query)) {
+    const oldest = searchCache.keys().next().value;
+    if (oldest !== undefined) searchCache.delete(oldest);
+  }
+  searchCache.set(query, store);
+}
+
 /**
  * Résultats de recherche d'AetherFy Musique, classés comme sur une application
  * de streaming : Tout, Titres, Playlists, Albums, Artistes, Livres audio.
@@ -96,12 +127,17 @@ interface MusicSearchViewProps {
  * livres audio et vidéos de YouTube.
  */
 export function MusicSearchView({ query, onFollow, followedPlaylistIds }: MusicSearchViewProps) {
+  const { t } = useI18n();
   const navigate = useNavigate();
-  const { playQueue } = usePlayer();
+  const { playQueue } = usePlayerCore();
   const { play: playTrack, busyId, error: playError } = usePlayTrack();
   const [tab, setTab] = useState<SearchTab>("all");
-  const q = useDebounced(query.trim(), 600);
-  const [state, setState] = useState<{ q: string; data: Store }>({ q: "", data: {} });
+  const q = useDebounced(query.trim(), 320);
+  const [state, setState] = useState<{ q: string; data: Store }>(() => {
+    const initial = query.trim();
+    const cached = initial ? getCachedStore(initial) : undefined;
+    return cached ? { q: initial, data: cached } : { q: "", data: {} };
+  });
   const stateRef = useRef(state);
   stateRef.current = state;
   const inflight = useRef(new Set<string>());
@@ -110,15 +146,30 @@ export function MusicSearchView({ query, onFollow, followedPlaylistIds }: MusicS
 
   const record = (forQuery: string, key: Key, value: Loadable<StoreData[Key]>, init: boolean) =>
     setState((prev) => {
-      if (prev.q === forQuery) return { q: forQuery, data: { ...prev.data, [key]: value } };
+      if (prev.q === forQuery) {
+        const nextStore = { ...prev.data, [key]: value };
+        if (value.status === "ready") putCachedStore(forQuery, nextStore);
+        return { q: forQuery, data: nextStore };
+      }
       // Réponse d'une recherche déjà remplacée : ignorée.
-      return init ? { q: forQuery, data: { [key]: value } } : prev;
+      if (init) {
+        const nextStore = { [key]: value };
+        if (value.status === "ready") putCachedStore(forQuery, nextStore);
+        return { q: forQuery, data: nextStore };
+      }
+      return prev;
     });
 
   useEffect(() => {
     if (!q) return;
+    const cachedStore = getCachedStore(q);
+    if (cachedStore && stateRef.current.q !== q) {
+      setState({ q, data: cachedStore });
+    }
     for (const key of NEEDS[tab]) {
-      const known = stateRef.current.q === q ? stateRef.current.data[key] : undefined;
+      const known =
+        (stateRef.current.q === q ? stateRef.current.data[key] : undefined) ??
+        cachedStore?.[key];
       const id = `${q}|${key}`;
       if (known || inflight.current.has(id)) continue;
       inflight.current.add(id);
@@ -130,20 +181,34 @@ export function MusicSearchView({ query, onFollow, followedPlaylistIds }: MusicS
         },
         (e) => {
           inflight.current.delete(id);
-          record(q, key, { status: "error", data: [], error: errorMessage(e, "Recherche impossible.") }, false);
+          record(q, key, { status: "error", data: [], error: errorMessage(e, t("aetherfy.music.searchImpossible")) }, false);
         }
       );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q, tab]);
 
-  const data: Store = state.q === q ? state.data : {};
+  const data: Store = state.q === q ? state.data : (getCachedStore(q) ?? {});
   const get = <K extends Key>(key: K): StoreData[K] => (data[key]?.data ?? []) as StoreData[K];
   const isLoading = (key: Key) => data[key] === undefined || data[key]?.status === "loading";
-  const failure = (key: Key) => (data[key]?.status === "error" ? data[key]?.error ?? "Recherche impossible." : null);
+  const failure = (key: Key) => (data[key]?.status === "error" ? data[key]?.error ?? t("aetherfy.music.searchImpossible") : null);
 
   const playWeb = (r: SearchResult) =>
-    playQueue([{ id: 0, title: r.title, path: r.url, libraryId: -1, mode: "audio" }], 0);
+    playQueue(
+      [
+        {
+          id: 0,
+          title: r.title,
+          path: r.url,
+          libraryId: -1,
+          mode: "audio",
+          thumbnail: r.thumbnail_url ?? undefined,
+          youtubeId: r.source === "youtube" ? r.id : undefined,
+          channel: r.channel ?? undefined,
+        },
+      ],
+      0
+    );
 
   const follow = async (r: SearchResult) => {
     if (following) return;
@@ -158,7 +223,7 @@ export function MusicSearchView({ query, onFollow, followedPlaylistIds }: MusicS
   /** Message d'attente / d'échec / de vide, ou `null` quand il y a des résultats. */
   const note = (key: Key, emptyText: string): ReactNode => {
     if (get(key).length > 0) return null;
-    if (isLoading(key)) return <p className="avm-ms-note">Chargement…</p>;
+    if (isLoading(key)) return <p className="avm-ms-note">{t("aetherfy.music.loading")}</p>;
     return <p className="avm-ms-note">{failure(key) ?? emptyText}</p>;
   };
 
@@ -168,7 +233,7 @@ export function MusicSearchView({ query, onFollow, followedPlaylistIds }: MusicS
         <h2>{title}</h2>
         {more && (
           <button type="button" className="avm-ms-link" onClick={() => setTab(more)}>
-            Voir tout
+            {t("aetherfy.music.seeAll")}
           </button>
         )}
       </div>
@@ -176,16 +241,23 @@ export function MusicSearchView({ query, onFollow, followedPlaylistIds }: MusicS
     </section>
   );
 
-  const trackRows = (limit?: number) =>
-    note("tracks", "Aucun titre dans le catalogue.") ?? (
-      <div className="avm-music-tracks">
-        {get("tracks")
-          .slice(0, limit)
-          .map((t) => (
-            <TrackRow key={t.id} track={t} busy={busyId === t.id} onPlay={playTrack} />
+  const trackRows = (limit?: number) => {
+    const list = get("tracks");
+    return (
+      note("tracks", t("aetherfy.music.emptyTracks")) ?? (
+        <div className="avm-music-tracks">
+          {list.slice(0, limit).map((tr) => (
+            <TrackRow
+              key={tr.id}
+              track={tr}
+              busy={busyId === tr.id}
+              onPlay={(chosen) => void playTrack(chosen, list)}
+            />
           ))}
-      </div>
+        </div>
+      )
     );
+  };
 
   const webRows = (key: "videos" | "audiobooks", emptyText: string) =>
     note(key, emptyText) ?? (
@@ -221,7 +293,7 @@ export function MusicSearchView({ query, onFollow, followedPlaylistIds }: MusicS
     );
 
   const artistCards = (limit?: number) =>
-    note("artists", "Aucun artiste trouvé.") ?? (
+    note("artists", t("aetherfy.music.emptyArtists")) ?? (
       <div className="avm-ms-artists">
         {get("artists")
           .slice(0, limit)
@@ -232,7 +304,7 @@ export function MusicSearchView({ query, onFollow, followedPlaylistIds }: MusicS
               </span>
               <span className="avm-ms-artist__name">{a.name}</span>
               <span className="avm-ms-artist__sub">
-                {[a.kind === "Group" ? "Groupe" : a.kind === "Person" ? "Artiste" : "", a.country]
+                {[a.kind === "Group" ? t("aetherfy.music.group") : a.kind === "Person" ? t("aetherfy.music.person") : "", a.country]
                   .filter(Boolean)
                   .join(" · ")}
               </span>
@@ -242,7 +314,7 @@ export function MusicSearchView({ query, onFollow, followedPlaylistIds }: MusicS
     );
 
   const albumGrid = (limit?: number) =>
-    note("albums", "Aucun album trouvé.") ?? (
+    note("albums", t("aetherfy.music.emptyAlbums")) ?? (
       <div className="avm-music-grid">
         {get("albums")
           .slice(0, limit)
@@ -253,7 +325,7 @@ export function MusicSearchView({ query, onFollow, followedPlaylistIds }: MusicS
     );
 
   const playlistRows = (limit?: number) =>
-    note("playlists", "Aucune playlist trouvée.") ?? (
+    note("playlists", t("aetherfy.music.emptyPlaylists")) ?? (
       <div className="avm-music-tracks">
         {get("playlists")
           .slice(0, limit)
@@ -277,7 +349,7 @@ export function MusicSearchView({ query, onFollow, followedPlaylistIds }: MusicS
                 <span className="avm-music-track__main">
                   <span className="avm-music-track__title">{r.title}</span>
                   <span className="avm-music-track__sub">
-                    {[r.channel, r.video_count ? `${r.video_count} titres` : ""].filter(Boolean).join(" · ")}
+                    {[r.channel, r.video_count ? t("aetherfy.music.playlistTracks", { count: r.video_count }) : ""].filter(Boolean).join(" · ")}
                   </span>
                 </span>
                 <span className="avm-ms-web__actions" onClick={(e) => e.stopPropagation()}>
@@ -287,7 +359,7 @@ export function MusicSearchView({ query, onFollow, followedPlaylistIds }: MusicS
                     disabled={isFollowed || following === r.url}
                     onClick={() => void follow(r)}
                   >
-                    {isFollowed ? "Suivie" : following === r.url ? "Ajout…" : "Suivre"}
+                    {isFollowed ? t("aetherfy.music.followed") : following === r.url ? t("aetherfy.music.adding") : t("aetherfy.music.follow")}
                   </button>
                 </span>
               </div>
@@ -300,22 +372,22 @@ export function MusicSearchView({ query, onFollow, followedPlaylistIds }: MusicS
 
   return (
     <div className="avm-ms">
-      <div className="avm-ms-chips" role="tablist" aria-label="Type de résultats">
-        {TABS.map((t) => (
+      <div className="avm-ms-chips" role="tablist" aria-label={t("aetherfy.music.resultsTypeLabel")}>
+        {TABS.map((tb) => (
           <button
-            key={t.tab}
+            key={tb.tab}
             type="button"
             role="tab"
-            aria-selected={tab === t.tab}
-            className={`avm-music-tab${tab === t.tab ? " avm-music-tab--active" : ""}`}
-            onClick={() => setTab(t.tab)}
+            aria-selected={tab === tb.tab}
+            className={`avm-music-tab${tab === tb.tab ? " avm-music-tab--active" : ""}`}
+            onClick={() => setTab(tb.tab)}
           >
-            {t.label}
+            {t(tb.labelKey)}
           </button>
         ))}
       </div>
 
-      {!q && <p className="avm-ms-note">Saisissez un artiste, un album ou un titre…</p>}
+      {!q && <p className="avm-ms-note">{t("aetherfy.music.enterQueryDots")}</p>}
       {playError && <div className="avm-music-error">{playError}</div>}
 
       {q && tab === "all" && (
@@ -323,7 +395,7 @@ export function MusicSearchView({ query, onFollow, followedPlaylistIds }: MusicS
           {topTrack && (
             <section>
               <div className="avm-ms-section__head">
-                <h2>Meilleur résultat</h2>
+                <h2>{t("aetherfy.music.bestResult")}</h2>
               </div>
               <div
                 className="avm-ms-top"
@@ -351,7 +423,7 @@ export function MusicSearchView({ query, onFollow, followedPlaylistIds }: MusicS
                 <span className="avm-music-track__main">
                   <span className="avm-ms-top__title">{topTrack.title}</span>
                   <span className="avm-music-track__sub">
-                    Titre · {topTrack.artist}
+                    {t("aetherfy.music.trackBadge")} · {topTrack.artist}
                     {topTrack.album ? ` · ${topTrack.album}` : ""}
                   </span>
                 </span>
@@ -359,17 +431,17 @@ export function MusicSearchView({ query, onFollow, followedPlaylistIds }: MusicS
               </div>
             </section>
           )}
-          {section("Titres", "tracks", trackRows(5))}
-          {section("Artistes", "artists", artistCards(6))}
-          {section("Albums", "albums", albumGrid(6))}
-          {section("Playlists", "playlists", playlistRows(5))}
+          {section(t("aetherfy.music.tabs.tracks"), "tracks", trackRows(5))}
+          {section(t("aetherfy.music.tabs.artists"), "artists", artistCards(6))}
+          {section(t("aetherfy.music.tabs.albums"), "albums", albumGrid(6))}
+          {section(t("aetherfy.music.tabs.playlists"), "playlists", playlistRows(5))}
         </>
       )}
 
       {q && tab === "tracks" && (
         <>
           {trackRows()}
-          {section("Autres résultats sur YouTube", null, webRows("videos", "Aucune vidéo trouvée."))}
+          {section(t("aetherfy.music.otherYoutubeResults"), null, webRows("videos", t("aetherfy.music.emptyVideos")))}
         </>
       )}
       {q && tab === "playlists" && playlistRows()}
@@ -377,8 +449,8 @@ export function MusicSearchView({ query, onFollow, followedPlaylistIds }: MusicS
       {q && tab === "artists" && artistCards()}
       {q && tab === "audiobooks" && (
         <>
-          <p className="avm-ms-note">Vidéos YouTube de 30 minutes ou plus correspondant à votre recherche.</p>
-          {webRows("audiobooks", "Aucun livre audio trouvé.")}
+          <p className="avm-ms-note">{t("aetherfy.music.audiobooksHint")}</p>
+          {webRows("audiobooks", t("aetherfy.music.emptyAudiobooks"))}
         </>
       )}
     </div>

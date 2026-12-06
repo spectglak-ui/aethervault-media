@@ -26,6 +26,7 @@ import { CreateLibraryModal } from "../features/library/CreateLibraryModal";
 import { ScanProgressBar } from "../components/ScanProgressBar";
 import { TitleRoulette } from "../components/TitleRoulette";
 import { usePlayer } from "../player/PlayerContext";
+import { useI18n } from "../i18n";
 import { assetUrl } from "../lib/assetUrl";
 import { TitleUserBadges } from "../features/userlists/TitleUserBadges";
 import { useTitleUserStates } from "../features/userlists/useTitleUserStates";
@@ -67,6 +68,7 @@ import "./pages.css";
 export function CategoryPage() {
   const { key } = useParams<{ key: string }>();
   const navigate = useNavigate();
+  const { t, translateCategory } = useI18n();
 
   // FONCTIONNALITÉ : masque le fond statique de CETTE page quand le fond
   // animé global est actif, plutôt que de compter sur l'empilement z-index.
@@ -234,7 +236,7 @@ export function CategoryPage() {
       setDeleteTarget(null);
       refresh();
     } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : "Suppression impossible.");
+      setDeleteError(err instanceof Error ? err.message : t("library.category.deleteFailed"));
     } finally {
       setDeleting(false);
     }
@@ -281,22 +283,26 @@ export function CategoryPage() {
     setSelectedIds(new Set());
     refresh();
     setBulkError(
-      failedCount > 0 ? `${failedCount} suppression(s) sur ${ids.length} ont échoué.` : null
+      failedCount > 0
+        ? t("library.category.bulkDeleteFailed", { failed: failedCount, total: ids.length })
+        : null
     );
   };
 
   if (category === undefined) {
-    return <p>Chargement…</p>;
+    return <p>{t("library.common.loading")}</p>;
   }
 
   if (category === null) {
     return (
       <EmptyState
-        title="Catégorie introuvable"
-        description="Cette catégorie n'existe pas ou plus."
+        title={t("library.category.notFoundTitle")}
+        description={t("library.category.notFoundDesc")}
       />
     );
   }
+
+  const localizedCategoryName = translateCategory(category.key, category.name);
 
   const categoryLibraries = libraries.filter((lib) => lib.category_id === category.id);
 
@@ -370,37 +376,40 @@ export function CategoryPage() {
         <ModernPageHeader
           icon={categoryIcon(category.key, 26)}
           tint={tintFor(category.key)}
-          kicker="Catalogue"
-          title={category.name}
+          kicker={t("library.category.kicker")}
+          title={localizedCategoryName}
           description={
             categoryLibraries.length > 0
-              ? `${categoryLibraries.length} bibliothèque(s) — ${titles?.length ?? 0} titre(s)`
-              : "Aucune bibliothèque pour cette catégorie pour l'instant."
+              ? t("library.category.statsDesc", {
+                  libs: categoryLibraries.length,
+                  titles: titles?.length ?? 0,
+                })
+              : t("library.category.noLibsDesc")
           }
           actions={
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
               {titles !== null && titles.length > 0 && (
                 <Button variant="secondary" onClick={() => setFiltersOpen((open) => !open)}>
                   <span className="avm-filters-toggle">
-                    <SlidersHorizontal size={14} /> Filtres
+                    <SlidersHorizontal size={14} /> {t("library.category.filters")}
                     {activeFilters > 0 && <span className="avm-filters-toggle__badge">{activeFilters}</span>}
                   </span>
                 </Button>
               )}
               {titles !== null && titles.length > 0 && (
                 <IconButton
-                  label="Roulette : un titre au hasard"
+                  label={t("library.category.rouletteLabel")}
                   onClick={() => setRouletteOpen(true)}
                 >
                   <Dices size={16} />
                 </IconButton>
               )}
-              <IconButton label="Changer le fond de page" onClick={() => void handlePickWallpaper()}>
+              <IconButton label={t("library.category.changeBackdrop")} onClick={() => void handlePickWallpaper()}>
                 <ImageUp size={16} />
               </IconButton>
               {category.banner_is_custom && (
                 <IconButton
-                  label="Réinitialiser le fond automatique"
+                  label={t("library.category.resetBackdrop")}
                   onClick={() => void handleResetWallpaper()}
                 >
                   <RotateCcw size={16} />
@@ -414,7 +423,7 @@ export function CategoryPage() {
                     ) : (
                       <Square size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
                     )}
-                    {allSelected ? "Tout désélectionner" : "Tout sélectionner"}
+                    {allSelected ? t("library.category.deselectAll") : t("library.category.selectAll")}
                   </Button>
                   <Button
                     variant="danger"
@@ -422,11 +431,11 @@ export function CategoryPage() {
                     disabled={selectedIds.size === 0}
                   >
                     <Trash2 size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-                    Supprimer ({selectedIds.size})
+                    {t("library.category.deleteSelected", { count: selectedIds.size })}
                   </Button>
                   <Button variant="ghost" onClick={toggleSelectionMode}>
                     <X size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-                    Annuler
+                    {t("library.common.cancel")}
                   </Button>
                 </div>
               ) : (
@@ -442,18 +451,18 @@ export function CategoryPage() {
                       disabled={scanning}
                     >
                       <RefreshCw size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-                      {scanning ? "Scan…" : "Scanner"}
+                      {scanning ? t("library.category.scanning") : t("library.category.scan")}
                     </Button>
                   )}
                   {titles !== null && titles.length > 0 && (
                     <Button variant="secondary" onClick={toggleSelectionMode}>
                       <CheckSquare size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-                      Sélectionner
+                      {t("library.category.select")}
                     </Button>
                   )}
                   <Button variant="primary" onClick={() => setModalOpen(true)}>
                     <FolderPlus size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-                    Ajouter une bibliothèque
+                    {t("library.category.addLibrary")}
                   </Button>
                 </div>
               )}
@@ -465,8 +474,8 @@ export function CategoryPage() {
 
         {titles !== null && titles.length === 0 && (
           <EmptyState
-            title="Aucun titre pour l'instant"
-            description="Ajoutez une bibliothèque et lancez un scan pour commencer à remplir cette catégorie."
+            title={t("library.category.noTitlesTitle")}
+            description={t("library.category.noTitlesDesc")}
           />
         )}
 
@@ -479,7 +488,7 @@ export function CategoryPage() {
                   facets={facets}
                   showMediaType={false}
                   showTextSearch
-                  textPlaceholder={`Rechercher dans ${category.name}…`}
+                  textPlaceholder={t("library.category.searchInCategory", { name: localizedCategoryName })}
                   onChange={(patch) => setFilters((current) => ({ ...current, ...patch }))}
                   onReset={() => setFilters(emptyQuery())}
                 />
@@ -494,15 +503,20 @@ export function CategoryPage() {
                     onChange={(patch) => setFilters((current) => ({ ...current, ...patch }))}
                   />
                   <p className="avm-results-count">
-                    <strong>{visibleTitles?.length ?? 0}</strong> sur {titles.length} titre
-                    {titles.length > 1 ? "s" : ""}
+                    <strong>{visibleTitles?.length ?? 0}</strong>{" "}
+                    {t(
+                      titles.length > 1
+                        ? "library.category.filteredCountPlural"
+                        : "library.category.filteredCount",
+                      { total: titles.length }
+                    )}
                   </p>
                 </>
               )}
               {filtersActive && visibleTitles !== null && visibleTitles.length === 0 && (
                 <EmptyState
-                  title="Aucun titre ne correspond"
-                  description="Retirez un filtre ou réinitialisez-les pour revoir toute la catégorie."
+                  title={t("library.category.noMatchTitle")}
+                  description={t("library.category.noMatchDesc")}
                 />
               )}
               <div className="avm-category-grid avm-category-grid--posters">
@@ -526,7 +540,7 @@ export function CategoryPage() {
                             setDeleteTarget(title);
                           }
                     }
-                    deleteLabel={`Supprimer « ${title.name} »`}
+                    deleteLabel={t("library.category.deleteItemLabel", { name: title.name })}
                   >
                     <TitleUserBadges state={userStates[title.id]} watch={watchStates[title.id]} />
                   </Card>
@@ -538,7 +552,7 @@ export function CategoryPage() {
 
         {categoryLibraries.length > 0 && (
           <section className="avm-category-libraries">
-            <h2>Bibliothèques</h2>
+            <h2>{t("library.category.librariesHeading")}</h2>
             <ul className="avm-media-list">
               {categoryLibraries.map((lib) => (
                 <li key={lib.id} className="avm-media-list__item">
@@ -550,7 +564,7 @@ export function CategoryPage() {
                         est désormais en haut de page (patch 60). */}
                     <ScanProgressBar libraryId={lib.id} />
                     <Button variant="ghost" onClick={() => navigate(`/libraries/${lib.id}`)}>
-                      Gérer
+                      {t("library.category.manage")}
                     </Button>
                   </div>
                 </li>
@@ -562,23 +576,22 @@ export function CategoryPage() {
         <Modal
           open={deleteTarget !== null}
           onClose={() => setDeleteTarget(null)}
-          title={`Supprimer « ${deleteTarget?.name ?? ""} » ?`}
+          title={t("library.category.deleteModalTitle", { name: deleteTarget?.name ?? "" })}
         >
           <p>
-            Ce Titre sera retiré d'AetherVault Media, ainsi que ses Saisons/Épisodes le cas échéant.{" "}
-            <strong>Les fichiers présents sur le disque ne seront jamais supprimés.</strong>
+            {t("library.category.deleteModalBody1")}{" "}
+            <strong>{t("library.category.deleteModalDiskNote")}</strong>
           </p>
           <p>
-            Si une bibliothèque encore active alimente ce Titre et que vous relancez un scan sur
-            elle plus tard, ce Titre peut réapparaître automatiquement.
+            {t("library.category.deleteModalBody2")}
           </p>
           {deleteError && <p className="avm-settings-error">{deleteError}</p>}
           <div className="avm-form-actions">
             <Button variant="ghost" onClick={() => setDeleteTarget(null)} disabled={deleting}>
-              Annuler
+              {t("library.common.cancel")}
             </Button>
             <Button variant="danger" onClick={handleDeleteTitle} disabled={deleting}>
-              {deleting ? "Suppression…" : "Supprimer définitivement"}
+              {deleting ? t("library.common.deleting") : t("library.common.deleteForever")}
             </Button>
           </div>
         </Modal>
@@ -586,22 +599,21 @@ export function CategoryPage() {
         <Modal
           open={bulkDeleteOpen}
           onClose={() => setBulkDeleteOpen(false)}
-          title={`Supprimer ${selectedIds.size} titre(s) ?`}
+          title={t("library.category.bulkDeleteTitle", { count: selectedIds.size })}
         >
           <p>
-            Ces Titres seront retirés d'AetherVault Media, ainsi que leurs Saisons/Épisodes le cas
-            échéant. <strong>Les fichiers présents sur le disque ne seront jamais supprimés.</strong>
+            {t("library.category.bulkDeleteBody1")}{" "}
+            <strong>{t("library.category.deleteModalDiskNote")}</strong>
           </p>
           <p>
-            Pour un Titre dont la bibliothèque source est toujours active, un futur scan de cette
-            bibliothèque peut le faire réapparaître automatiquement.
+            {t("library.category.bulkDeleteBody2")}
           </p>
           <div className="avm-form-actions">
             <Button variant="ghost" onClick={() => setBulkDeleteOpen(false)} disabled={bulkDeleting}>
-              Annuler
+              {t("library.common.cancel")}
             </Button>
             <Button variant="danger" onClick={handleBulkDelete} disabled={bulkDeleting}>
-              {bulkDeleting ? "Suppression…" : "Supprimer définitivement"}
+              {bulkDeleting ? t("library.common.deleting") : t("library.common.deleteForever")}
             </Button>
           </div>
         </Modal>
@@ -616,7 +628,7 @@ export function CategoryPage() {
         {rouletteOpen && titles !== null && titles.length > 0 && (
           <TitleRoulette
             titles={titles}
-            categoryName={category.name}
+            categoryName={localizedCategoryName}
             onClose={() => setRouletteOpen(false)}
             onPlay={(title) => void handleRoulettePlay(title)}
           />

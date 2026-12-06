@@ -28,6 +28,7 @@ import { usePlayer } from "./PlayerContext";
 import { playerApi } from "../features/player/api";
 import { windowApi } from "../features/window/api";
 import { formatTime } from "./formatTime";
+import { useI18n } from "../i18n";
 
 interface PlayerControlsProps {
   variant: "normal" | "detached";
@@ -55,28 +56,31 @@ interface SegmentContext {
   segments: SegmentInfo[];
 }
 
-const SEGMENT_LABELS: Record<string, string> = {
-  intro: "Passer l'intro",
-  outro: "Passer le générique",
-  recap: "Passer le résumé",
-};
-
 const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
-const DISPLAY_MODE_LABELS: Record<"contain" | "cover" | "stretch" | "original", string> = {
-  contain: "Ajuster",
-  cover: "Remplir",
-  stretch: "Étirer",
-  original: "Taille originale",
+const SEGMENT_LABEL_KEYS: Record<string, "socialTv.playerExtra.segSkipIntro" | "socialTv.playerExtra.segSkipOutro" | "socialTv.playerExtra.segSkipRecap"> = {
+  intro: "socialTv.playerExtra.segSkipIntro",
+  outro: "socialTv.playerExtra.segSkipOutro",
+  recap: "socialTv.playerExtra.segSkipRecap",
+};
+
+const DISPLAY_MODE_KEYS: Record<
+  "contain" | "cover" | "stretch" | "original",
+  "socialTv.playerExtra.displayContain" | "socialTv.playerExtra.displayCover" | "socialTv.playerExtra.displayStretch" | "socialTv.playerExtra.displayOriginal"
+> = {
+  contain: "socialTv.playerExtra.displayContain",
+  cover: "socialTv.playerExtra.displayCover",
+  stretch: "socialTv.playerExtra.displayStretch",
+  original: "socialTv.playerExtra.displayOriginal",
 };
 
 /** 0.4.0 : presets de post-traitement GPU (bouton restauré). */
 const SHADER_PRESETS = ["off", "sharp", "vivid", "anime"] as const;
-const SHADER_LABELS: Record<string, string> = {
-  off: "Désactivé",
-  sharp: "Netteté",
-  vivid: "Couleurs vives",
-  anime: "Anime",
+const SHADER_LABEL_KEYS: Record<string, "socialTv.playerExtra.shaderOff" | "socialTv.playerExtra.shaderSharp" | "socialTv.playerExtra.shaderVivid" | "socialTv.playerExtra.shaderAnime"> = {
+  off: "socialTv.playerExtra.shaderOff",
+  sharp: "socialTv.playerExtra.shaderSharp",
+  vivid: "socialTv.playerExtra.shaderVivid",
+  anime: "socialTv.playerExtra.shaderAnime",
 };
 
 const MENU_PANEL_STYLE: CSSProperties = {
@@ -112,14 +116,15 @@ function menuItemStyle(active: boolean): CSSProperties {
   };
 }
 
-function trackLabel(track: PlayerTrack, index: number): string {
+function trackLabel(track: PlayerTrack, index: number, t: (k: "socialTv.playerExtra.trackFallback", vars: { index: number }) => string): string {
   if (track.title && track.lang) {
     return `${track.title} (${track.lang})`;
   }
-  return track.title ?? track.lang ?? `Piste ${index + 1}`;
+  return track.title ?? track.lang ?? t("socialTv.playerExtra.trackFallback", { index: index + 1 });
 }
 
 export function PlayerControls({ variant, floatMode = "window" }: PlayerControlsProps) {
+  const { t } = useI18n();
   const {
     currentMedia,
     isPlaying,
@@ -281,11 +286,14 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
   const handleCaptureScreenshot = async () => {
     const path = await captureScreenshot();
     if (path) {
-      setScreenshotFeedback({ kind: "success", message: `Capture enregistrée : ${path}` });
+      setScreenshotFeedback({
+        kind: "success",
+        message: t("socialTv.playerExtra.screenshotSaved", { path }),
+      });
     } else {
       setScreenshotFeedback({
         kind: "error",
-        message: "Échec de la capture d'écran — réessayez.",
+        message: t("socialTv.playerExtra.screenshotFailed"),
       });
     }
   };
@@ -323,7 +331,7 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
       {lastError && (
         <div className="avm-player__error" role="alert">
           <span>{lastError}</span>
-          <IconButton label="Fermer ce message" onClick={dismissError}>
+          <IconButton label={t("socialTv.playerExtra.dismissMessage")} onClick={dismissError}>
             <X size={14} />
           </IconButton>
         </div>
@@ -338,7 +346,7 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
           role="status"
         >
           <span>{screenshotFeedback.message}</span>
-          <IconButton label="Fermer ce message" onClick={() => setScreenshotFeedback(null)}>
+          <IconButton label={t("socialTv.playerExtra.dismissMessage")} onClick={() => setScreenshotFeedback(null)}>
             <X size={14} />
           </IconButton>
         </div>
@@ -362,7 +370,9 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
           }}
           onClick={() => seek(activeSegment.end_seconds + 0.5)}
         >
-          {SEGMENT_LABELS[activeSegment.segment_type] ?? "Passer"}
+          {SEGMENT_LABEL_KEYS[activeSegment.segment_type]
+            ? t(SEGMENT_LABEL_KEYS[activeSegment.segment_type])
+            : t("socialTv.playerExtra.segSkipDefault")}
         </button>
       )}
       {/* 0.3.0 : menus intégrés — panneau flottant + voile de fermeture. */}
@@ -376,7 +386,7 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
         <div style={MENU_PANEL_STYLE}>
           {openMenu === "audio" &&
             (tracks.audio.length === 0 ? (
-              <span style={{ padding: "6px 10px", opacity: 0.7 }}>Aucune piste audio</span>
+              <span style={{ padding: "6px 10px", opacity: 0.7 }}>{t("socialTv.playerExtra.noAudioTrack")}</span>
             ) : (
               tracks.audio.map((track, index) => (
                 <button
@@ -387,7 +397,7 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
                     setOpenMenu(null);
                   }}
                 >
-                  {trackLabel(track, index)}
+                  {trackLabel(track, index, t)}
                 </button>
               ))
             ))}
@@ -400,7 +410,7 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
                   setOpenMenu(null);
                 }}
               >
-                Aucun
+                {t("socialTv.playerExtra.subtitleNone")}
               </button>
               {tracks.subtitles.map((track, index) => (
                 <button
@@ -411,13 +421,13 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
                     setOpenMenu(null);
                   }}
                 >
-                  {trackLabel(track, index)}
+                  {trackLabel(track, index, t)}
                 </button>
               ))}
             </>
           )}
           {openMenu === "display" &&
-            (Object.keys(DISPLAY_MODE_LABELS) as Array<keyof typeof DISPLAY_MODE_LABELS>).map(
+            (Object.keys(DISPLAY_MODE_KEYS) as Array<keyof typeof DISPLAY_MODE_KEYS>).map(
               (mode) => (
                 <button
                   key={mode}
@@ -427,7 +437,7 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
                     setOpenMenu(null);
                   }}
                 >
-                  {DISPLAY_MODE_LABELS[mode]}
+                  {t(DISPLAY_MODE_KEYS[mode])}
                 </button>
               )
             )}
@@ -442,7 +452,7 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
                   setOpenMenu(null);
                 }}
               >
-                {SHADER_LABELS[preset]}
+                {t(SHADER_LABEL_KEYS[preset])}
               </button>
             ))}
           {openMenu === "segments" && (
@@ -461,8 +471,12 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
                     setOpenMenu(null);
                   }}
                 >
-                  Supprimer {s.segment_type} ({Math.round(s.start_seconds)}–
-                  {Math.round(s.end_seconds)} s{s.source === "auto" ? ", auto" : ""})
+                  {t("socialTv.playerExtra.deleteSegment", {
+                    type: s.segment_type,
+                    start: Math.round(s.start_seconds),
+                    end: Math.round(s.end_seconds),
+                    auto: s.source === "auto" ? t("socialTv.playerExtra.deleteSegmentAuto") : "",
+                  })}
                 </button>
               ))}
               {(["intro", "outro", "recap"] as const).map((type) =>
@@ -483,7 +497,7 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
                       setOpenMenu(null);
                     }}
                   >
-                    ✔ Fin {type} ici ({formatTime(position)})
+                    {t("socialTv.playerExtra.finishSegmentHere", { type, time: formatTime(position) })}
                   </button>
                 ) : (
                   <button
@@ -494,13 +508,13 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
                       setOpenMenu(null);
                     }}
                   >
-                    Début {type} ici ({formatTime(position)})
+                    {t("socialTv.playerExtra.startSegmentHere", { type, time: formatTime(position) })}
                   </button>
                 )
               )}
               {pendingMark && (
                 <button style={menuItemStyle(false)} onClick={() => setPendingMark(null)}>
-                  Annuler le marquage
+                  {t("socialTv.playerExtra.cancelMarking")}
                 </button>
               )}
             </>
@@ -509,15 +523,15 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
       )}
       <div className="avm-player__row">
         {variant === "normal" && (
-          <IconButton label="Piste précédente" onClick={playPrevious} disabled={!hasPrevious}>
+          <IconButton label={t("player.previous")} onClick={playPrevious} disabled={!hasPrevious}>
             <SkipBack size={16} />
           </IconButton>
         )}
-        <IconButton label={isPlaying ? "Pause" : "Lecture"} onClick={togglePlay}>
+        <IconButton label={isPlaying ? t("player.pause") : t("player.play")} onClick={togglePlay}>
           {isPlaying ? <Pause size={16} /> : <Play size={16} />}
         </IconButton>
         {variant === "normal" && (
-          <IconButton label="Piste suivante" onClick={playNext} disabled={!hasNext}>
+          <IconButton label={t("player.next")} onClick={playNext} disabled={!hasNext}>
             <SkipForward size={16} />
           </IconButton>
         )}
@@ -537,7 +551,7 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
                 borderRadius: 2,
                 pointerEvents: "none",
               }}
-              title="Préchargement"
+              title={t("socialTv.playerExtra.preload")}
             />
           )}
           <Slider
@@ -545,7 +559,7 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
             max={duration || 1}
             step={0.5}
             onChange={seek}
-            ariaLabel="Progression de la lecture"
+            ariaLabel={t("socialTv.playerExtra.progressAria")}
           />
           {/* 0.3.0 : marqueurs de segments sur la barre de progression. */}
           {segmentCtx?.segments.map((s) => (
@@ -567,7 +581,7 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
                 borderRadius: 2,
                 pointerEvents: "none",
               }}
-              title={SEGMENT_LABELS[s.segment_type] ?? s.segment_type}
+              title={SEGMENT_LABEL_KEYS[s.segment_type] ? t(SEGMENT_LABEL_KEYS[s.segment_type]) : s.segment_type}
             />
           ))}
         </div>
@@ -575,7 +589,10 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
         <EndsAtLabel position={position} duration={duration} />
         {variant === "normal" && (
           <>
-            <IconButton label={muted ? "Réactiver le son" : "Couper le son"} onClick={toggleMuted}>
+            <IconButton
+              label={muted ? t("socialTv.playerExtra.unmute") : t("socialTv.playerExtra.mute")}
+              onClick={toggleMuted}
+            >
               {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
             </IconButton>
             <div className="avm-player__volume">
@@ -584,17 +601,17 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
                 max={1}
                 step={0.05}
                 onChange={setVolumeLevel}
-                ariaLabel="Volume"
+                ariaLabel={t("player.volume")}
               />
             </div>
-            <IconButton label="Piste audio" onClick={() => void toggleMenu("audio")}>
+            <IconButton label={t("socialTv.playerExtra.audioTrackBtn")} onClick={() => void toggleMenu("audio")}>
               <AudioLines size={16} />
             </IconButton>
-            <IconButton label="Sous-titres" onClick={() => void toggleMenu("subtitles")}>
+            <IconButton label={t("socialTv.playerExtra.subtitlesBtn")} onClick={() => void toggleMenu("subtitles")}>
               <Captions size={16} />
             </IconButton>
             <IconButton
-              label="Segments (intro / générique / résumé)"
+              label={t("socialTv.playerExtra.segmentsBtn")}
               onClick={() => void toggleMenu("segments")}
             >
               <Scissors size={16} />
@@ -606,7 +623,7 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
             className="avm-player__rate"
             value={rate}
             onChange={(event) => setRate(Number(event.target.value))}
-            aria-label="Vitesse de lecture"
+            aria-label={t("socialTv.playerExtra.rateAria")}
           >
             {PLAYBACK_RATES.map((speed) => (
               <option key={speed} value={speed}>
@@ -617,7 +634,7 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
         )}
         {variant === "normal" && (
           <IconButton
-            label={`Mode d'affichage (${DISPLAY_MODE_LABELS[displayMode]})`}
+            label={t("socialTv.playerExtra.displayModeBtn", { mode: t(DISPLAY_MODE_KEYS[displayMode]) })}
             onClick={() => void toggleMenu("display")}
           >
             <Crop size={16} />
@@ -626,7 +643,9 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
         {/* 0.4.0 : bouton shaders restauré ✨ */}
         {variant === "normal" && (
           <IconButton
-            label={`Post-traitement (${SHADER_LABELS[shaderPreset] ?? shaderPreset})`}
+            label={t("socialTv.playerExtra.postProcessBtn", {
+              shader: SHADER_LABEL_KEYS[shaderPreset] ? t(SHADER_LABEL_KEYS[shaderPreset]) : shaderPreset,
+            })}
             onClick={() => void toggleMenu("shader")}
           >
             <Wand2
@@ -637,7 +656,7 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
         )}
         {variant === "normal" && (
           <IconButton
-            label={loopEnabled ? "Désactiver la lecture en boucle" : "Lire en boucle"}
+            label={loopEnabled ? t("socialTv.playerExtra.loopDisable") : t("socialTv.playerExtra.loopEnable")}
             onClick={toggleLoop}
           >
             <Repeat1 size={16} style={loopEnabled ? { color: "var(--color-accent)" } : undefined} />
@@ -647,8 +666,8 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
           <IconButton
             label={
               autoNextEnabled
-                ? "Désactiver l'enchaînement auto (binge)"
-                : "Activer l'enchaînement auto (binge)"
+                ? t("socialTv.playerExtra.autoNextDisable")
+                : t("socialTv.playerExtra.autoNextEnable")
             }
             onClick={toggleAutoNext}
           >
@@ -659,7 +678,7 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
           </IconButton>
         )}
         {variant === "normal" && (
-          <IconButton label="Capturer une image" onClick={() => void handleCaptureScreenshot()}>
+          <IconButton label={t("socialTv.playerExtra.screenshotBtn")} onClick={() => void handleCaptureScreenshot()}>
             <Camera size={16} />
           </IconButton>
         )}
@@ -667,7 +686,7 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
         détachée au lieu du flottant pleine fenêtre. */}
         {variant === "normal" && !isDetached && floatMode === "detach" && (
           <IconButton
-            label="Ouvrir dans la fenêtre de lecture flottante"
+            label={t("socialTv.playerExtra.openDetachedBtn")}
             onClick={toggleDetached}
           >
             <Pin size={16} />
@@ -675,7 +694,7 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
         )}
         {variant === "normal" && !isDetached && floatMode === "window" && (
           <IconButton
-            label="Mode flottant (toujours au-dessus, sans bordure)"
+            label={t("socialTv.playerExtra.floatingModeBtn")}
             onClick={() => void windowApi.toggleFloatingPlayer()}
           >
             <Pin size={16} />
@@ -683,7 +702,7 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
         )}
         {variant === "normal" && !isDetached && (
           <IconButton
-            label={isFullscreen ? "Quitter le plein écran" : "Plein écran"}
+            label={isFullscreen ? t("player.exitFullscreen") : t("player.fullscreen")}
             onClick={toggleFullscreen}
           >
             {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
@@ -692,7 +711,7 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
         {/* 0.4.0 : en PiP, la croix REVIENT à la fenêtre principale au lieu
         de tout stopper. */}
         <IconButton
-          label={variant === "detached" ? "Revenir à la fenêtre principale" : "Fermer le lecteur"}
+          label={variant === "detached" ? t("common.back") : t("player.close")}
           onClick={variant === "detached" ? toggleDetached : stop}
         >
           <X size={16} />
@@ -750,6 +769,7 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
 }
 
 function EndsAtLabel({ position, duration }: { position: number; duration: number }) {
+  const { dateLocale, t } = useI18n();
   const [, setTick] = useState(0);
   useEffect(() => {
     const interval = window.setInterval(() => setTick((t) => t + 1), 30000);
@@ -762,9 +782,11 @@ function EndsAtLabel({ position, duration }: { position: number; duration: numbe
     <span
       className="avm-player__time"
       style={{ fontSize: "0.72rem", opacity: 0.75, whiteSpace: "nowrap" }}
-      title="Heure de fin estimée"
+      title={t("socialTv.playerExtra.endsAtTitle")}
     >
-      · fin à {end.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}
+      {t("socialTv.playerExtra.endsAtLabel", {
+        time: end.toLocaleTimeString(dateLocale, { hour: "2-digit", minute: "2-digit" }),
+      })}
     </span>
   );
 }

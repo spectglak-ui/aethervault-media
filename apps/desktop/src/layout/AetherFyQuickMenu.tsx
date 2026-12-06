@@ -20,6 +20,7 @@ import {
   SkipForward,
 } from "lucide-react";
 import type { PlayableMedia } from "@aethervault/shared-types";
+import { useI18n } from "../i18n";
 import { usePlayer } from "../player/PlayerContext";
 import "./aetherfyQuickMenu.css"; // uniquement pour l'animation .afq__spin
 
@@ -215,6 +216,7 @@ const emptyStyle: CSSProperties = {
 };
 
 export function AetherFyQuickMenu() {
+  const { t } = useI18n();
   const {
     currentMedia,
     isPlaying,
@@ -288,11 +290,11 @@ export function AetherFyQuickMenu() {
       setPlaylists(pls);
       setSubscriptions(subs);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Contenu AetherFy indisponible.");
+      setError(err instanceof Error ? err.message : t("aetherfy.quickMenu.unavailable"));
     } finally {
       setLoadingList(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     if (open) void loadAll();
@@ -308,7 +310,7 @@ export function AetherFyQuickMenu() {
 
   const startQueue = (queue: PlayableMedia[], label: string) => {
     if (queue.length === 0) {
-      setError(`« ${label} » est vide.`);
+      setError(t("aetherfy.quickMenu.emptyCollection", { label }));
       return;
     }
     playQueueBackground(queue, 0);
@@ -338,7 +340,7 @@ export function AetherFyQuickMenu() {
         pl.name
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Lecture impossible.");
+      setError(err instanceof Error ? err.message : t("aetherfy.quickMenu.playbackImpossible"));
     } finally {
       setLoadingKey(null);
     }
@@ -367,7 +369,7 @@ export function AetherFyQuickMenu() {
         sub.name
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Lecture impossible.");
+      setError(err instanceof Error ? err.message : t("aetherfy.quickMenu.playbackImpossible"));
     } finally {
       setLoadingKey(null);
     }
@@ -395,8 +397,8 @@ export function AetherFyQuickMenu() {
         ref={triggerRef}
         type="button"
         style={triggerStyle(open)}
-        title="AetherFy — playlists & mini-lecteur"
-        aria-label="AetherFy — playlists & mini-lecteur"
+        title={t("aetherfy.quickMenu.title")}
+        aria-label={t("aetherfy.quickMenu.title")}
         onClick={(e) => {
           e.stopPropagation();
           toggleOpen();
@@ -424,9 +426,9 @@ export function AetherFyQuickMenu() {
               </div>
               <div style={metaColStyle}>
                 <span style={titleStyle} title={currentMedia?.title ?? ""}>
-                  {currentMedia?.title ?? "Rien en lecture"}
+                  {currentMedia?.title ?? t("aetherfy.quickMenu.nothingPlaying")}
                 </span>
-                <div style={progressTrackStyle} onClick={handleProgressClick} title="Cliquer pour naviguer">
+                <div style={progressTrackStyle} onClick={handleProgressClick} title={t("aetherfy.quickMenu.clickToNavigate")}>
                   <div
                     style={{
                       width: `${pct}%`,
@@ -438,19 +440,19 @@ export function AetherFyQuickMenu() {
                 </div>
               </div>
               <div style={controlsStyle}>
-                <button type="button" style={ctlStyle()} title="Piste précédente" onClick={playPrevious}>
+                <button type="button" style={ctlStyle()} title={t("aetherfy.quickMenu.previousTrack")} onClick={playPrevious}>
                   <SkipBack size={14} />
                 </button>
                 <button
                   type="button"
                   style={ctlStyle(true)}
-                  title={isPlaying ? "Pause" : "Lecture"}
+                  title={isPlaying ? t("aetherfy.quickMenu.pause") : t("aetherfy.quickMenu.play")}
                   onClick={togglePlay}
                   disabled={!currentMedia}
                 >
                   {isPlaying ? <Pause size={15} /> : <Play size={15} />}
                 </button>
-                <button type="button" style={ctlStyle()} title="Piste suivante" onClick={playNext}>
+                <button type="button" style={ctlStyle()} title={t("aetherfy.quickMenu.nextTrack")} onClick={playNext}>
                   <SkipForward size={14} />
                 </button>
               </div>
@@ -460,14 +462,14 @@ export function AetherFyQuickMenu() {
 
             {/* ----- Playlists personnelles ----- */}
             <div>
-              <div style={labelStyle}>Playlists AetherFy</div>
+              <div style={labelStyle}>{t("aetherfy.quickMenu.playlistsTitle")}</div>
               <div style={listStyle}>
                 {loadingList ? (
                   <span style={emptyStyle}>
-                    <Loader2 size={14} className="afq__spin" /> Chargement…
+                    <Loader2 size={14} className="afq__spin" /> {t("aetherfy.quickMenu.loading")}
                   </span>
                 ) : playlists.length === 0 ? (
-                  <span style={emptyStyle}>Aucune playlist personnelle.</span>
+                  <span style={emptyStyle}>{t("aetherfy.quickMenu.noPersonalPlaylist")}</span>
                 ) : (
                   playlists.map((pl) => (
                     <button
@@ -476,7 +478,7 @@ export function AetherFyQuickMenu() {
                       style={itemStyle}
                       disabled={loadingKey !== null}
                       onClick={() => void playPlaylist(pl)}
-                      title={`Lire « ${pl.name} »`}
+                      title={t("aetherfy.quickMenu.playNamed", { name: pl.name })}
                     >
                       {loadingKey === `pl:${pl.id}` ? (
                         <Loader2 size={14} className="afq__spin" />
@@ -485,7 +487,7 @@ export function AetherFyQuickMenu() {
                       )}
                       <span style={itemNameStyle}>{pl.name}</span>
                       <span style={itemBadgeStyle}>
-                        {toMode(pl.mode) === "audio" ? "musique" : "vidéo"}
+                        {toMode(pl.mode) === "audio" ? t("aetherfy.quickMenu.musicBadge") : t("aetherfy.quickMenu.videoBadge")}
                       </span>
                     </button>
                   ))
@@ -495,14 +497,14 @@ export function AetherFyQuickMenu() {
 
             {/* ----- Abonnements ----- */}
             <div>
-              <div style={labelStyle}>Abonnements</div>
+              <div style={labelStyle}>{t("aetherfy.quickMenu.subscriptionsTitle")}</div>
               <div style={listStyle}>
                 {loadingList ? (
                   <span style={emptyStyle}>
-                    <Loader2 size={14} className="afq__spin" /> Chargement…
+                    <Loader2 size={14} className="afq__spin" /> {t("aetherfy.quickMenu.loading")}
                   </span>
                 ) : subscriptions.length === 0 ? (
-                  <span style={emptyStyle}>Aucun abonnement.</span>
+                  <span style={emptyStyle}>{t("aetherfy.quickMenu.noSubscription")}</span>
                 ) : (
                   subscriptions.map((sub) => (
                     <button
@@ -511,7 +513,7 @@ export function AetherFyQuickMenu() {
                       style={itemStyle}
                       disabled={loadingKey !== null}
                       onClick={() => void playSubscription(sub)}
-                      title={`Lire « ${sub.name} »`}
+                      title={t("aetherfy.quickMenu.playNamed", { name: sub.name })}
                     >
                       {loadingKey === `sub:${sub.id}` ? (
                         <Loader2 size={14} className="afq__spin" />
@@ -520,7 +522,7 @@ export function AetherFyQuickMenu() {
                       )}
                       <span style={itemNameStyle}>{sub.name}</span>
                       <span style={itemBadgeStyle}>
-                        {toMode(sub.mode) === "audio" ? "musique" : "vidéo"}
+                        {toMode(sub.mode) === "audio" ? t("aetherfy.quickMenu.musicBadge") : t("aetherfy.quickMenu.videoBadge")}
                       </span>
                     </button>
                   ))

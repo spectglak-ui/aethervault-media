@@ -1,29 +1,56 @@
 ﻿import { useCallback, useEffect, useMemo, useState } from "react";
-import { Play, Bookmark, Sparkles, Zap } from "lucide-react";
+import {
+  Bookmark,
+  Check,
+  Clock,
+  History,
+  ListPlus,
+  Play,
+  RefreshCw,
+  Sparkles,
+  Tv,
+  Users,
+  Zap,
+} from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import type { VaultTubeVideo, VaultTubeSubscription } from "../vaulttube/api";
-import { vaultTubeApi } from "../vaulttube/api";
+import type { VaultTubeSubscription } from "../vaulttube/api";
+import { VaultTubePlaylistPicker, type PickableVideo } from "../../components/VaultTubePlaylistPicker";
 import { AetherFyVideoCard } from "./AetherFyVideoCard";
-import { usePlayer } from "../../player/PlayerContext";
+import { useAetherFyTint } from "./AetherFyShell";
+import {
+  AFY_DATA_EVENT,
+  getCachedVideoFeed,
+  loadVideoFeed,
+  type EnrichedVideo,
+} from "./aetherfyCache";
+import {
+  AFY_LIBRARY_EVENT,
+  isInWatchLater,
+  listHistory,
+  toggleWatchLater,
+  type AfySavedVideo,
+} from "./afyLibrary";
+import { useI18n } from "../../i18n";
 
-type ChipKey = "all" | "music" | "gaming" | "shorts" | "live" | "new";
+type ChipKey = "all" | "new" | "shorts" | "music" | "gaming" | "live";
 
-const CHIPS: { key: ChipKey; label: string }[] = [
-  { key: "all", label: "Tout" },
-  { key: "music", label: "Musique" },
-  { key: "gaming", label: "Jeux indépendants" },
-  { key: "shorts", label: "Shorts" },
-  { key: "live", label: "Directs" },
-  { key: "new", label: "Nouveautés" },
+const CHIPS: {
+  key: ChipKey;
+  labelKey:
+    | "aetherfy.home.chips.all"
+    | "aetherfy.home.chips.recent"
+    | "aetherfy.home.chips.shorts"
+    | "aetherfy.home.chips.music"
+    | "aetherfy.home.chips.indie"
+    | "aetherfy.home.chips.live";
+}[] = [
+  { key: "all", labelKey: "aetherfy.home.chips.all" },
+  { key: "new", labelKey: "aetherfy.home.chips.recent" },
+  { key: "shorts", labelKey: "aetherfy.home.chips.shorts" },
+  { key: "music", labelKey: "aetherfy.home.chips.music" },
+  { key: "gaming", labelKey: "aetherfy.home.chips.indie" },
+  { key: "live", labelKey: "aetherfy.home.chips.live" },
 ];
-
-/** Vidéo enrichie : rattachement à son abonnement + avatar de chaîne. */
-export type AetherFyVideo = VaultTubeVideo & {
-  channel?: string | null;
-  views?: number | null;
-  channelAvatar?: string | null;
-  subId?: number;
-};
 
 function formatViews(views?: number | null): string {
   if (!views) return "";
@@ -32,223 +59,501 @@ function formatViews(views?: number | null): string {
   return String(views);
 }
 
-export function AetherFyHomePage() {
-  const navigate = useNavigate();
-  const { play } = usePlayer();
-  const [subscriptions, setSubscriptions] = useState<VaultTubeSubscription[]>([]);
-  const [videos, setVideos] = useState<AetherFyVideo[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [chip, setChip] = useState<ChipKey>("all");
+function dateScore(v: EnrichedVideo): number {
+  return v.published_at ?? v.added_at ?? v.id ?? 0;
+}
 
-  const load = useCallback(async () => {
-    setLoading(true);
+/**
+ * Équilibre les vidéos de « Dernières sorties » entre chaînes lorsque plusieurs
+ * vidéos importées en bloc n'ont pas de `published_at` et partagent le même
+ * `added_at`, afin d'éviter qu'une seule chaîne monopolise les 12 premiers choix.
+ */
+function buildBalancedFeed(list: EnrichedVideo[]): EnrichedVideo[] {
+  const dated = list
+    .filter((v) => v.published_at != null && v.published_at > 0)
+    .sort((a, b) => dateScore(b) - dateScore(a));
+  const undated = list
+    .filter((v) => !v.published_at)
+    .sort((a, b) => dateScore(b) - dateScore(a));
+
+  if (undated.length <= 1) return [...dated, ...undated];
+
+  const byChannel = new Map<number, EnrichedVideo[]>();
+  for (const v of undated) {
+    const key = v.subId ?? v.subscription_id ?? 0;
+    const bucket = byChannel.get(key);
+    if (bucket) bucket.push(v);
+    else byChannel.set(key, [v]);
+  }
+  const queues = Array.from(byChannel.values());
+  const interleaved: EnrichedVideo[] = [];
+  let cursor = 0;
+  let added = true;
+  while (added) {
+    added = false;
+    for (const q of queues) {
+      if (cursor < q.length) {
+        interleaved.push(q[cursor]);
+        added = true;
+      }
+    }
+    cursor += 1;
+  }
+  return [...dated, ...interleaved];
+}
+
+export function AetherFyHomePage() {
+  const { t } = useI18n();
+  const navigate = useNavigate();
+  const { setTintImage } = useAetherFyTint();
+
+  const initialCache = getCachedVideoFeed();
+  const [subscriptions, setSubscriptions] = useState<VaultTubeSubscription[]>(
+    () => initialCache?.subscriptions ?? []
+  );
+  const [videos, setVideos] = useState<EnrichedVideo[]>(() => initialCache?.videos ?? []);
+  const [loading, setLoading] = useState(() => !initialCache);
+  const [refreshing, setRefreshing] = useState(false);
+  const [chip, setChip] = useState<ChipKey>("all");
+  const [latestShown, setLatestShown] = useState(8);
+  const [pickerVideo, setPickerVideo] = useState<PickableVideo | null>(null);
+  const [historyList, setHistoryList] = useState<AfySavedVideo[]>(() => listHistory().slice(0, 4));
+  const [heroSaved, setHeroSaved] = useState(false);
+
+  const load = useCallback(async (force = false) => {
+    if (force) setRefreshing(true);
+    else if (!getCachedVideoFeed()) setLoading(true);
     try {
-      const subs = await vaultTubeApi.listSubscriptions("video");
-      const chunks = await Promise.all(
-        subs.slice(0, 10).map(async (sub) => {
-          try {
-            const list = await vaultTubeApi.listVideos(sub.id);
-            return list.map(
-              (v): AetherFyVideo => ({
-                ...v,
-                channel: sub.name,
-                channelAvatar: sub.thumbnail_url ?? null,
-                subId: sub.id,
-              })
-            );
-          } catch {
-            return [] as AetherFyVideo[];
-          }
-        })
-      );
-      setSubscriptions(subs);
-      setVideos(chunks.flat());
+      const feed = await loadVideoFeed(force);
+      setSubscriptions(feed.subscriptions);
+      setVideos(feed.videos);
     } catch (err) {
       console.error("[AetherFy] Chargement échoué", err);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
-    load();
+    void load(false);
+    const onDataChange = () => void load(true);
+    window.addEventListener(AFY_DATA_EVENT, onDataChange);
+    return () => window.removeEventListener(AFY_DATA_EVENT, onDataChange);
   }, [load]);
 
-  /* 0.7.4 — Shorts 100% backend : lecture directe de `is_short` (peuplé
-     à la sync Rust via l'onglet /shorts + heuristique durée ≤ 60s).
-     Plus aucune sonde de miniature (fragile, coûteuse en réseau). */
-  const isShort = useCallback((v: AetherFyVideo): boolean => v.is_short ?? false, []);
+  const shorts = useMemo(() => videos.filter((v) => v.is_short ?? false), [videos]);
+  const normals = useMemo(
+    () => buildBalancedFeed(videos.filter((v) => !(v.is_short ?? false))),
+    [videos]
+  );
 
-  const shorts = useMemo(() => videos.filter(isShort), [videos, isShort]);
-  const normals = useMemo(() => videos.filter((v) => !isShort(v)), [videos, isShort]);
+  const heroVideo = normals[0] ?? null;
+
+  useEffect(() => {
+    setTintImage(heroVideo?.thumbnail_url ?? null);
+  }, [heroVideo?.thumbnail_url, setTintImage]);
+
+  useEffect(() => {
+    const syncLib = () => {
+      setHistoryList(listHistory().slice(0, 4));
+      if (heroVideo) setHeroSaved(isInWatchLater(heroVideo.youtube_id));
+    };
+    syncLib();
+    window.addEventListener(AFY_LIBRARY_EVENT, syncLib);
+    return () => window.removeEventListener(AFY_LIBRARY_EVENT, syncLib);
+  }, [heroVideo]);
 
   const filtered = useMemo(() => {
     if (chip === "shorts") return shorts;
     let list = normals;
-    if (chip === "music")
+    if (chip === "music") {
       list = list.filter((v) => /music|clip|album|song|lyric|\bmv\b/i.test(v.title));
-    else if (chip === "gaming")
+    } else if (chip === "gaming") {
       list = list.filter((v) => /game|gameplay|speedrun|let'?s play|trailer/i.test(v.title));
-    else if (chip === "live")
+    } else if (chip === "live") {
       list = list.filter((v) => /live|direct|stream/i.test(v.title));
-    else if (chip === "new")
-      list = [...list]
-        .sort((a, b) => (b.published_at ?? 0) - (a.published_at ?? 0))
-        .slice(0, 12);
+    }
     return list;
   }, [normals, shorts, chip]);
 
-  const heroVideo = normals[0];
-
   if (loading && videos.length === 0) {
-    return <div className="afy-loader">Chargement du rêve…</div>;
+    return <div className="afy-loader">{t("aetherfy.home.loading")}</div>;
   }
 
+  const activeChip = CHIPS.find((c) => c.key === chip);
+  const quickFallback = historyList.length === 0 ? normals.slice(1, 5) : [];
+
   return (
-    <div>
-      {/* CHIPS */}
-      <div className="afy-chips">
-        {CHIPS.map((c) => (
-          <button
-            key={c.key}
-            type="button"
-            className={`afy-chip${chip === c.key ? " afy-chip--active" : ""}`}
-            onClick={() => setChip(c.key)}
-          >
-            {c.label}
-          </button>
-        ))}
+    <>
+      {/* ── Puces de catégories + bouton actualiser ──────────────────────── */}
+      <div className="avm-vh-head">
+        <div className="avm-vh-chips">
+          {CHIPS.map((c) => (
+            <button
+              key={c.key}
+              type="button"
+              className={`avm-vh-chip${chip === c.key ? " is-active" : ""}`}
+              onClick={() => setChip(c.key)}
+            >
+              {t(c.labelKey)}
+            </button>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          className="avm-vh-btn avm-vh-btn--small"
+          onClick={() => void load(true)}
+          disabled={refreshing}
+          title={t("aetherfy.videoHub.refreshFeed")}
+        >
+          <RefreshCw size={13} className={refreshing ? "afy-spin" : undefined} />
+          <span>{t("aetherfy.subscription.refresh")}</span>
+        </button>
       </div>
 
-      {/* HERO (vidéos normales uniquement) */}
-      {heroVideo && chip === "all" && (
-        <section className="afy-hero">
-          {heroVideo.thumbnail_url && (
-            <div
-              className="afy-hero__backdrop"
-              style={{ backgroundImage: `url(${heroVideo.thumbnail_url})` }}
-            />
-          )}
-          <div className="afy-hero__scrim" />
-          <div className="afy-hero__content">
-            <span className="afy-hero__badge">
-              <Sparkles size={12} /> À LA UNE
-            </span>
-            <h1 className="afy-hero__title">{heroVideo.title}</h1>
-            <div className="afy-hero__meta">
-              {heroVideo.channel ?? "Chaîne inconnue"}
-              {heroVideo.views ? ` • ${formatViews(heroVideo.views)} vues` : ""}
-            </div>
-            <div className="afy-hero__actions">
-              <button
-                type="button"
-                className="afy-btn-primary"
-                onClick={() => {
-                  play({
-                    id: heroVideo.id,
-                    title: heroVideo.title,
-                    path: heroVideo.source
-                      ? `${heroVideo.source}:${heroVideo.youtube_id}`
-                      : heroVideo.youtube_id,
-                    libraryId: -1,
-                    isPrivate: false,
-                  });
-                  navigate(`/aetherfy/watch/${heroVideo.youtube_id}`);
-                }}
-              >
-                <Play size={14} fill="#fff" /> Lire maintenant
-              </button>
-              <button type="button" className="afy-btn-secondary">
-                <Bookmark size={14} /> Ma liste
-              </button>
-            </div>
-          </div>
-        </section>
+      {/* ── État vide si aucun abonnement ───────────────────────────────── */}
+      {subscriptions.length === 0 && (
+        <div className="avm-vh-empty">
+          <Tv size={32} />
+          <strong>{t("aetherfy.videoHub.feedEmptyTitle")}</strong>
+          <p>{t("aetherfy.videoHub.feedEmptyHint")}</p>
+          <button
+            type="button"
+            className="avm-vh-btn avm-vh-btn--primary"
+            onClick={() => navigate("/aetherfy/subscriptions")}
+          >
+            <Users size={14} />
+            <span>{t("aetherfy.videoHub.nav.subscriptions")}</span>
+          </button>
+        </div>
       )}
 
-      {/* RANGÉE SHORTS (backend-first) */}
-      {chip === "all" && shorts.length > 0 && (
-        <section className="afy-row">
-          <h2 className="afy-row__title" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <Zap size={18} style={{ color: "#ff2e63" }} /> Shorts
-          </h2>
-          <div className="afy-shorts-shelf">
-            {shorts.slice(0, 12).map((v) => (
+      {/* ── Bento Hero : À la une + Reprendre / Récents ─────────────────── */}
+      {heroVideo && chip === "all" && (
+        <div className="avm-vh-bento">
+          <section className="avm-vh-stage">
+            {heroVideo.thumbnail_url && (
+              <img
+                src={heroVideo.thumbnail_url}
+                alt=""
+                className="avm-vh-stage__bg"
+                decoding="async"
+              />
+            )}
+            <div className="avm-vh-stage__scrim" />
+            <div className="avm-vh-stage__body">
+              <div
+                className="avm-vh-stage__thumb"
+                onClick={() =>
+                  navigate(`/aetherfy/watch/${heroVideo.youtube_id}`, {
+                    state: { video: heroVideo },
+                  })
+                }
+              >
+                {heroVideo.thumbnail_url && (
+                  <img src={heroVideo.thumbnail_url} alt={heroVideo.title} decoding="async" />
+                )}
+              </div>
+
+              <div className="avm-vh-stage__info">
+                <span className="avm-vh-kicker">
+                  <Sparkles size={12} /> {t("aetherfy.home.featured")}
+                </span>
+                <h2 className="avm-vh-stage__title">{heroVideo.title}</h2>
+                <button
+                  type="button"
+                  className="avm-vh-stage__channel"
+                  onClick={() => {
+                    if (heroVideo.subId) navigate(`/aetherfy/subscription/${heroVideo.subId}`);
+                  }}
+                >
+                  {heroVideo.channelAvatar && <img src={heroVideo.channelAvatar} alt="" />}
+                  <span>
+                    {heroVideo.channel ?? t("aetherfy.home.unknownChannel")}
+                    {heroVideo.views
+                      ? ` • ${formatViews(heroVideo.views)} ${t("aetherfy.home.viewsUnit")}`
+                      : ""}
+                  </span>
+                </button>
+
+                <div className="avm-vh-stage__actions">
+                  <button
+                    type="button"
+                    className="avm-vh-btn avm-vh-btn--primary"
+                    onClick={() =>
+                      navigate(`/aetherfy/watch/${heroVideo.youtube_id}`, {
+                        state: { video: heroVideo },
+                      })
+                    }
+                  >
+                    <Play size={14} fill="#fff" /> {t("aetherfy.home.playNow")}
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`avm-vh-btn${heroSaved ? " avm-vh-btn--active" : ""}`}
+                    onClick={() => {
+                      const next = toggleWatchLater({
+                        youtube_id: heroVideo.youtube_id,
+                        source: heroVideo.source,
+                        title: heroVideo.title,
+                        thumbnail_url: heroVideo.thumbnail_url,
+                        channel: heroVideo.channel ?? null,
+                        duration_seconds: heroVideo.duration_seconds,
+                        added_at: Math.floor(Date.now() / 1000),
+                      });
+                      setHeroSaved(next);
+                    }}
+                  >
+                    {heroSaved ? <Check size={14} /> : <Bookmark size={14} />}
+                    <span>
+                      {heroSaved ? t("aetherfy.videoHub.savedWatchLater") : t("aetherfy.home.myList")}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="avm-vh-btn"
+                    title={t("aetherfy.videoHub.addToPlaylist")}
+                    onClick={() =>
+                      setPickerVideo({
+                        youtube_id: heroVideo.youtube_id,
+                        title: heroVideo.title,
+                        thumbnail_url: heroVideo.thumbnail_url,
+                        duration_seconds: heroVideo.duration_seconds,
+                        channel: heroVideo.channel ?? null,
+                        source: heroVideo.source,
+                      })
+                    }
+                  >
+                    <ListPlus size={14} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <aside className="avm-vh-panel">
+            <div className="avm-vh-head">
+              <h2>
+                {historyList.length > 0 ? <History size={15} /> : <Clock size={15} />}
+                <span>{t("aetherfy.videoHub.quickResumeTitle")}</span>
+              </h2>
+              {historyList.length > 0 && (
+                <button
+                  type="button"
+                  className="avm-vh-btn avm-vh-btn--small"
+                  onClick={() => navigate("/aetherfy/history")}
+                >
+                  {t("aetherfy.home.seeAll")}
+                </button>
+              )}
+            </div>
+
+            {historyList.length === 0 && quickFallback.length === 0 ? (
+              <p className="avm-vh-head-sub" style={{ margin: 0 }}>
+                {t("aetherfy.videoHub.quickResumeEmpty")}
+              </p>
+            ) : (
+              <div className="avm-vh-quick-list">
+                {historyList.map((item) => (
+                  <button
+                    key={`${item.source}-${item.youtube_id}`}
+                    type="button"
+                    className="avm-vh-quick-item"
+                    onClick={() =>
+                      navigate(`/aetherfy/watch/${item.youtube_id}`, {
+                        state: {
+                          video: {
+                            id: 0,
+                            subscription_id: 0,
+                            youtube_id: item.youtube_id,
+                            title: item.title,
+                            description: null,
+                            thumbnail_url: item.thumbnail_url,
+                            duration_seconds: item.duration_seconds,
+                            published_at: null,
+                            added_at: item.added_at,
+                            source: item.source,
+                            mode: "video",
+                            is_short: false,
+                            channel: item.channel,
+                          },
+                        },
+                      })
+                    }
+                  >
+                    {item.thumbnail_url ? (
+                      <img
+                        src={item.thumbnail_url}
+                        alt=""
+                        className="avm-vh-quick-thumb"
+                        loading="lazy"
+                      />
+                    ) : (
+                      <span className="avm-vh-quick-thumb" />
+                    )}
+                    <span className="avm-vh-quick-meta">
+                      <strong>{item.title}</strong>
+                      <small>{item.channel ?? t("aetherfy.home.unknownChannel")}</small>
+                    </span>
+                  </button>
+                ))}
+                {quickFallback.map((v) => (
+                  <button
+                    key={`q-${v.source}-${v.youtube_id}`}
+                    type="button"
+                    className="avm-vh-quick-item"
+                    onClick={() => navigate(`/aetherfy/watch/${v.youtube_id}`, { state: { video: v } })}
+                  >
+                    {v.thumbnail_url ? (
+                      <img src={v.thumbnail_url} alt="" className="avm-vh-quick-thumb" loading="lazy" />
+                    ) : (
+                      <span className="avm-vh-quick-thumb" />
+                    )}
+                    <span className="avm-vh-quick-meta">
+                      <strong>{v.title}</strong>
+                      <small>{v.channel ?? t("aetherfy.home.unknownChannel")}</small>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </aside>
+        </div>
+      )}
+
+      {/* ── Fil chronologique "Dernières sorties" ────────────────────────── */}
+      {chip === "all" && normals.length > 1 && (
+        <section className="avm-vh-panel">
+          <header className="avm-vh-head">
+            <h2>{t("aetherfy.videoHub.latestFeedTitle")}</h2>
+            {normals.length > latestShown && (
+              <button
+                type="button"
+                className="avm-vh-btn avm-vh-btn--small"
+                onClick={() => setLatestShown((n) => n + 12)}
+              >
+                {t("aetherfy.subscription.showMoreRemaining", {
+                  count: normals.length - latestShown,
+                })}
+              </button>
+            )}
+          </header>
+          <div className="avm-vh-grid">
+            {normals.slice(0, latestShown).map((v) => (
               <AetherFyVideoCard
-                key={`short-${v.source}-${v.youtube_id}`}
+                key={`latest-${v.source}-${v.youtube_id}`}
                 video={v}
-                variant="short"
+                onPickPlaylist={setPickerVideo}
               />
             ))}
           </div>
         </section>
       )}
 
-      {/* RANGÉES PAR ABONNEMENT (horizontales seulement) */}
-      {chip === "all" &&
-        subscriptions.slice(0, 4).map((sub) => (
-          <SubscriptionRow
-            key={sub.id}
-            subscription={sub}
-            videos={normals.filter((v) => v.subId === sub.id)}
-            onOpenAll={() => navigate(`/aetherfy/subscription/${sub.id}`)}
-          />
-        ))}
+      {/* ── Étagère Shorts ──────────────────────────────────────────────── */}
+      {chip === "all" && shorts.length > 0 && (
+        <section className="avm-vh-panel">
+          <header className="avm-vh-head">
+            <h2>
+              <Zap size={16} style={{ color: "#ff2e63" }} />
+              <span>{t("aetherfy.home.shortsTitle")}</span>
+            </h2>
+            <button
+              type="button"
+              className="avm-vh-btn avm-vh-btn--small"
+              onClick={() => setChip("shorts")}
+            >
+              {t("aetherfy.home.seeAll")}
+            </button>
+          </header>
+          <div className="avm-vh-shorts-shelf">
+            {shorts.slice(0, 12).map((v) => (
+              <AetherFyVideoCard
+                key={`short-${v.source}-${v.youtube_id}`}
+                video={v}
+                variant="short"
+                onPickPlaylist={setPickerVideo}
+              />
+            ))}
+          </div>
+        </section>
+      )}
 
-      {/* GRILLE FILTRÉE */}
+      {/* ── Rangées par abonnement ───────────────────────────────────────── */}
+      {chip === "all" &&
+        subscriptions.slice(0, 6).map((sub) => {
+          const subVideos = normals.filter((v) => v.subId === sub.id).slice(0, 8);
+          if (subVideos.length === 0) return null;
+          return (
+            <section key={sub.id} className="avm-vh-panel">
+              <header className="avm-vh-head">
+                <h2>
+                  {sub.thumbnail_url && (
+                    <img src={sub.thumbnail_url} alt="" className="avm-vh-channel-avatar" />
+                  )}
+                  <span>{sub.name}</span>
+                </h2>
+                <button
+                  type="button"
+                  className="avm-vh-btn avm-vh-btn--small"
+                  onClick={() => navigate(`/aetherfy/subscription/${sub.id}`)}
+                >
+                  {t("aetherfy.home.seeAll")}
+                </button>
+              </header>
+              <div className="avm-vh-grid">
+                {subVideos.map((v) => (
+                  <AetherFyVideoCard
+                    key={`${sub.id}-${v.source}-${v.youtube_id}`}
+                    video={v}
+                    onPickPlaylist={setPickerVideo}
+                  />
+                ))}
+              </div>
+            </section>
+          );
+        })}
+
+      {/* ── Grille filtrée (puces) ───────────────────────────────────────── */}
       {chip !== "all" && (
-        <section className="afy-row">
-          <h2 className="afy-row__title">{CHIPS.find((c) => c.key === chip)?.label ?? "Vidéos"}</h2>
+        <section className="avm-vh-panel">
+          <header className="avm-vh-head">
+            <h2>{activeChip ? t(activeChip.labelKey) : t("aetherfy.home.videosFallback")}</h2>
+            <span className="avm-vh-head-sub">
+              {t("aetherfy.videoHub.searchResultsCount", { count: filtered.length })}
+            </span>
+          </header>
           {filtered.length === 0 ? (
-            <div className="afy-empty">
-              <div className="afy-empty__title">Aucune vidéo dans cette catégorie</div>
-              <div>Abonnez-vous à plus de chaînes pour enrichir le rêve.</div>
+            <div className="avm-vh-empty">
+              <strong>{t("aetherfy.home.emptyCategory")}</strong>
+              <p>{t("aetherfy.home.emptyCategoryHint")}</p>
             </div>
           ) : (
-            <div className={`afy-grid${chip === "shorts" ? " afy-grid--shorts" : ""}`}>
-              {filtered.slice(0, 24).map((v) => (
+            <div className={`avm-vh-grid${chip === "shorts" ? " avm-vh-grid--shorts" : ""}`}>
+              {filtered.slice(0, 36).map((v) => (
                 <AetherFyVideoCard
-                  key={`${v.source}-${v.youtube_id}`}
+                  key={`flt-${v.source}-${v.youtube_id}`}
                   video={v}
                   variant={chip === "shorts" ? "short" : "normal"}
+                  onPickPlaylist={setPickerVideo}
                 />
               ))}
             </div>
           )}
         </section>
       )}
-    </div>
-  );
-}
 
-function SubscriptionRow({
-  subscription,
-  videos,
-  onOpenAll,
-}: {
-  subscription: VaultTubeSubscription;
-  videos: AetherFyVideo[];
-  onOpenAll: () => void;
-}) {
-  if (videos.length === 0) return null;
-  return (
-    <section className="afy-row">
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        <h2 className="afy-row__title" style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          {subscription.thumbnail_url && (
-            <img src={subscription.thumbnail_url} alt="" className="afy-row__avatar" />
-          )}
-          {subscription.name}
-        </h2>
-        <button type="button" className="afy-btn-secondary" onClick={onOpenAll}>
-          Tout voir →
-        </button>
-      </div>
-      <div className="afy-grid">
-        {videos.slice(0, 8).map((v) => (
-          <AetherFyVideoCard key={`${v.source}-${v.youtube_id}`} video={v} />
-        ))}
-      </div>
-    </section>
+      {pickerVideo && (
+        <VaultTubePlaylistPicker
+          video={pickerVideo}
+          mode="video"
+          onClose={() => setPickerVideo(null)}
+        />
+      )}
+    </>
   );
 }

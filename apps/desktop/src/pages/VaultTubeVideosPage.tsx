@@ -9,12 +9,14 @@ import {
   type VaultTubeSubscription,
   type VaultTubeVideo,
 } from "../features/vaulttube/api";
-import { usePlayer } from "../player/PlayerContext";
+import { usePlayerCore } from "../player/PlayerContext";
+import { artistFromChannel } from "../features/vaulttube/artist";
 import { VaultTubeVideoGrid } from "./VaultTubeVideoGrid";
 import { VaultTubeTrackList } from "./VaultTubeTrackList";
 import { VaultTubePlaylistPicker, type PickableVideo } from "../components/VaultTubePlaylistPicker";
 import "./pages.css";
 import { useGoBack } from "../hooks/useGoBack";
+import { useI18n } from "../i18n";
 
 type SortKey = "recent" | "old" | "alpha";
 
@@ -32,9 +34,10 @@ const selectStyle: CSSProperties = {
  * clic. Phase 3 : chaque élément de la file porte `mode` → la vue
  * immersive (audio Spotify / vidéo YouTube) s'ouvre automatiquement. */
 export function VaultTubeVideosPage() {
+  const { t, locale } = useI18n();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { playQueue } = usePlayer();
+  const { playQueue } = usePlayerCore();
   const [pickerVideo, setPickerVideo] = useState<PickableVideo | null>(null);
   const [subscription, setSubscription] = useState<VaultTubeSubscription | null>(null);
   const [videos, setVideos] = useState<VaultTubeVideo[]>([]);
@@ -71,10 +74,10 @@ export function VaultTubeVideosPage() {
     arr.sort((a, b) => a.id - b.id);
   } else {
     // Alphabétique par titre
-    arr.sort((a, b) => a.title.localeCompare(b.title, "fr"));
+    arr.sort((a, b) => a.title.localeCompare(b.title, locale));
   }
   return arr;
-}, [videos, sort]);
+}, [videos, sort, locale]);
 
   const handleRefresh = async () => {
     if (!id) return;
@@ -94,6 +97,15 @@ export function VaultTubeVideosPage() {
       path: watchUrl(v.source, v.youtube_id),
       libraryId: -1,
       mode: v.mode,
+      thumbnail:
+        v.thumbnail_url ??
+        (v.source === "youtube" ? `https://i.ytimg.com/vi/${v.youtube_id}/hqdefault.jpg` : undefined),
+      youtubeId: v.source === "youtube" ? v.youtube_id : undefined,
+      channel:
+        artistFromChannel(v.channel) ??
+        artistFromChannel(subscription?.name) ??
+        subscription?.name ??
+        undefined,
     }));
     const index = sorted.findIndex((v) => v.youtube_id === clicked.youtube_id);
     if (index !== -1) playQueue(queue, index);
@@ -104,7 +116,7 @@ export function VaultTubeVideosPage() {
       <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 18 }}>
         <Button variant="secondary" onClick={goBack}>
           <ArrowLeft size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-          Retour
+          {t("common.back")}
         </Button>
         {subscription?.thumbnail_url ? (
           <img
@@ -131,7 +143,7 @@ export function VaultTubeVideosPage() {
         )}
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: 20, fontWeight: 700 }}>
-            {subscription?.name ?? "Chargement…"}
+            {subscription?.name ?? t("aetherfy.vaultTube.videosLoading")}
           </div>
           <div
             style={{
@@ -139,32 +151,32 @@ export function VaultTubeVideosPage() {
               color: subscription?.mode === "audio" ? "#1db954" : "var(--color-text-muted, #9a9aa3)",
             }}
           >
-            {videos.length} {subscription?.mode === "audio" ? "titre(s)" : "vidéo(s)"}
+            {videos.length} {subscription?.mode === "audio" ? t("aetherfy.vaultTube.tracksCountLabel") : t("aetherfy.vaultTube.videosCountLabel")}
           </div>
         </div>
         <select
           value={sort}
           onChange={(e) => setSort(e.target.value as SortKey)}
           style={selectStyle}
-          title="Trier les vidéos"
+          title={t("aetherfy.vaultTube.sortVideosTitle")}
         >
-          <option value="recent">Plus récentes</option>
-          <option value="old">Plus anciennes</option>
-          <option value="alpha">Titre A → Z</option>
+          <option value="recent">{t("aetherfy.vaultTube.sortRecent")}</option>
+          <option value="old">{t("aetherfy.vaultTube.sortOld")}</option>
+          <option value="alpha">{t("aetherfy.vaultTube.sortAlpha")}</option>
         </select>
         <Button variant="secondary" onClick={() => navigate(`/vaulttube/${id}/playlists`)}>
           <ListVideo size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-          Playlists
+          {t("aetherfy.vaultTube.playlistsBtn")}
         </Button>
         <Button variant="secondary" onClick={() => void handleRefresh()} disabled={refreshing}>
           <RefreshCw size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-          {refreshing ? "Synchro…" : "Actualiser"}
+          {refreshing ? t("aetherfy.vaultTube.syncingBtn") : t("aetherfy.vaultTube.refreshBtn")}
         </Button>
       </div>
 
       {sorted.length === 0 && !refreshing && (
         <p style={{ color: "var(--color-text-muted, #9a9aa3)", textAlign: "center", padding: 40 }}>
-          Aucune vidéo. Cliquez sur Actualiser pour synchroniser.
+          {t("aetherfy.vaultTube.videosEmpty")}
         </p>
       )}
 
@@ -185,7 +197,7 @@ export function VaultTubeVideosPage() {
           onPlay={(index) => handlePlay(sorted[index])}
           renderActions={(index) => (
             <button
-              title="Ajouter à une playlist"
+              title={t("aetherfy.vaultTube.addToPlaylistTitle")}
               style={{ background: "transparent", border: "none", cursor: "pointer", color: "var(--color-text-muted, #9a9aa3)", padding: 6, display: "inline-flex" }}
               onClick={() =>
                 setPickerVideo({

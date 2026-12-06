@@ -25,8 +25,8 @@
 use super::mpv_ffi::{self, MpvFunctions};
 use std::ffi::c_void;
 use std::os::raw::c_int;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::ipc::{Channel, InvokeResponseBody};
 
@@ -53,6 +53,7 @@ impl ActiveThreadGuard {
 impl Drop for ActiveThreadGuard {
     fn drop(&mut self) {
         let remaining = ACTIVE_RENDER_THREADS.fetch_sub(1, Ordering::SeqCst) - 1;
+        clear_latest_frame();
         log::info!(
             "[playback_engine] [AV-DIAG] thread de rendu arrêté — threads actifs restants : {remaining}"
         );
@@ -64,11 +65,39 @@ impl Drop for ActiveThreadGuard {
 /// test réel : `player_pull_frame` renvoyait 0 octet). Lu par
 /// `pull_latest_frame()`, appelé par la commande `player_pull_frame`.
 static LATEST_FRAME: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+/// Horodatage monotone (ms depuis le 1er appel) du dernier `player_pull_frame`.
+/// Tant qu'aucune fenêtre PiP/client ne tire de frames, `sw_render` évite le
+/// `.clone()` (~8,3 Mo/image) vers `LATEST_FRAME`.
+static LAST_PULL_AT_MS: AtomicU64 = AtomicU64::new(0);
+const PULL_ACTIVE_WINDOW_MS: u64 = 3_000;
+
+fn monotonic_ms() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    let start = START.get_or_init(Instant::now);
+    // +1 garantit une valeur non nulle (0 = jamais appelé).
+    (start.elapsed().as_millis() as u64).saturating_add(1)
+}
+
+fn is_pull_consumer_active() -> bool {
+    let last = LAST_PULL_AT_MS.load(Ordering::Relaxed);
+    if last == 0 {
+        return false;
+    }
+    monotonic_ms().saturating_sub(last) <= PULL_ACTIVE_WINDOW_MS
+}
+
+/// Libère le slot statique `LATEST_FRAME` quand la lecture s'arrête.
+pub fn clear_latest_frame() {
+    let mut guard = LATEST_FRAME.lock().unwrap_or_else(|p| p.into_inner());
+    guard.clear();
+    guard.shrink_to(0);
+}
 
 /// Renvoie une copie de la dernière image rendue (format
 /// `[largeur:u32 LE][hauteur:u32 LE][pts_ms:f64 LE][pixels RGB0]`),
 /// ou un Vec vide si aucune image n'a encore été rendue.
 pub fn pull_latest_frame() -> Vec<u8> {
+    LAST_PULL_AT_MS.store(monotonic_ms(), Ordering::Relaxed);
     LATEST_FRAME.lock().unwrap_or_else(|p| p.into_inner()).clone()
 }
 
@@ -602,10 +631,13 @@ pub fn run(
             buffer.extend_from_slice(&rendered[start..start + row_bytes]);
         }
         // ⚠️ Repli PiP (canal Tauri muet dans les fenêtres secondaires,
-        // prouvé en test réel) : copie de la dernière image partagée avec la
-        // commande `player_pull_frame` (voir mod.rs) — la fenêtre détachée
-        // « tire » ce buffer au lieu de le recevoir par le canal.
-        *LATEST_FRAME.lock().unwrap_or_else(|p| p.into_inner()) = buffer.clone();
+        // prouvé en test réel) : copie uniquement si un consommateur
+        // `player_pull_frame` est actif récemment (ou sur la toute
+        // première frame pour amorcer un PiP), évitant ~8,3 Mo/frame de
+        // clones inutiles pendant la lecture normale sur la fenêtre main.
+        if frame_index == 0 || is_pull_consumer_active() {
+            *LATEST_FRAME.lock().unwrap_or_else(|p| p.into_inner()) = buffer.clone();
+        }
         if !first_frame_logged {
             first_frame_logged = true;
             log::info!(

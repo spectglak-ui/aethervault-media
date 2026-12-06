@@ -3,6 +3,7 @@ import { Play, RefreshCw, X } from "lucide-react";
 import { Button, IconButton } from "@aethervault/ui-kit";
 import type { TitleSummary } from "@aethervault/shared-types";
 import { assetUrl } from "../lib/assetUrl";
+import { useI18n } from "../i18n";
 
 const CARD_W = 160;
 const GAP = 12;
@@ -83,6 +84,7 @@ interface TitleRouletteProps {
  * s'anime toujours. Ne lance JAMAIS la lecture : « Lecture » / « Rejouer ».
  */
 export function TitleRoulette({ titles, categoryName, onClose, onPlay }: TitleRouletteProps) {
+  const { t } = useI18n();
   const viewportRef = useRef<HTMLDivElement>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const [round, setRound] = useState(0);
@@ -211,19 +213,19 @@ export function TitleRoulette({ titles, categoryName, onClose, onPlay }: TitleRo
   return (
     <div className="avm-roulette">
       <div className="avm-roulette__header">
-        <h2>🎰 Roulette — {categoryName}</h2>
+        <h2>{t("library.roulette.title", { category: categoryName })}</h2>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
           <select
             className="avm-roulette__sound"
             value={sound}
             onChange={(event) => changeSound(event.target.value as RouletteSound)}
-            aria-label="Son de la roulette"
+            aria-label={t("library.roulette.soundAria")}
           >
-            <option value="off">Muet</option>
-            <option value="modern">Moderne</option>
-            <option value="yoooo">YOOOOOO</option>
+            <option value="off">{t("library.roulette.soundOff")}</option>
+            <option value="modern">{t("library.roulette.soundModern")}</option>
+            <option value="yoooo">{t("library.roulette.soundYoooo")}</option>
           </select>
-          <IconButton label="Fermer la roulette" onClick={onClose}>
+          <IconButton label={t("library.roulette.closeLabel")} onClick={onClose}>
             <X size={16} />
           </IconButton>
         </div>
@@ -259,7 +261,7 @@ export function TitleRoulette({ titles, categoryName, onClose, onPlay }: TitleRo
       </div>
       <div className="avm-roulette__footer">
         {phase === "spinning" || phase === "reset" ? (
-          <p className="avm-settings-muted">Le destin choisit…</p>
+          <p className="avm-settings-muted">{t("library.roulette.spinning")}</p>
         ) : winner ? (
           <>
             <p className="avm-roulette__winner-name">
@@ -269,11 +271,11 @@ export function TitleRoulette({ titles, categoryName, onClose, onPlay }: TitleRo
             <div className="avm-roulette__actions">
               <Button variant="primary" onClick={() => onPlay(winner)}>
                 <Play size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-                Lecture
+                {t("library.roulette.play")}
               </Button>
               <Button variant="secondary" onClick={replay}>
                 <RefreshCw size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-                Rejouer
+                {t("library.roulette.replay")}
               </Button>
             </div>
           </>

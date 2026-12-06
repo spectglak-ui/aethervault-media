@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { useI18n } from "../../i18n";
 
 type TypographySettings = { display: string; ui: string; body: string; mono: string };
 
@@ -36,6 +37,7 @@ function applyTypography(t: TypographySettings): void {
 /** 0.5.4 — Section Paramètres « Typographie » : 4 familles remplaçables,
     application immédiate + persistance en base (app_settings). */
 export function TypographySection() {
+  const { t } = useI18n();
   const [settings, setSettings] = useState<TypographySettings>(DEFAULTS);
 
   useEffect(() => {
@@ -55,15 +57,15 @@ export function TypographySection() {
   };
 
   const rows: { key: keyof TypographySettings; label: string; hint: string }[] = [
-    { key: "display", label: "Titres & hero", hint: "Grands titres de pages, fiches" },
-    { key: "ui", label: "Interface", hint: "Boutons, badges, onglets, navigation" },
-    { key: "body", label: "Corps de texte", hint: "Descriptions, synopsis, listes" },
-    { key: "mono", label: "Technique", hint: "Timecodes, durées, résolutions" },
+    { key: "display", label: t("settingsFull.typography.displayLabel"), hint: t("settingsFull.typography.displayHint") },
+    { key: "ui", label: t("settingsFull.typography.uiLabel"), hint: t("settingsFull.typography.uiHint") },
+    { key: "body", label: t("settingsFull.typography.bodyLabel"), hint: t("settingsFull.typography.bodyHint") },
+    { key: "mono", label: t("settingsFull.typography.monoLabel"), hint: t("settingsFull.typography.monoHint") },
   ];
 
   return (
     <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <h2 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>Typographie</h2>
+      <h2 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>{t("settingsFull.typography.title")}</h2>
       {rows.map((row) => (
         <div key={row.key} style={{ display: "flex", alignItems: "center", gap: 12 }}>
           <div style={{ flex: 1, minWidth: 0 }}>
@@ -88,15 +90,14 @@ export function TypographySection() {
           >
             {FONT_OPTIONS.map((f) => (
               <option key={f} value={f}>
-                {f === "system-ui" ? "Système (défaut)" : f}
+                {f === "system-ui" ? t("settingsFull.typography.systemDefault") : f}
               </option>
             ))}
           </select>
         </div>
       ))}
       <p style={{ fontSize: 11, color: "var(--color-text-muted, #9a9aa3)", margin: 0 }}>
-        Les changements s'appliquent immédiatement à toute l'application et sont
-        mémorisés (base locale).
+        {t("settingsFull.typography.description")}
       </p>
     </section>
   );

@@ -10,6 +10,7 @@ import { AuthGate } from "./auth/AuthGate";
 import { router } from "./router";
 import { AppBackdrop } from "./components/AppBackdrop";   // ← AJOUT
 import { applyPersistedTheme } from "./theme/persistedCustomTheme";
+import { I18nProvider } from "./i18n";
 
 /**
  * Racine de composition. Aiguille sur le label de la fenêtre Tauri
@@ -36,26 +37,28 @@ function App() {
   }, []);
 
   return (
-    <MotionConfig reducedMotion="user">
-      <ThemeProvider>
-        {windowLabel === "player" ? (
-          <ActiveProfileProvider>
-            <PlayerProvider>
-              <DetachedPlayerWindow />
-            </PlayerProvider>
-          </ActiveProfileProvider>
-        ) : (
-          <AuthGate>
+    <I18nProvider>
+      <MotionConfig reducedMotion="user">
+        <ThemeProvider>
+          {windowLabel === "player" ? (
             <ActiveProfileProvider>
               <PlayerProvider>
-                <AppBackdrop />                 {/* ← AJOUT */}
-                <RouterProvider router={router} />
+                <DetachedPlayerWindow />
               </PlayerProvider>
             </ActiveProfileProvider>
-          </AuthGate>
-        )}
-      </ThemeProvider>
-    </MotionConfig>
+          ) : (
+            <AuthGate>
+              <ActiveProfileProvider>
+                <PlayerProvider>
+                  <AppBackdrop />                 {/* ← AJOUT */}
+                  <RouterProvider router={router} />
+                </PlayerProvider>
+              </ActiveProfileProvider>
+            </AuthGate>
+          )}
+        </ThemeProvider>
+      </MotionConfig>
+    </I18nProvider>
   );
 }
 

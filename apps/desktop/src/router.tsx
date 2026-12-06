@@ -132,6 +132,7 @@ export const router = createHashRouter([
           { path: "watch/:videoId", element: <AetherFyWatchPage /> },
           { path: "subscription/:id", element: <AetherFySubscriptionPage /> },
           { path: "yt-playlist/:ytId", element: <AetherFyChannelPlaylistPage /> },
+          { path: "playlist-preview", element: <AetherFyChannelPlaylistPage /> },
           { path: "trending", element: <AetherFyTrendingPage /> },
           { path: "subscriptions", element: <AetherFySubscriptionsPage /> },
           { path: "library", element: <AetherFyLibraryPage /> },

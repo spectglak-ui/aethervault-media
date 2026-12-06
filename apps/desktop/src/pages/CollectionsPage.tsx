@@ -9,6 +9,7 @@ import { titleApi, type CollectionRecord } from "../features/title/api";
 import { categoryApi } from "../features/category/api";
 import { assetUrl } from "../lib/assetUrl";
 import { SmartCollectionsView } from "../features/collections/SmartCollectionsView";
+import { useI18n } from "../i18n";
 import "./pages.css";
 
 /**
@@ -19,6 +20,7 @@ import "./pages.css";
  */
 export function CollectionsPage() {
   const navigate = useNavigate();
+  const { t } = useI18n();
   const [collections, setCollections] = useState<CollectionRecord[] | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -64,7 +66,7 @@ export function CollectionsPage() {
   };
 
   const handleDelete = async (collection: CollectionRecord) => {
-    if (!window.confirm(`Supprimer la collection « ${collection.name} » ?`)) return;
+    if (!window.confirm(t("library.collections.deleteConfirm", { name: collection.name }))) return;
     await titleApi.deleteCollection(collection.id);
     if (selectedId === collection.id) setSelectedId(null);
     refreshCollections();
@@ -90,18 +92,18 @@ export function CollectionsPage() {
       <ModernPageHeader
         icon={<CollectionsIcon size={26} />}
         tint={PAGE_TINTS.collections}
-        kicker="Vos listes"
-        title="Collections"
-        description="Des collections automatiques (sagas, genres, réalisateurs…) et vos propres listes : à voir, favoris…"
+        kicker={t("library.collections.kicker")}
+        title={t("library.collections.title")}
+        description={t("library.collections.description")}
       />
-      <div className="avm-smart-tabs" role="tablist" aria-label="Type de collections">
+      <div className="avm-smart-tabs" role="tablist" aria-label={t("library.collections.tabsAria")}>
         <button
           role="tab"
           aria-selected={tab === "smart"}
           className={tab === "smart" ? "avm-chip avm-chip--active" : "avm-chip"}
           onClick={() => setTab("smart")}
         >
-          ✨ Intelligentes
+          {t("library.collections.tabSmart")}
         </button>
         <button
           role="tab"
@@ -109,7 +111,7 @@ export function CollectionsPage() {
           className={tab === "mine" ? "avm-chip avm-chip--active" : "avm-chip"}
           onClick={() => setTab("mine")}
         >
-          Mes collections
+          {t("library.collections.tabMine")}
         </button>
       </div>
       {tab === "smart" && <SmartCollectionsView categories={categories} />}
@@ -119,7 +121,7 @@ export function CollectionsPage() {
           <div className="avm-collections__create">
             <input
               className="avm-collections__input"
-              placeholder="Nouvelle collection…"
+              placeholder={t("library.collections.newPlaceholder")}
               value={newName}
               onChange={(event) => setNewName(event.target.value)}
               onKeyDown={(event) => {
@@ -135,9 +137,9 @@ export function CollectionsPage() {
             </Button>
           </div>
           {collections === null ? (
-            <p>Chargement…</p>
+            <p>{t("library.common.loading")}</p>
           ) : collections.length === 0 ? (
-            <p className="avm-settings-muted">Aucune collection pour l'instant.</p>
+            <p className="avm-settings-muted">{t("library.collections.noneYet")}</p>
           ) : (
             <ul className="avm-collections__list">
               {collections.map((collection) => (
@@ -154,7 +156,7 @@ export function CollectionsPage() {
                     <span className="avm-collections__count">{collection.count}</span>
                   </button>
                   <IconButton
-                    label={`Supprimer ${collection.name}`}
+                    label={t("library.collections.deleteLabel", { name: collection.name })}
                     onClick={() => void handleDelete(collection)}
                   >
                     <Trash2 size={14} />
@@ -168,15 +170,15 @@ export function CollectionsPage() {
           {selected === null ? (
             <EmptyState
               icon={<FolderHeart size={32} />}
-              title="Sélectionnez une collection"
-              description="Ou créez-en une nouvelle ci-contre."
+              title={t("library.collections.selectTitle")}
+              description={t("library.collections.selectDesc")}
             />
           ) : titles === null ? (
-            <p>Chargement…</p>
+            <p>{t("library.common.loading")}</p>
           ) : titles.length === 0 ? (
             <EmptyState
-              title="Collection vide"
-              description="Ajoutez des titres depuis leur page (bouton « Ajouter à une collection »)."
+              title={t("library.collections.emptyTitle")}
+              description={t("library.collections.emptyDesc")}
             />
           ) : (
             <div className="avm-category-grid avm-category-grid--posters">
@@ -190,7 +192,7 @@ export function CollectionsPage() {
                     )}
                     <span className="avm-explore-card__name">{title.name}</span>
                   </button>
-                  <IconButton label="Retirer de la collection" onClick={() => handleRemove(title.id)}>
+                  <IconButton label={t("library.collections.removeTitle")} onClick={() => handleRemove(title.id)}>
                     <X size={14} />
                   </IconButton>
                 </div>

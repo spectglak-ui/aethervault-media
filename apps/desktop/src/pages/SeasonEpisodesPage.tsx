@@ -13,6 +13,7 @@ import { CastRow, GenreRow } from "../components/TitleRows";
 import { WatchProgressBar, WatchStateBadge } from "../features/watchState/WatchStateBadge";
 import { useMediaWatchStates } from "../features/watchState/useWatchStates";
 import { watchStateApi } from "../features/watchState/api";
+import { translate, useI18n } from "../i18n";
 import "./pages.css";
 
 /**
@@ -25,6 +26,7 @@ export function SeasonEpisodesPage() {
   titleId: string;
   seasonId: string;
 }>();
+  const { t } = useI18n();
   const { playQueue } = usePlayer();
   const [title, setTitle] = useState<TitleDetails | null>(null);
   const [episodes, setEpisodes] = useState<EpisodeSummary[] | null>(null);
@@ -54,7 +56,11 @@ export function SeasonEpisodesPage() {
       (e) => {
         setDetectProgress({ done: e.payload.processed, total: e.payload.total });
         setDetectStatus(
-          `Analyse ${Math.min(e.payload.processed + 1, e.payload.total)}/${e.payload.total} : ${e.payload.current}`
+          translate("library.season.detectProgress", {
+            done: Math.min(e.payload.processed + 1, e.payload.total),
+            total: e.payload.total,
+            current: e.payload.current,
+          })
         );
       }
     ).then((fn) => (u1 = fn));
@@ -68,7 +74,7 @@ export function SeasonEpisodesPage() {
       }
       setDetecting(false);
       setDetectProgress(null);
-      setDetectStatus(`${e.payload.found} segment(s) enregistré(s).`);
+      setDetectStatus(translate("library.season.detectDone", { found: e.payload.found }));
     }).then((fn) => (u2 = fn));
     return () => {
       u1?.();
@@ -79,10 +85,10 @@ export function SeasonEpisodesPage() {
   const handleDetect = () => {
     if (!titleId) return;
     setDetecting(true);
-    setDetectStatus("Lancement de l'analyse audio…");
+    setDetectStatus(t("library.season.detectStart"));
     void invoke("detect_credits", { titleId: Number(titleId) }).catch(() => {
       setDetecting(false);
-      setDetectStatus("Échec de l'analyse.");
+      setDetectStatus(t("library.season.detectFailed"));
     });
   };
 
@@ -109,10 +115,10 @@ export function SeasonEpisodesPage() {
           return;
         }
         setDetecting(true);
-        setDetectStatus("Analyse automatique des génériques…");
+        setDetectStatus(t("library.season.detectAuto"));
         void invoke("detect_credits", { titleId: Number(titleId) }).catch(() => {
           setDetecting(false);
-          setDetectStatus("Échec de l'analyse.");
+          setDetectStatus(t("library.season.detectFailed"));
         });
       })
       .catch(() => {});
@@ -157,7 +163,9 @@ export function SeasonEpisodesPage() {
   }, [seasonId, refresh]);
 
   const season = title?.seasons.find((candidate) => String(candidate.id) === seasonId);
-  const seasonLabel = season ? season.name ?? `Saison ${season.season_number}` : "";
+  const seasonLabel = season
+    ? season.name ?? t("library.titleDetail.seasonFallback", { num: season.season_number })
+    : "";
 
   const handlePlay = async (clickedEpisode: EpisodeSummary) => {
     if (!episodes || !title) return;
@@ -171,7 +179,7 @@ export function SeasonEpisodesPage() {
             id: file.id,
             title: episode.name
               ? `${title.name} — ${episode.name}`
-              : `${title.name} — Épisode ${episode.episode_number}`,
+              : `${title.name} — ${t("library.season.episodeFallback", { num: episode.episode_number })}`,
             path: file.path,
             libraryId: file.library_id,
           };
@@ -212,12 +220,12 @@ export function SeasonEpisodesPage() {
   return (
     <div>
       <PageHeader
-        title={title ? `${title.name}${seasonLabel ? ` — ${seasonLabel}` : ""}` : "Épisodes"}
+        title={title ? `${title.name}${seasonLabel ? ` — ${seasonLabel}` : ""}` : t("library.season.episodesFallback")}
       />
       <div style={{ display: "flex", gap: 10, alignItems: "center", margin: "0 0 12px" }}>
         <Button variant="secondary" onClick={handleDetect} disabled={detecting}>
           <ScanLine size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-          {detecting ? "Analyse en cours…" : "Détecter les génériques"}
+          {detecting ? t("library.season.detecting") : t("library.season.detectCredits")}
         </Button>
         {detectStatus && <span className="avm-settings-muted">{detectStatus}</span>}
       </div>
@@ -245,11 +253,11 @@ export function SeasonEpisodesPage() {
           />
         </div>
       )}
-      {episodes === null && <p>Chargement…</p>}
+      {episodes === null && <p>{t("library.common.loading")}</p>}
       {episodes !== null && episodes.length === 0 && (
         <EmptyState
-          title="Aucun épisode"
-          description="Cette saison ne contient aucun épisode pour l'instant."
+          title={t("library.season.emptyTitle")}
+          description={t("library.season.emptyDesc")}
         />
       )}
       {episodes !== null && episodes.length > 0 && (
@@ -267,13 +275,13 @@ export function SeasonEpisodesPage() {
                 {still && <img src={still} alt="" className="avm-episode-row__still" />}
                 <div className="avm-episode-row__info">
                   <span>
-                    {episode.episode_number}. {episode.name ?? `Épisode ${episode.episode_number}`}
+                    {episode.episode_number}. {episode.name ?? t("library.season.episodeFallback", { num: episode.episode_number })}
                   </span>
                   {episode.media_file_id !== null && (
                     <span style={{ marginLeft: 8, display: "inline-flex", gap: 6 }}>
                       <WatchStateBadge status={watch?.status ?? "todo"} />
                       {watch?.status === "todo" && (
-                        <span className="avm-badge avm-badge--info">Disponible</span>
+                        <span className="avm-badge avm-badge--info">{t("library.season.available")}</span>
                       )}
                     </span>
                   )}
@@ -286,8 +294,8 @@ export function SeasonEpisodesPage() {
                   <button
                     type="button"
                     className="avm-watchtoggle"
-                    title={watch?.status === "done" ? "Marquer comme non vu" : "Marquer comme vu"}
-                    aria-label={watch?.status === "done" ? "Marquer comme non vu" : "Marquer comme vu"}
+                    title={watch?.status === "done" ? t("library.watchState.markUnseen") : t("library.watchState.markSeen")}
+                    aria-label={watch?.status === "done" ? t("library.watchState.markUnseen") : t("library.watchState.markSeen")}
                     onClick={(event) => {
                       event.stopPropagation();
                       toggleSeen(episode);

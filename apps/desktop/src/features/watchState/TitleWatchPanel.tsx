@@ -6,6 +6,7 @@ import { formatTime } from "../../player/formatTime";
 import { WatchProgressBar, WatchStateBadge } from "./WatchStateBadge";
 import { useMediaWatchStates, useResumeTarget, useTitleWatchStates } from "./useWatchStates";
 import { watchStateApi, type WatchState } from "./api";
+import { useI18n } from "../../i18n";
 import "./watchState.css";
 
 interface TitleWatchPanelProps {
@@ -24,6 +25,7 @@ interface TitleWatchPanelProps {
  */
 export function TitleWatchPanel({ title, categoryKey, starting, onPlayMovie }: TitleWatchPanelProps) {
   const navigate = useNavigate();
+  const { t } = useI18n();
   const isMovie = title.kind === "movie";
   const movieFileId = isMovie ? title.media_file_id : null;
   const mediaStates = useMediaWatchStates(movieFileId !== null ? [movieFileId] : null);
@@ -39,32 +41,35 @@ export function TitleWatchPanel({ title, categoryKey, starting, onPlayMovie }: T
     const next = status === "done" ? "todo" : "done";
     if (!isMovie && !window.confirm(
       next === "done"
-        ? "Marquer tous les épisodes de cette série comme vus ?"
-        : "Remettre tous les épisodes de cette série à « À voir » ? Les positions de reprise seront effacées."
+        ? t("library.watchState.confirmSeriesSeen")
+        : t("library.watchState.confirmSeriesUnseen")
     )) {
       return;
     }
     void watchStateApi.setTitleStatus(title.id, next).catch(() => {});
   };
 
-  let playLabel = "Lecture";
+  let playLabel = t("library.watchState.play");
   if (isMovie) {
     if (media?.status === "in_progress" && media.position_seconds) {
-      playLabel = `Reprendre à ${formatTime(media.position_seconds)}`;
+      playLabel = t("library.watchState.resumeAt", { time: formatTime(media.position_seconds) });
     } else if (status === "done") {
-      playLabel = "Revoir";
+      playLabel = t("library.watchState.rewatch");
     }
   } else if (resume) {
-    const episode = `S${resume.season_number} · É${resume.episode_number}`;
+    const episode = t("library.watchState.episodeCode", {
+      season: resume.season_number,
+      episode: resume.episode_number,
+    });
     if (resume.status === "in_progress") {
       playLabel =
         resume.resume_seconds && resume.resume_seconds > 0
-          ? `Reprendre ${episode} à ${formatTime(resume.resume_seconds)}`
-          : `Reprendre ${episode}`;
+          ? t("library.watchState.resumeEpAt", { ep: episode, time: formatTime(resume.resume_seconds) })
+          : t("library.watchState.resumeEp", { ep: episode });
     } else if ((state?.watched ?? 0) > 0) {
-      playLabel = `Épisode suivant · ${episode}`;
+      playLabel = t("library.watchState.nextEp", { ep: episode });
     } else {
-      playLabel = `Commencer · ${episode}`;
+      playLabel = t("library.watchState.startEp", { ep: episode });
     }
   }
 
@@ -81,7 +86,7 @@ export function TitleWatchPanel({ title, categoryKey, starting, onPlayMovie }: T
         )}
         {!isMovie && state && state.total > 1 && (
           <span className="avm-watchpanel__hint">
-            {state.watched}/{state.total} épisodes vus
+            {t("library.watchState.episodesWatched", { watched: state.watched, total: state.total })}
           </span>
         )}
       </div>
@@ -111,7 +116,7 @@ export function TitleWatchPanel({ title, categoryKey, starting, onPlayMovie }: T
             ) : (
               <Eye size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
             )}
-            {status === "done" ? "Marquer comme non vu" : "Marquer comme vu"}
+            {status === "done" ? t("library.watchState.markUnseen") : t("library.watchState.markSeen")}
           </Button>
         )}
       </div>

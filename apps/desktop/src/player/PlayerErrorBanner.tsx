@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
 import { usePlayer } from "./PlayerContext";
+import { useI18n } from "../i18n";
 
 /**
  * Bannière d'erreur du lecteur (0.4.1 audit UX) : affiche les erreurs
@@ -7,6 +8,7 @@ import { usePlayer } from "./PlayerContext";
  * canvas vidéo pour que l'utilisateur comprenne pourquoi rien ne se passe.
  */
 export function PlayerErrorBanner() {
+  const { t } = useI18n();
   const { lastError, dismissError } = usePlayer();
   
   if (!lastError) return null;
@@ -38,7 +40,7 @@ export function PlayerErrorBanner() {
       <span style={{ flex: 1 }}>{lastError}</span>
       <button
         onClick={dismissError}
-        aria-label="Fermer l'erreur"
+        aria-label={t("socialTv.playerExtra.dismissErrorAria")}
         style={{
           background: "transparent",
           border: "1px solid rgba(255, 59, 48, 0.4)",
@@ -53,7 +55,7 @@ export function PlayerErrorBanner() {
         }}
       >
         <X size={14} />
-        Fermer
+        {t("socialTv.playerExtra.closeErrorBtn")}
       </button>
     </div>
   );

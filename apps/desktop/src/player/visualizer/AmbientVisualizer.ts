@@ -61,8 +61,19 @@ export class AmbientVisualizer {
     if (!ctx) throw new Error("Canvas 2D non supporté");
     this.ctx = ctx;
     addEventListener("resize", this.resize);
+    document.addEventListener("visibilitychange", this.onVisibility);
     this.resize();
   }
+
+  private onVisibility = () => {
+    if (document.hidden) {
+      this.running = false;
+      cancelAnimationFrame(this.raf);
+      this.raf = 0;
+    } else if (this.active) {
+      this.start();
+    }
+  };
 
   private resize = () => {
     this.dpr = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -73,6 +84,9 @@ export class AmbientVisualizer {
   /** 0.6.1 : pilote la transition lecture ↔ pause. */
   setActive(active: boolean) {
     this.active = active;
+    if (active && !document.hidden) {
+      this.start();
+    }
   }
 
   setFrame(f: SpectrumFrame) {
@@ -85,13 +99,18 @@ export class AmbientVisualizer {
   }
 
   start() {
-    if (this.running) return;
+    if (this.running || document.hidden) return;
     this.running = true;
     this.lastNow = performance.now();
     const tick = () => {
       if (!this.running) return;
-      this.draw();
-      this.raf = requestAnimationFrame(tick);
+      const keepGoing = this.draw();
+      if (keepGoing) {
+        this.raf = requestAnimationFrame(tick);
+      } else {
+        this.running = false;
+        this.raf = 0;
+      }
     };
     this.raf = requestAnimationFrame(tick);
   }
@@ -99,19 +118,21 @@ export class AmbientVisualizer {
   stop() {
     this.running = false;
     cancelAnimationFrame(this.raf);
+    this.raf = 0;
     this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
   }
 
   destroy() {
     this.stop();
     removeEventListener("resize", this.resize);
+    document.removeEventListener("visibilitychange", this.onVisibility);
   }
 
   private idx(ix: number, iy: number) {
     return iy * (COLS + 1) + ix;
   }
 
-  private draw() {
+  private draw(): boolean {
     const { ctx, canvas } = this;
     const w = canvas.width;
     const h = canvas.height;
@@ -119,16 +140,18 @@ export class AmbientVisualizer {
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastNow) / 1000));
     this.lastNow = now;
 
-    // 0.6.1 : l'énergie suit la pause/lecture en douceur (~0,5 s).
+    // 0.6.1 : l'énergie suit la pause/lecture en douceur (~0,5 s),
+    // puis la boucle rAF s'arrête dès que le fondu est terminé.
     this.energy += ((this.active ? 1 : 0) - this.energy) * Math.min(1, dt * 2.2);
+    const settledIdle = !this.active && this.energy < 0.005;
+    if (settledIdle) this.energy = 0;
     const e = this.energy;
     const bass = this.smoothBass * e;
     const mid = this.smoothMid * e;
     this.curTreble = this.smoothTreble * e;
     this.curPulse = this.pulse * e;
 
-    // La houle ne s'arrête jamais : vitesse plancher en pause.
-    if (!this.reduced) this.t += dt * (0.18 + 0.35 * e + mid * 1.1);
+    if (!this.reduced && !settledIdle) this.t += dt * (0.18 + 0.35 * e + mid * 1.1);
 
     const amp = 0.1 + 0.16 * e + bass * 0.85 + this.curPulse * 0.4;
     const kickPhase = (now / 1000) * 9;
@@ -155,6 +178,7 @@ export class AmbientVisualizer {
         this.tri(ix + 1, iy, ix + 1, iy + 1, ix, iy + 1, lx, ly, lz);
       }
     }
+    return !this.reduced && !settledIdle;
   }
 
   private tri(

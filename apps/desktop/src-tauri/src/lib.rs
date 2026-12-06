@@ -258,6 +258,7 @@ pub fn run() {
             commands::music::music_search_audiobooks,
             commands::music::music_resolve_track,
             commands::music::music_set_match,
+            commands::music::music_get_lyrics,
             commands::vaulttube::vaulttube_create_user_playlist,
             commands::vaulttube::vaulttube_list_user_playlists,
             commands::vaulttube::vaulttube_delete_user_playlist,

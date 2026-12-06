@@ -11,32 +11,43 @@ import {
   Radio,
   Sparkles,
 } from "lucide-react";
+import { useI18n } from "../../i18n";
 
 interface NavEntry {
   path: string;
-  label: string;
+  labelKey:
+    | "aetherfy.sidebar.home"
+    | "aetherfy.sidebar.trending"
+    | "aetherfy.sidebar.subscriptions"
+    | "aetherfy.sidebar.library"
+    | "aetherfy.sidebar.history"
+    | "aetherfy.sidebar.watchLater"
+    | "aetherfy.sidebar.liked"
+    | "aetherfy.sidebar.music"
+    | "aetherfy.sidebar.live";
   icon: typeof Home;
 }
 
 const PRIMARY_NAV: NavEntry[] = [
-  { path: "/aetherfy", label: "Accueil", icon: Home },
-  { path: "/aetherfy/trending", label: "Tendances", icon: Flame },
-  { path: "/aetherfy/subscriptions", label: "Abonnements", icon: Users },
-  { path: "/aetherfy/library", label: "Bibliothèque", icon: Library },
+  { path: "/aetherfy", labelKey: "aetherfy.sidebar.home", icon: Home },
+  { path: "/aetherfy/trending", labelKey: "aetherfy.sidebar.trending", icon: Flame },
+  { path: "/aetherfy/subscriptions", labelKey: "aetherfy.sidebar.subscriptions", icon: Users },
+  { path: "/aetherfy/library", labelKey: "aetherfy.sidebar.library", icon: Library },
 ];
 
 const SECONDARY_NAV: NavEntry[] = [
-  { path: "/aetherfy/history", label: "Historique", icon: History },
-  { path: "/aetherfy/watch-later", label: "À regarder plus tard", icon: Clock },
-  { path: "/aetherfy/liked", label: "Vidéos aimées", icon: Heart },
+  { path: "/aetherfy/history", labelKey: "aetherfy.sidebar.history", icon: History },
+  { path: "/aetherfy/watch-later", labelKey: "aetherfy.sidebar.watchLater", icon: Clock },
+  { path: "/aetherfy/liked", labelKey: "aetherfy.sidebar.liked", icon: Heart },
 ];
 
 const EXPLORE_NAV: NavEntry[] = [
-  { path: "/aetherfy/music", label: "Musique", icon: Music },
-  { path: "/aetherfy/live", label: "Directs", icon: Radio },
+  { path: "/aetherfy/music", labelKey: "aetherfy.sidebar.music", icon: Music },
+  { path: "/aetherfy/live", labelKey: "aetherfy.sidebar.live", icon: Radio },
 ];
 
 export function AetherFySidebar() {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const location = useLocation();
   const isActive = (path: string) =>
@@ -55,7 +66,7 @@ export function AetherFySidebar() {
             onClick={() => navigate(item.path)}
           >
             <Icon size={18} className="afy-nav-item__icon" />
-            <span className="afy-nav-item__label">{item.label}</span>
+            <span className="afy-nav-item__label">{t(item.labelKey)}</span>
           </button>
         );
       })}
@@ -79,17 +90,17 @@ export function AetherFySidebar() {
       </div>
 
       {renderSection("", PRIMARY_NAV)}
-      {renderSection("BIBLIOTHÈQUE", SECONDARY_NAV)}
-      {renderSection("EXPLOREZ LE RÊVE", EXPLORE_NAV)}
+      {renderSection(t("aetherfy.sidebar.librarySection"), SECONDARY_NAV)}
+      {renderSection(t("aetherfy.sidebar.exploreSection"), EXPLORE_NAV)}
 
       <div className="afy-ambient-card">
         <div className="afy-ambient-card__head">
           <Sparkles size={16} color="#ff9f1c" />
-          <span className="afy-ambient-card__title">Mode ambiant</span>
+          <span className="afy-ambient-card__title">{t("aetherfy.sidebar.ambientMode")}</span>
         </div>
-        <div className="afy-ambient-card__sub">Halo cinématique actif</div>
+        <div className="afy-ambient-card__sub">{t("aetherfy.sidebar.ambientSub")}</div>
         <button type="button" className="afy-ambient-toggle">
-          <span>Activé</span>
+          <span>{t("aetherfy.sidebar.ambientActive")}</span>
           <span className="afy-ambient-toggle__knob" />
         </button>
       </div>

@@ -62,6 +62,7 @@ header .tt small{display:block;color:var(--mut);font-size:11px}
 @keyframes pulse{50%{opacity:.35}}
 .icot{width:36px;height:36px;border-radius:11px;display:grid;place-items:center;border:1px solid var(--line);
   background:var(--panel);color:var(--mut);cursor:pointer;font-size:15px}
+.icot.lang{width:auto;padding:0 10px;font-size:11.5px;font-weight:700;letter-spacing:.04em}
   .icot.on{color:var(--cyan);border-color:rgba(0,194,255,.5);box-shadow:0 0 14px rgba(0,194,255,.25)}
 .icon-sprite{position:absolute;width:0;height:0;overflow:hidden}
 .icon{display:inline-block;width:1.2em;height:1.2em;flex:none;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
@@ -193,6 +194,7 @@ body.offline .ctl{opacity:.45;pointer-events:none;filter:saturate(.5)}
   <span class="logo">Δ</span>
   <div class="tt"><strong>AetherVault</strong><small id="sub">télécommande · PC (source)</small></div>
   <span class="pill"><span id="dot" class="dot wait"></span><span id="conn">connexion…</span><span id="rtt"></span></span>
+  <button class="icot lang" id="langBtn" title="Language / Langue" aria-label="Language">EN</button>
   <button class="icot" id="hap" title="Vibrations" aria-label="Vibrations"><svg class="icon"><use href="#i-vibrate"></use></svg></button>
   <button class="icot" id="wake" title="Garder l'écran allumé" aria-label="Garder l'écran allumé"><svg class="icon"><use href="#i-sun"></use></svg></button>
 </header>
@@ -216,7 +218,7 @@ body.offline .ctl{opacity:.45;pointer-events:none;filter:saturate(.5)}
       <div class="meta">
         <strong id="title">Aucune lecture</strong>
         <small id="artist">Lancez un titre depuis le logiciel</small>
-        <span class="qbadge" id="qbadge" hidden><svg class="icon"><use href="#i-list-music"></use></svg><span id="qlen">0</span> en file</span>
+        <span class="qbadge" id="qbadge" hidden><svg class="icon"><use href="#i-list-music"></use></svg><span id="qlen">0</span> <span id="qsuffix">en file</span></span>
         <div class="seekrow">
           <span class="time" id="cur">0:00</span>
           <input id="seek" type="range" min="0" max="100" value="0" step="1" aria-label="Position">
@@ -255,16 +257,16 @@ body.offline .ctl{opacity:.45;pointer-events:none;filter:saturate(.5)}
       <button class="ok" data-key="Enter" aria-label="Valider">OK</button>
       <button data-key="ArrowRight" aria-label="Droite"><svg class="icon"><use href="#i-arrow-right"></use></svg></button>
       <span></span><button data-key="ArrowDown" aria-label="Bas"><svg class="icon"><use href="#i-arrow-down"></use></svg></button><span></span>
-      <button class="back" data-key="Escape"><svg class="icon"><use href="#i-arrow-left"></use></svg> Retour</button>
+      <button class="back" data-key="Escape" id="backBtn"><svg class="icon"><use href="#i-arrow-left"></use></svg> Retour</button>
     </section>
 
     <section class="nav ctl">
-      <button data-nav="/">Accueil</button>
-      <button data-nav="/explore">Explorer</button>
-      <button data-nav="/providers">Fournisseurs</button>
-      <button data-nav="/watchlist">Watchlist</button>
-      <button data-nav="/collections">Collections</button>
-      <button data-nav="/settings">Réglages</button>
+      <button data-nav="/" id="navHome">Accueil</button>
+      <button data-nav="/explore" id="navExplore">Explorer</button>
+      <button data-nav="/providers" id="navProviders">Fournisseurs</button>
+      <button data-nav="/watchlist" id="navWatchlist">Watchlist</button>
+      <button data-nav="/collections" id="navCollections">Collections</button>
+      <button data-nav="/settings" id="navSettings">Réglages</button>
     </section>
 
     <section class="search ctl">
@@ -290,12 +292,116 @@ body.offline .ctl{opacity:.45;pointer-events:none;filter:saturate(.5)}
 const $ = (id) => document.getElementById(id);
 const iconSvg = (name, className = "icon") =>
   `<svg class="${className}" aria-hidden="true" focusable="false"><use href="#i-${name}"></use></svg>`;
-const LS_TOKEN = "avr-token", LS_HAP = "avr-hap", LS_WAKE = "avr-wake";
+const LS_TOKEN = "avr-token", LS_HAP = "avr-hap", LS_WAKE = "avr-wake", LS_LANG = "avr-lang";
 let token = new URLSearchParams(location.search).get("token") || localStorage.getItem(LS_TOKEN) || "";
 let ws = null, retry = null, attempts = 0, pingTimer = null, dragging = false, wakeLock = null;
 let hap = localStorage.getItem(LS_HAP) !== "0";
 let wantWake = localStorage.getItem(LS_WAKE) === "1";
+let lang = (() => {
+  const q = new URLSearchParams(location.search).get("lang");
+  if (q === "en" || q === "fr") return q;
+  const saved = localStorage.getItem(LS_LANG);
+  if (saved === "en" || saved === "fr") return saved;
+  return (navigator.language || "").toLowerCase().startsWith("en") ? "en" : "fr";
+})();
+const R_I18N = {
+  fr: {
+    remoteSub: "télécommande · ",
+    connecting: "connexion…",
+    reconnecting: "reconnexion…",
+    connected: "connecté",
+    tokenRefused: "token refusé",
+    unpaired: "non appairé",
+    noDiffuser: "Aucun appareil Diffuser actif",
+    toggleDisabled: " Basculer (Diffuser inactif)",
+    diffuserActive: "Diffuser actif",
+    ready: " prêt",
+    switchTo: " Passer sur ",
+    multiDevices: " appareils Diffuser actifs",
+    hintDiff: (name) => `Même réseau Wi-Fi · pilotage de ${name} (Diffuser).`,
+    hintPc: "Même réseau Wi-Fi que le PC · le son sort du PC, pas du téléphone.",
+    noPlayback: "Aucune lecture",
+    startOnTarget: (name) => `Lancez un titre sur ${name}`,
+    inQueue: "en file",
+    back: "Retour",
+    navHome: "Accueil",
+    navExplore: "Explorer",
+    navProviders: "Fournisseurs",
+    navWatchlist: "Watchlist",
+    navCollections: "Collections",
+    navSettings: "Réglages",
+    searchPh: "Rechercher un titre…",
+    pairExpired: "Lien expiré",
+    pairReq: "Appairage requis",
+    pairDefault: "Sur le PC : Paramètres → Télécommande mobile → scannez le QR code, ou collez le token du lien ci-dessous.",
+    pairInvalid: "Ce token ne correspond plus au serveur (il a peut-être redémarré). Rescannez le QR ou collez le nouveau token.",
+    pairConnect: "Connecter",
+    pairPh: "token d'appairage (32 caractères)",
+    pairEmptyErr: "Collez le token du lien affiché dans Paramètres.",
+    nextLang: "EN",
+  },
+  en: {
+    remoteSub: "remote · ",
+    connecting: "connecting…",
+    reconnecting: "reconnecting…",
+    connected: "connected",
+    tokenRefused: "token refused",
+    unpaired: "unpaired",
+    noDiffuser: "No active Diffuser device",
+    toggleDisabled: " Switch (Diffuser inactive)",
+    diffuserActive: "Diffuser active",
+    ready: " ready",
+    switchTo: " Switch to ",
+    multiDevices: " active Diffuser devices",
+    hintDiff: (name) => `Same Wi-Fi network · controlling ${name} (Diffuser).`,
+    hintPc: "Same Wi-Fi as PC · audio plays on the PC, not your phone.",
+    noPlayback: "Nothing playing",
+    startOnTarget: (name) => `Start playback on ${name}`,
+    inQueue: "in queue",
+    back: "Back",
+    navHome: "Home",
+    navExplore: "Explore",
+    navProviders: "Providers",
+    navWatchlist: "Watchlist",
+    navCollections: "Collections",
+    navSettings: "Settings",
+    searchPh: "Search a title…",
+    pairExpired: "Link expired",
+    pairReq: "Pairing required",
+    pairDefault: "On PC: Settings → Mobile remote → scan the QR code, or paste the link token below.",
+    pairInvalid: "This token no longer matches the server (it may have restarted). Scan the QR code again or paste the new token.",
+    pairConnect: "Connect",
+    pairPh: "pairing token (32 characters)",
+    pairEmptyErr: "Paste the token shown in Settings.",
+    nextLang: "FR",
+  },
+};
+const tr = () => R_I18N[lang] || R_I18N.fr;
 let currentTargets = { active: "pc", targets: [{ id: "pc", label: "PC (source)", kind: "pc", detail: null }] };
+let lastState = null;
+
+function applyRemoteLang() {
+  const L = tr();
+  document.documentElement.lang = lang;
+  $("langBtn").textContent = L.nextLang;
+  $("backBtn").innerHTML = iconSvg("arrow-left");
+  $("backBtn").appendChild(document.createTextNode(" " + L.back));
+  $("navHome").textContent = L.navHome;
+  $("navExplore").textContent = L.navExplore;
+  $("navProviders").textContent = L.navProviders;
+  $("navWatchlist").textContent = L.navWatchlist;
+  $("navCollections").textContent = L.navCollections;
+  $("navSettings").textContent = L.navSettings;
+  $("q").placeholder = L.searchPh;
+  $("qsuffix").textContent = L.inQueue;
+  $("pairGo").textContent = L.pairConnect;
+  $("tokenInput").placeholder = L.pairPh;
+  renderTargets();
+  if (!lastState) {
+    $("title").textContent = L.noPlayback;
+    $("artist").textContent = L.startOnTarget(activeTargetObj().label);
+  }
+}
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
 const buzz = (ms) => { if (hap && navigator.vibrate) navigator.vibrate(ms); };
 
@@ -319,6 +425,7 @@ function activeTargetObj() {
 }
 
 function renderTargets() {
+  const L = tr();
   const active = activeTargetObj();
   const diffusers = currentTargets.targets.filter((t) => t.kind === "diffuser");
   const isDiff = active.kind === "diffuser";
@@ -326,32 +433,30 @@ function renderTargets() {
   $("targetBadge").className = "target-badge" + (isDiff ? " diffuser" : "");
   $("targetBadge").innerHTML = iconSvg(isDiff ? "cast" : "monitor") + `<span id="targetLabel"></span>`;
   $("targetLabel").textContent = active.label;
-  $("sub").textContent = "télécommande · " + active.label;
-  $("hint").textContent = isDiff
-    ? `Même réseau Wi-Fi · pilotage de ${active.label} (Diffuser).`
-    : "Même réseau Wi-Fi que le PC · le son sort du PC, pas du téléphone.";
+  $("sub").textContent = L.remoteSub + active.label;
+  $("hint").textContent = isDiff ? L.hintDiff(active.label) : L.hintPc;
 
   const actions = $("targetActions");
   actions.innerHTML = "";
 
   if (diffusers.length === 0) {
-    $("targetNote").textContent = "Aucun appareil Diffuser actif";
+    $("targetNote").textContent = L.noDiffuser;
     const btn = document.createElement("button");
     btn.className = "target-toggle";
     btn.disabled = true;
     btn.innerHTML = iconSvg("swap");
-    btn.appendChild(document.createTextNode(" Basculer (Diffuser inactif)"));
+    btn.appendChild(document.createTextNode(L.toggleDisabled));
     actions.appendChild(btn);
     return;
   }
 
   if (diffusers.length === 1) {
     const other = isDiff ? currentTargets.targets[0] : diffusers[0];
-    $("targetNote").textContent = isDiff ? `Diffuser actif${active.detail ? " · " + active.detail : ""}` : `${diffusers[0].label} prêt`;
+    $("targetNote").textContent = isDiff ? L.diffuserActive + (active.detail ? " · " + active.detail : "") : diffusers[0].label + L.ready;
     const btn = document.createElement("button");
     btn.className = "target-toggle";
     btn.innerHTML = iconSvg("swap");
-    btn.appendChild(document.createTextNode(" Passer sur " + other.label));
+    btn.appendChild(document.createTextNode(L.switchTo + other.label));
     btn.addEventListener("click", () => {
       buzz(12);
       send({ action: "switch_target", target: other.id });
@@ -360,7 +465,7 @@ function renderTargets() {
     return;
   }
 
-  $("targetNote").textContent = `${diffusers.length} appareils Diffuser actifs`;
+  $("targetNote").textContent = diffusers.length + L.multiDevices;
   const pills = document.createElement("div");
   pills.className = "target-pills";
   currentTargets.targets.forEach((t) => {
@@ -383,11 +488,12 @@ function setStatus(state, text) {
   document.body.classList.toggle("offline", state !== "on");
 }
 function showPair(mode, msg) {
+  const L = tr();
   $("pair").classList.add("show");
-  $("pairTitle").textContent = mode === "invalid" ? "Lien expiré" : "Appairage requis";
-  $("pairMsg").textContent = msg || "Sur le PC : Paramètres → Télécommande mobile → scannez le QR code, ou collez le token du lien ci-dessous.";
+  $("pairTitle").textContent = mode === "invalid" ? L.pairExpired : L.pairReq;
+  $("pairMsg").textContent = msg || L.pairDefault;
   $("tokenInput").value = token;
-  setStatus("off", mode === "invalid" ? "token refusé" : "non appairé");
+  setStatus("off", mode === "invalid" ? L.tokenRefused : L.unpaired);
 }
 function hidePair() { $("pair").classList.remove("show"); $("pairErr").textContent = ""; }
 function send(obj) { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(obj)); return true; } return false; }
@@ -399,14 +505,15 @@ async function preflight() {
   } catch { return null; }
 }
 async function connect() {
+  const L = tr();
   if (!token) { showPair("missing"); return; }
   const ok = await preflight();
-  if (ok === false) { showPair("invalid", "Ce token ne correspond plus au serveur (il a peut-être redémarré). Rescannez le QR ou collez le nouveau token."); return; }
+  if (ok === false) { showPair("invalid", L.pairInvalid); return; }
   hidePair();
-  setStatus("wait", attempts ? "reconnexion…" : "connexion…");
+  setStatus("wait", attempts ? L.reconnecting : L.connecting);
   ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws?token=" + encodeURIComponent(token));
   ws.onopen = () => {
-    attempts = 0; setStatus("on", "connecté"); buzz(12);
+    attempts = 0; setStatus("on", tr().connected); buzz(12);
     clearInterval(pingTimer);
     pingTimer = setInterval(() => send({ action: "ping", t: Date.now() }), 5000);
     send({ action: "ping", t: Date.now() });
@@ -420,9 +527,11 @@ async function connect() {
       return;
     }
     if (s.type !== "state") return;
+    lastState = s;
     const active = activeTargetObj();
-    $("title").textContent = s.title || "Aucune lecture";
-    $("artist").textContent = s.artist || `Lancez un titre sur ${active.label}`;
+    const curL = tr();
+    $("title").textContent = s.title || curL.noPlayback;
+    $("artist").textContent = s.artist || curL.startOnTarget(active.label);
     const cov = $("cover");
     const coverSrc = resolveCover(s.cover);
     if (coverSrc) { cov.src = coverSrc; cov.hidden = false; $("coverPh").style.display = "none"; }
@@ -444,7 +553,7 @@ async function connect() {
   ws.onclose = () => {
     clearInterval(pingTimer); $("rtt").textContent = "";
     attempts++;
-    setStatus("wait", "reconnexion…");
+    setStatus("wait", tr().reconnecting);
     clearTimeout(retry);
     retry = setTimeout(connect, Math.min(8000, 800 * Math.pow(2, Math.min(attempts, 3))));
   };
@@ -477,8 +586,14 @@ void applyWake();
 
 $("pairGo").addEventListener("click", () => {
   const v = $("tokenInput").value.trim();
-  if (!v) { $("pairErr").textContent = "Collez le token du lien affiché dans Paramètres."; return; }
+  if (!v) { $("pairErr").textContent = tr().pairEmptyErr; return; }
   token = v; localStorage.setItem(LS_TOKEN, v); attempts = 0; void connect();
+});
+$("langBtn").addEventListener("click", () => {
+  lang = lang === "fr" ? "en" : "fr";
+  localStorage.setItem(LS_LANG, lang);
+  buzz(10);
+  applyRemoteLang();
 });
 $("tokenInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("pairGo").click(); });
 
@@ -503,7 +618,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
-renderTargets();
+applyRemoteLang();
 void connect();
 </script>
 </body>

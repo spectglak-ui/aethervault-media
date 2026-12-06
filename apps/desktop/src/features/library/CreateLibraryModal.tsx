@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Button, Modal } from "@aethervault/ui-kit";
 import { libraryApi } from "./api";
+import { useI18n } from "../../i18n";
 
 interface CreateLibraryModalProps {
   open: boolean;
@@ -15,6 +16,7 @@ interface CreateLibraryModalProps {
 }
 
 export function CreateLibraryModal({ open, categoryId, onClose, onCreated }: CreateLibraryModalProps) {
+  const { t } = useI18n();
   const [name, setName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -23,7 +25,7 @@ export function CreateLibraryModal({ open, categoryId, onClose, onCreated }: Cre
     event.preventDefault();
     const trimmedName = name.trim();
     if (!trimmedName) {
-      setError("Le nom est obligatoire.");
+      setError(t("library.libraries.createNameRequired"));
       return;
     }
 
@@ -36,22 +38,22 @@ export function CreateLibraryModal({ open, categoryId, onClose, onCreated }: Cre
       onCreated();
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Création impossible.");
+      setError(err instanceof Error ? err.message : t("library.libraries.createErr"));
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Créer une bibliothèque">
+    <Modal open={open} onClose={onClose} title={t("library.libraries.createModalTitle")}>
       <form onSubmit={handleSubmit} className="avm-create-library-form">
         <label className="avm-form-field">
-          <span>Nom</span>
+          <span>{t("library.libraries.createNameLabel")}</span>
           <input
             type="text"
             value={name}
             onChange={(event) => setName(event.target.value)}
-            placeholder="Ex. Mes films d'animation"
+            placeholder={t("library.libraries.createNamePlaceholder")}
             autoFocus
           />
         </label>
@@ -60,10 +62,10 @@ export function CreateLibraryModal({ open, categoryId, onClose, onCreated }: Cre
 
         <div className="avm-form-actions">
           <Button type="button" variant="ghost" onClick={onClose}>
-            Annuler
+            {t("library.common.cancel")}
           </Button>
           <Button type="submit" variant="primary" disabled={submitting}>
-            {submitting ? "Création…" : "Créer"}
+            {submitting ? t("library.libraries.creating") : t("library.libraries.createBtn")}
           </Button>
         </div>
       </form>

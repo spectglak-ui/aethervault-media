@@ -1,3 +1,5 @@
+import { translate } from "../../i18n";
+
 /**
  * Secret d'un profil : mot de passe OU code PIN (0.7.9).
  * Les règles de validation reproduisent `security::profile_auth` côté Rust (qui
@@ -11,7 +13,9 @@ export const PIN_MIN_LENGTH = 4;
 export const PIN_MAX_LENGTH = 8;
 
 export function secretLabel(kind: SecretKind): string {
-  return kind === "pin" ? "code PIN" : "mot de passe";
+  return translate(
+    kind === "pin" ? "socialTv.profiles.secretKindPin" : "socialTv.profiles.secretKindPassword"
+  );
 }
 
 /** Type de secret d'un profil (`null` = sans protection). */
@@ -27,24 +31,30 @@ export function kindOfProfile(profile: {
 /** Message d'erreur si le secret est refusé, sinon `null`. */
 export function validateSecret(kind: SecretKind, value: string): string | null {
   if (kind === "pin") {
-    if (!/^[0-9]*$/.test(value)) return "Le code PIN ne doit contenir que des chiffres.";
+    if (!/^[0-9]*$/.test(value)) return translate("socialTv.profiles.secretPinDigitsOnly");
     if (value.length < PIN_MIN_LENGTH || value.length > PIN_MAX_LENGTH) {
-      return `Le code PIN doit contenir entre ${PIN_MIN_LENGTH} et ${PIN_MAX_LENGTH} chiffres.`;
+      return translate("socialTv.profiles.secretPinLength", {
+        min: PIN_MIN_LENGTH,
+        max: PIN_MAX_LENGTH,
+      });
     }
     return null;
   }
-  if (value.length < 8) return "Le mot de passe doit contenir au moins 8 caractères.";
-  if (!/\p{Lu}/u.test(value)) return "Le mot de passe doit contenir au moins une lettre majuscule.";
-  if (!/\p{Ll}/u.test(value)) return "Le mot de passe doit contenir au moins une lettre minuscule.";
-  if (!/[0-9]/.test(value)) return "Le mot de passe doit contenir au moins un chiffre.";
-  if (!/[^\p{L}\p{N}]/u.test(value)) return "Le mot de passe doit contenir au moins un caractère spécial.";
+  if (value.length < 8) return translate("socialTv.profiles.secretPwdLength");
+  if (!/\p{Lu}/u.test(value)) return translate("socialTv.profiles.secretPwdUpper");
+  if (!/\p{Ll}/u.test(value)) return translate("socialTv.profiles.secretPwdLower");
+  if (!/[0-9]/.test(value)) return translate("socialTv.profiles.secretPwdDigit");
+  if (!/[^\p{L}\p{N}]/u.test(value)) return translate("socialTv.profiles.secretPwdSpecial");
   return null;
 }
 
 export function secretHint(kind: SecretKind): string {
   return kind === "pin"
-    ? `Entre ${PIN_MIN_LENGTH} et ${PIN_MAX_LENGTH} chiffres.`
-    : "8 caractères minimum, avec une majuscule, une minuscule, un chiffre et un caractère spécial.";
+    ? translate("socialTv.profiles.secretHintPin", {
+        min: PIN_MIN_LENGTH,
+        max: PIN_MAX_LENGTH,
+      })
+    : translate("socialTv.profiles.secretHintPwd");
 }
 
 export interface SecretFormState {
@@ -58,11 +68,17 @@ export const EMPTY_SECRET_FORM: SecretFormState = { mode: "none", secret: "", co
 /** Message d'erreur du formulaire (secret absent, refusé, ou confirmation différente). */
 export function validateSecretForm(form: SecretFormState): string | null {
   if (form.mode === "none") return null;
-  if (!form.secret) return `Saisissez un ${secretLabel(form.mode)}.`;
+  if (!form.secret) {
+    return translate("socialTv.profiles.secretMissing", { label: secretLabel(form.mode) });
+  }
   const problem = validateSecret(form.mode, form.secret);
   if (problem) return problem;
   if (form.secret !== form.confirm) {
-    return `Les deux ${form.mode === "pin" ? "codes PIN" : "mots de passe"} ne correspondent pas.`;
+    return translate(
+      form.mode === "pin"
+        ? "socialTv.profiles.secretMismatchPin"
+        : "socialTv.profiles.secretMismatchPwd"
+    );
   }
   return null;
 }

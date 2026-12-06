@@ -3,6 +3,7 @@ import type { UIEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { Play, Repeat, Shuffle, X } from "lucide-react";
 import type { VaultTubeVideo } from "../vaulttube/api";
+import { useI18n } from "../../i18n";
 
 /** Nombre d'éléments rendus d'un coup (la file d'un abonnement peut en compter
  *  plusieurs milliers). */
@@ -64,6 +65,7 @@ function AetherFyPlaylistPanelImpl({
   onToggleShuffle,
   onClose,
 }: Props) {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const activeIndex = playlist.findIndex((v) => v.youtube_id === activeYoutubeId);
 
@@ -114,7 +116,7 @@ function AetherFyPlaylistPanelImpl({
             type="button"
             className="afy-playlist__icon-btn"
             onClick={onToggleLoop}
-            title="Répéter"
+            title={t("aetherfy.playlistPanel.repeat")}
             aria-pressed={loop}
             style={{ color: loop ? "#ff9f1c" : undefined }}
           >
@@ -124,7 +126,7 @@ function AetherFyPlaylistPanelImpl({
             type="button"
             className="afy-playlist__icon-btn"
             onClick={onToggleShuffle}
-            title="Aléatoire"
+            title={t("aetherfy.playlistPanel.shuffle")}
             aria-pressed={shuffle}
             style={{ color: shuffle ? "#ff9f1c" : undefined }}
           >
@@ -134,7 +136,7 @@ function AetherFyPlaylistPanelImpl({
             type="button"
             className="afy-playlist__icon-btn"
             onClick={onClose}
-            title="Fermer"
+            title={t("aetherfy.playlistPanel.close")}
           >
             <X size={16} />
           </button>
@@ -143,7 +145,7 @@ function AetherFyPlaylistPanelImpl({
       <div className="afy-playlist__list" onScroll={onScroll}>
         {from > 0 && (
           <button type="button" className="afy-playlist-item" onClick={showPrevious}>
-            Afficher les {Math.min(WINDOW, from)} précédentes
+            {t("aetherfy.playlistPanel.showPrevious", { count: Math.min(WINDOW, from) })}
           </button>
         )}
         {visible.map((v, i) => {
@@ -185,7 +187,7 @@ function AetherFyPlaylistPanelImpl({
                 <div className="afy-playlist-item__title">{v.title}</div>
                 <div className="afy-playlist-item__channel">
                   {sideTitle}
-                  {isActive && " • lecture en cours"}
+                  {isActive && t("aetherfy.playlistPanel.nowPlaying")}
                 </div>
               </div>
               {v.duration_seconds && (

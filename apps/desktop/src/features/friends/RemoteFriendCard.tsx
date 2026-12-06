@@ -1,6 +1,7 @@
 import { Avatar, IconButton } from "@aethervault/ui-kit";
 import { Library, Trash2, Wifi, WifiOff } from "lucide-react";
 import type { RemotePresence } from "./api";
+import { useI18n } from "../../i18n";
 
 interface Props {
   presence: RemotePresence;
@@ -9,6 +10,7 @@ interface Props {
 }
 
 export function RemoteFriendCard({ presence, onOpenLibrary, onRemove }: Props) {
+  const { t } = useI18n();
   const { peer_name, online, activity } = presence;
 
   const progress =
@@ -55,13 +57,13 @@ export function RemoteFriendCard({ presence, onOpenLibrary, onRemove }: Props) {
             }}
           >
             {online ? <Wifi size={10} /> : <WifiOff size={10} />}
-            {online ? "En ligne" : "Hors ligne"}
+            {online ? t("socialTv.friends.online") : t("socialTv.friends.offline")}
           </div>
         </div>
-        <IconButton label="Ouvrir la bibliothèque" onClick={onOpenLibrary}>
+        <IconButton label={t("socialTv.friends.openLibraryLabel")} onClick={onOpenLibrary}>
           <Library size={14} />
         </IconButton>
-        <IconButton label="Retirer des amis" onClick={onRemove}>
+        <IconButton label={t("socialTv.friends.removeFriendLabel")} onClick={onRemove}>
           <Trash2 size={14} />
         </IconButton>
       </div>
@@ -81,7 +83,7 @@ export function RemoteFriendCard({ presence, onOpenLibrary, onRemove }: Props) {
               }}
             >
               <span style={{ fontSize: 8 }}>●</span>
-              Regarde actuellement
+              {t("socialTv.friends.watchingNow")}
             </div>
             <div
               style={{
@@ -125,7 +127,7 @@ export function RemoteFriendCard({ presence, onOpenLibrary, onRemove }: Props) {
               fontStyle: "italic",
             }}
           >
-            {online ? "Ne regarde rien en ce moment" : "Activité indisponible"}
+            {online ? t("socialTv.friends.watchingNothing") : t("socialTv.friends.activityUnavailable")}
           </div>
         )}
       </div>

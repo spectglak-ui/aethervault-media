@@ -59,11 +59,13 @@ pub fn save_playback_progress(
 /// fichiers, comme n'importe quel lecteur natif (simplification bienvenue
 /// par rapport à l'Étape 3a).
 #[tauri::command]
-pub fn player_load(state: tauri::State<AppState>, path: String) -> Result<(), String> {
-    let handle = state.playback_engine.handle()?;
+pub async fn player_load(state: tauri::State<'_, AppState>, path: String) -> Result<(), String> {
+    let handle = state.playback_engine.handle()?.clone();
     // La spatialisation audio est ré-appliquée par le moteur lui-même, avant
     // chaque loadfile (voir `PlaybackEngineHandle::apply_spatial_filter`).
-    handle.load(&path)
+    tauri::async_runtime::spawn_blocking(move || handle.load(&path))
+        .await
+        .map_err(|e| format!("Chargement interrompu : {e}"))?
 }
 
 #[tauri::command]
@@ -472,13 +474,16 @@ pub fn visualizer_stop(state: tauri::State<AppState>) -> Result<(), String> {
 }
 
 /// 0.6.1 : chargement avec mode explicite — le mode "audio" désactive
-/// la start gate (voir PlaybackEngineHandle::load_with_mode).
+/// la start gate (voir PlaybackEngineHandle::load_with_mode). Exécuté
+/// hors du fil principal pour ne pas geler l'UI pendant l'extraction yt-dlp.
 #[tauri::command]
-pub fn player_load_mode(
-    state: tauri::State<AppState>,
+pub async fn player_load_mode(
+    state: tauri::State<'_, AppState>,
     path: String,
     mode: String,
 ) -> Result<(), String> {
-    let handle = state.playback_engine.handle()?;
-    handle.load_with_mode(&path, Some(&mode))
+    let handle = state.playback_engine.handle()?.clone();
+    tauri::async_runtime::spawn_blocking(move || handle.load_with_mode(&path, Some(&mode)))
+        .await
+        .map_err(|e| format!("Chargement interrompu : {e}"))?
 }

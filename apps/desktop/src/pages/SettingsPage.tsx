@@ -14,6 +14,7 @@ import {
   openUpdateModal,
   type UpdateCheckResult,
 } from "../features/updater/UpdateModal";
+import { SUPPORTED_LOCALES, useI18n } from "../i18n";
 import {
   AnimatedBackdropLibrarySection,
   HeroTrailerSection,
@@ -188,6 +189,7 @@ const THEME_PRESETS: Record<string, Record<string, string>> = {
 /* ------------------------------------------------------------------ */
 
 function ProfileAvatarSection() {
+  const { t } = useI18n();
   const { activeProfile } = useActiveProfile();
   const [avatar, setAvatar] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -218,7 +220,7 @@ function ProfileAvatarSection() {
       setAvatar(refreshed);
       window.dispatchEvent(new Event("avm-avatar-changed"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Enregistrement impossible.");
+      setError(err instanceof Error ? err.message : t("settingsFull.profileAvatar.saveErr"));
     } finally {
       setBusy(false);
     }
@@ -231,16 +233,16 @@ function ProfileAvatarSection() {
       setAvatar(null);
       window.dispatchEvent(new Event("avm-avatar-changed"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Suppression impossible.");
+      setError(err instanceof Error ? err.message : t("settingsFull.profileAvatar.deleteErr"));
     } finally {
       setBusy(false);
     }
   };
   return (
     <section className="avm-settings-section">
-      <h2>Image de profil</h2>
+      <h2>{t("settingsFull.profileAvatar.title")}</h2>
       <p className="avm-settings-muted">
-        Personnalise l'avatar du compte actif (écran de connexion et barre du haut).
+        {t("settingsFull.profileAvatar.description")}
       </p>
       <input
         ref={fileInputRef}
@@ -253,16 +255,16 @@ function ProfileAvatarSection() {
         {avatar && (
           <img
             src={convertFileSrc(avatar)}
-            alt="Avatar actuel"
+            alt={t("settingsFull.profileAvatar.alt")}
             style={{ width: 56, height: 56, borderRadius: "50%", objectFit: "cover" }}
           />
         )}
         <Button variant="secondary" onClick={() => fileInputRef.current?.click()} disabled={busy}>
-          Choisir une image
+          {t("settingsFull.profileAvatar.choose")}
         </Button>
         {avatar && (
           <Button variant="ghost" onClick={() => void handleClear()} disabled={busy}>
-            Retirer
+            {t("settingsFull.profileAvatar.remove")}
           </Button>
         )}
       </div>
@@ -278,6 +280,7 @@ FONCTIONNALITÉ (Accès rapide) : l'UI manquait — les commandes Rust
 l'activer. Placée juste après la section Profil, comme demandé.
 */
 function QuickAccessSection() {
+  const { t } = useI18n();
   const [enabled, setEnabled] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -297,14 +300,14 @@ function QuickAccessSection() {
       await invoke("set_quick_access_enabled", { enabled: value });
       setEnabled(value);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Impossible d'enregistrer ce réglage.");
+      setError(err instanceof Error ? err.message : t("settingsFull.quickAccess.saveErr"));
     } finally {
       setBusy(false);
     }
   };
   return (
     <section className="avm-settings-section">
-      <h2>Accès rapide</h2>
+      <h2>{t("settingsFull.quickAccess.title")}</h2>
       <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
         <input
           type="checkbox"
@@ -312,12 +315,10 @@ function QuickAccessSection() {
           disabled={!loaded || busy}
           onChange={(e) => void toggle(e.target.checked)}
         />
-        Se connecter en un clic, sans mot de passe
+        {t("settingsFull.quickAccess.label")}
       </label>
       <p className="avm-settings-muted">
-        Une fois activé, cliquer sur un profil à l'écran de connexion ouvre directement
-        la session, sans demander le mot de passe. Le Coffre privé n'est jamais concerné
-        : il continue d'exiger sa propre phrase secrète, indépendamment de ce réglage.
+        {t("settingsFull.quickAccess.description")}
       </p>
       {error && <p className="avm-settings-error">{error}</p>}
     </section>
@@ -325,6 +326,7 @@ function QuickAccessSection() {
 }
 
 function HomeBackdropSection() {
+  const { locale, t } = useI18n();
   const [backdrop, setBackdrop] = useState<string | null>(null);
   const [builtinId, setBuiltinId] = useState<string | null>(() => getBuiltinImage()?.id ?? null);
   const [error, setError] = useState<string | null>(null);
@@ -350,7 +352,7 @@ function HomeBackdropSection() {
       setBuiltinId(null);
       window.dispatchEvent(new Event("avm-home-backdrop-changed"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Enregistrement impossible.");
+      setError(err instanceof Error ? err.message : t("settingsFull.homeBackdrop.saveErr"));
     } finally {
       setBusy(false);
     }
@@ -363,7 +365,7 @@ function HomeBackdropSection() {
       setBackdrop(null);
       window.dispatchEvent(new Event("avm-home-backdrop-changed"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Suppression impossible.");
+      setError(err instanceof Error ? err.message : t("settingsFull.homeBackdrop.deleteErr"));
     } finally {
       setBusy(false);
     }
@@ -378,18 +380,18 @@ function HomeBackdropSection() {
       setBuiltinImage(id);
       setBuiltinId(id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Changement impossible.");
+      setError(err instanceof Error ? err.message : t("settingsFull.homeBackdrop.changeErr"));
     } finally {
       setBusy(false);
     }
   };
   return (
     <section className="avm-settings-section">
-      <h2>Fond de la page d'accueil</h2>
+      <h2>{t("settingsFull.homeBackdrop.title")}</h2>
       <p className="avm-settings-muted">
-        Image personnelle en arrière-plan de l'Accueil, assombrie pour garder les cartes lisibles.
+        {t("settingsFull.homeBackdrop.description")}
       </p>
-      <div className="avm-bd-presets" role="group" aria-label="Fonds intégrés">
+      <div className="avm-bd-presets" role="group" aria-label={t("settingsFull.homeBackdrop.builtinsAria")}>
         <button
           type="button"
           className={`avm-bd-preset${!backdrop && !builtinId ? " avm-bd-preset--active" : ""}`}
@@ -397,7 +399,7 @@ function HomeBackdropSection() {
           disabled={busy}
         >
           <span className="avm-bd-preset__thumb avm-bd-preset__thumb--default" />
-          <span className="avm-bd-preset__label">Par défaut</span>
+          <span className="avm-bd-preset__label">{t("settingsFull.homeBackdrop.defaultLabel")}</span>
         </button>
         {BUILTIN_IMAGES.map((preset) => (
           <button
@@ -408,7 +410,7 @@ function HomeBackdropSection() {
             disabled={busy}
           >
             <img className="avm-bd-preset__thumb" src={preset.src} alt="" />
-            <span className="avm-bd-preset__label">{preset.label}</span>
+            <span className="avm-bd-preset__label">{locale === "en" ? preset.labelEn : preset.label}</span>
           </button>
         ))}
       </div>
@@ -423,16 +425,16 @@ function HomeBackdropSection() {
         {backdrop && (
           <img
             src={convertFileSrc(backdrop)}
-            alt="Fond actuel"
+            alt={t("settingsFull.homeBackdrop.alt")}
             style={{ width: 96, height: 54, objectFit: "cover", borderRadius: 6 }}
           />
         )}
         <Button variant="secondary" onClick={() => fileInputRef.current?.click()} disabled={busy}>
-          Choisir une image
+          {t("settingsFull.homeBackdrop.choose")}
         </Button>
         {backdrop && (
           <Button variant="ghost" onClick={() => void handleClear()} disabled={busy}>
-            Retirer
+            {t("settingsFull.homeBackdrop.remove")}
           </Button>
         )}
       </div>
@@ -454,6 +456,7 @@ Priorité d'affichage (AppBackdrop) : bibliothèque personnelle >
 vidéo personnelle legacy > fond intégré.
 */
 function AnimatedBackdropSection() {
+  const { locale, t } = useI18n();
   const [videoPath, setVideoPath] = useState<string | null>(null);
   const [builtinVideoId, setBuiltinVideoId] = useState<string | null>(() => getBuiltinVideo()?.id ?? null);
   const [enabled, setEnabled] = useState(false);
@@ -486,7 +489,7 @@ function AnimatedBackdropSection() {
       setVideoPath(null);
       window.dispatchEvent(new Event("avm-home-backdrop-changed"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Suppression impossible.");
+      setError(err instanceof Error ? err.message : t("settingsFull.animatedBackdrop.deleteErr"));
     } finally {
       setBusy(false);
     }
@@ -499,7 +502,7 @@ function AnimatedBackdropSection() {
       setEnabled(value);
       window.dispatchEvent(new Event("avm-home-backdrop-changed"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Impossible d'enregistrer ce réglage.");
+      setError(err instanceof Error ? err.message : t("settingsFull.animatedBackdrop.saveErr"));
     } finally {
       setBusy(false);
     }
@@ -516,21 +519,18 @@ function AnimatedBackdropSection() {
       setBuiltinVideo(id);
       setBuiltinVideoId(id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Changement impossible.");
+      setError(err instanceof Error ? err.message : t("settingsFull.animatedBackdrop.changeErr"));
     } finally {
       setBusy(false);
     }
   };
   return (
     <section className="avm-settings-section">
-      <h2>Fond animé</h2>
+      <h2>{t("settingsFull.animatedBackdrop.title")}</h2>
       <p className="avm-settings-muted">
-        Remplace le fond image par une vidéo en boucle, partout dans le logiciel (pas
-        seulement l'Accueil). Choisissez un fond intégré ci-dessous, ou ajoutez vos propres
-        vidéos dans la bibliothèque personnelle — la vidéo qui y est sélectionnée est
-        prioritaire sur tout le reste.
+        {t("settingsFull.animatedBackdrop.description")}
       </p>
-      <div className="avm-bd-presets" role="group" aria-label="Fonds animés intégrés">
+      <div className="avm-bd-presets" role="group" aria-label={t("settingsFull.animatedBackdrop.builtinsAria")}>
         {BUILTIN_VIDEOS.map((preset) => (
           <button
             key={preset.id}
@@ -540,7 +540,7 @@ function AnimatedBackdropSection() {
             disabled={busy}
           >
             <video className="avm-bd-preset__thumb" src={preset.src} autoPlay loop muted playsInline />
-            <span className="avm-bd-preset__label">{preset.label}</span>
+            <span className="avm-bd-preset__label">{locale === "en" ? preset.labelEn : preset.label}</span>
           </button>
         ))}
         {builtinVideoId && !videoPath && !customPath && (
@@ -552,7 +552,7 @@ function AnimatedBackdropSection() {
             }}
             disabled={busy}
           >
-            Retirer
+            {t("settingsFull.animatedBackdrop.remove")}
           </Button>
         )}
       </div>
@@ -563,12 +563,11 @@ function AnimatedBackdropSection() {
           disabled={!loaded || busy || (!videoPath && !builtinVideoId && !customPath)}
           onChange={(e) => void toggleEnabled(e.target.checked)}
         />
-        Utiliser le fond animé (remplace le fond image partout, tant qu'il est activé)
+        {t("settingsFull.animatedBackdrop.enableLabel")}
       </label>
       {customPath && (
         <p className="avm-settings-muted">
-          Une vidéo de votre bibliothèque personnelle est sélectionnée : elle est prioritaire
-          sur les fonds intégrés et sur l'ancienne vidéo personnelle.
+          {t("settingsFull.animatedBackdrop.customPriority")}
         </p>
       )}
       {videoPath && (
@@ -582,10 +581,10 @@ function AnimatedBackdropSection() {
             style={{ width: 96, height: 54, objectFit: "cover", borderRadius: 6 }}
           />
           <span className="avm-settings-muted">
-            Ancienne vidéo personnelle (antérieure à la bibliothèque).
+            {t("settingsFull.animatedBackdrop.legacyNote")}
           </span>
           <Button variant="ghost" onClick={() => void handleClearLegacy()} disabled={busy}>
-            Retirer
+            {t("settingsFull.animatedBackdrop.remove")}
           </Button>
         </div>
       )}
@@ -599,6 +598,7 @@ function AnimatedBackdropSection() {
 /* Auto-skip des génériques (0.3.0) : désactivé par défaut — sinon un
 bouton « Passer » s'affiche pendant chaque segment détecté/marqué. */
 function SkipSettingsSection() {
+  const { t } = useI18n();
   const [autoSkip, setAutoSkip] = useState(() => {
     try {
       return localStorage.getItem("avm-autoskip") === "1";
@@ -617,14 +617,13 @@ function SkipSettingsSection() {
   };
   return (
     <section className="avm-settings-section">
-      <h2>Lecture — génériques</h2>
+      <h2>{t("settingsFull.skip.title")}</h2>
       <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
         <input type="checkbox" checked={autoSkip} onChange={(e) => toggle(e.target.checked)} />
-        Passer automatiquement les intros et génériques de fin
+        {t("settingsFull.skip.label")}
       </label>
       <p className="avm-settings-muted">
-        Quand cette option est activée, les segments « intro » et « outro » détectés ou marqués
-        manuellement sont automatiquement sautés pendant la lecture.
+        {t("settingsFull.skip.description")}
       </p>
     </section>
   );
@@ -633,6 +632,7 @@ function SkipSettingsSection() {
 /* Scan automatique des bibliothèques : quand de nouveaux fichiers apparaissent dans les dossiers
 des Films, Séries, Anime et Documentaires (et au démarrage, pour ceux ajoutés logiciel fermé). */
 function AutoScanSettingsSection() {
+  const { t } = useI18n();
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -652,7 +652,7 @@ function AutoScanSettingsSection() {
   };
   return (
     <section className="avm-settings-section">
-      <h2>Bibliothèques — scan automatique</h2>
+      <h2>{t("settingsFull.autoScan.title")}</h2>
       <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
         <input
           type="checkbox"
@@ -660,14 +660,10 @@ function AutoScanSettingsSection() {
           disabled={enabled === null}
           onChange={(e) => void toggle(e.target.checked)}
         />
-        Analyser automatiquement les nouveaux fichiers (Films, Séries, Anime, Documentaires)
+        {t("settingsFull.autoScan.label")}
       </label>
       <p className="avm-settings-muted">
-        Quand un fichier vidéo apparaît dans le dossier d'une bibliothèque, le logiciel attend que sa
-        copie soit terminée, puis lance l'analyse complète : reconnaissance du titre, affiche et
-        informations, vignettes d'épisodes. Au démarrage, une analyse de rattrapage couvre les
-        fichiers ajoutés pendant que le logiciel était fermé. Sur un disque réseau, les nouveaux
-        fichiers ne sont pas toujours signalés : le bouton « Scanner » reste disponible.
+        {t("settingsFull.autoScan.description")}
       </p>
       {error && <p style={{ color: "var(--color-danger, #e5484d)" }}>{error}</p>}
     </section>
@@ -677,6 +673,7 @@ function AutoScanSettingsSection() {
 /* Préchargement du média suivant : Vidéo (films, séries, AetherFy Vidéo) et Musique (AetherFy
 Musique) se règlent séparément ; activé par défaut. */
 function PrefetchSettingsSection() {
+  const { t } = useI18n();
   const [settings, setSettings] = useState<PrefetchSettings>(() => loadPrefetchSettings());
   const toggle = (kind: PrefetchKind, enabled: boolean) => {
     savePrefetchSetting(kind, enabled);
@@ -684,14 +681,14 @@ function PrefetchSettingsSection() {
   };
   return (
     <section className="avm-settings-section">
-      <h2>Lecture — préchargement</h2>
+      <h2>{t("settingsFull.prefetch.title")}</h2>
       <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
         <input
           type="checkbox"
           checked={settings.video}
           onChange={(e) => toggle("video", e.target.checked)}
         />
-        Précharger la vidéo suivante (films, séries, AetherFy Vidéo)
+        {t("settingsFull.prefetch.videoLabel")}
       </label>
       <label style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6 }}>
         <input
@@ -699,13 +696,10 @@ function PrefetchSettingsSection() {
           checked={settings.music}
           onChange={(e) => toggle("music", e.target.checked)}
         />
-        Précharger la piste suivante (AetherFy Musique)
+        {t("settingsFull.prefetch.musicLabel")}
       </label>
       <p className="avm-settings-muted">
-        Pendant la lecture, le média suivant de la file est préparé en arrière-plan pour démarrer
-        sans attente quand le courant se termine. Pour les flux en ligne, l'adresse de lecture est
-        résolue à l'avance ; pour un fichier local, son début est lu pour le cache du système. Sans
-        effet en lecture aléatoire.
+        {t("settingsFull.prefetch.description")}
       </p>
     </section>
   );
@@ -716,6 +710,7 @@ type SecretKind = "pin" | "password";
 /** Section « Sécurité — Coffre privé ». Réglages sensibles (mode opaque, WAL
 sécurisé, etc.) : cette action affecte l'installation entière. */
 function SecuritySection() {
+  const { t } = useI18n();
   const { activeProfile } = useActiveProfile();
   const navigate = useNavigate();
   const [status, setStatus] = useState<VaultStatus | null>(null);
@@ -733,15 +728,15 @@ function SecuritySection() {
       .getVaultStatus()
       .then(setStatus)
       .catch((error) =>
-        setLoadError(error instanceof Error ? error.message : "Chargement impossible.")
+        setLoadError(error instanceof Error ? error.message : t("settingsFull.security.loadErr"))
       );
-  }, [canManage]);
+  }, [canManage, t]);
   if (!canManage) {
     return (
       <section className="avm-settings-section">
-        <h2>Sécurité</h2>
+        <h2>{t("settingsFull.security.title")}</h2>
         <p className="avm-settings-muted">
-          Réservé à un profil disposant de la permission de gestion des paramètres globaux.
+          {t("settingsFull.security.permissionNotice")}
         </p>
       </section>
     );
@@ -749,7 +744,7 @@ function SecuritySection() {
   if (loadError) {
     return (
       <section className="avm-settings-section">
-        <h2>Sécurité</h2>
+        <h2>{t("settingsFull.security.title")}</h2>
         <p className="avm-settings-error">{loadError}</p>
       </section>
     );
@@ -757,20 +752,20 @@ function SecuritySection() {
   if (!status) {
     return (
       <section className="avm-settings-section">
-        <h2>Sécurité</h2>
-        <p>Chargement…</p>
+        <h2>{t("settingsFull.security.title")}</h2>
+        <p>{t("settingsFull.security.loading")}</p>
       </section>
     );
   }
   if (!status.initialized) {
     return (
       <section className="avm-settings-section">
-        <h2>Sécurité</h2>
+        <h2>{t("settingsFull.security.title")}</h2>
         <p className="avm-settings-muted">
-          Le coffre privé n'est pas encore configuré.
+          {t("settingsFull.security.notInitialized")}
         </p>
         <Button variant="primary" onClick={() => navigate("/privacy")}>
-          Configurer le coffre
+          {t("settingsFull.security.configureVault")}
         </Button>
       </section>
     );
@@ -780,11 +775,11 @@ function SecuritySection() {
     setFormError(null);
     setSuccess(false);
     if (newSecret.length < 4) {
-      setFormError("Le secret doit contenir au moins 4 caractères.");
+      setFormError(t("settingsFull.security.minLengthErr"));
       return;
     }
     if (newSecret !== confirmSecret) {
-      setFormError("Les deux champs ne correspondent pas.");
+      setFormError(t("settingsFull.security.mismatchErr"));
       return;
     }
     setSubmitting(true);
@@ -794,20 +789,20 @@ function SecuritySection() {
       setConfirmSecret("");
       setSuccess(true);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Erreur lors du changement.");
+      setFormError(err instanceof Error ? err.message : t("settingsFull.security.changeErr"));
     } finally {
       setSubmitting(false);
     }
   };
   return (
     <section className="avm-settings-section">
-      <h2>Sécurité — Coffre privé</h2>
+      <h2>{t("settingsFull.security.vaultTitle")}</h2>
       <p className="avm-settings-muted">
-        Changer le secret (PIN ou mot de passe) du coffre privé. Le coffre doit être déverrouillé.
+        {t("settingsFull.security.description")}
       </p>
       {!status.unlocked ? (
         <p className="avm-settings-muted">
-          Le coffre est verrouillé. Déverrouillez-le d'abord pour changer le secret.
+          {t("settingsFull.security.lockedNotice")}
         </p>
       ) : (
         <form onSubmit={(e) => void handleChangeSecret(e)} className="avm-vault-form">
@@ -819,7 +814,7 @@ function SecuritySection() {
                 checked={secretKind === "pin"}
                 onChange={() => setSecretKind("pin")}
               />
-              PIN
+              {t("settingsFull.security.pin")}
             </label>
             <label style={{ display: "flex", gap: 6, alignItems: "center" }}>
               <input
@@ -828,11 +823,15 @@ function SecuritySection() {
                 checked={secretKind === "password"}
                 onChange={() => setSecretKind("password")}
               />
-              Mot de passe
+              {t("settingsFull.security.password")}
             </label>
           </div>
           <label className="avm-form-field">
-            <span>Nouveau {secretKind === "pin" ? "PIN" : "mot de passe"}</span>
+            <span>
+              {secretKind === "pin"
+                ? t("settingsFull.security.newPin")
+                : t("settingsFull.security.newPassword")}
+            </span>
             <input
               type={secretKind === "pin" ? "tel" : "password"}
               value={newSecret}
@@ -842,20 +841,20 @@ function SecuritySection() {
             />
           </label>
           <label className="avm-form-field">
-            <span>Confirmer</span>
+            <span>{t("settingsFull.security.confirm")}</span>
             <input
               type={secretKind === "pin" ? "tel" : "password"}
               value={confirmSecret}
               onChange={(e) => setConfirmSecret(e.target.value)}
-              placeholder="Retapez le même"
+              placeholder={t("settingsFull.security.confirmPlaceholder")}
               autoComplete="new-password"
             />
           </label>
           {formError && <p className="avm-settings-error">{formError}</p>}
-          {success && <p className="avm-settings-success">Secret du coffre mis à jour.</p>}
+          {success && <p className="avm-settings-success">{t("settingsFull.security.updated")}</p>}
           <div className="avm-form-actions">
             <Button type="submit" variant="primary" disabled={submitting}>
-              {submitting ? "Enregistrement…" : "Changer le secret"}
+              {submitting ? t("settingsFull.security.saving") : t("settingsFull.security.submit")}
             </Button>
           </div>
         </form>
@@ -864,7 +863,40 @@ function SecuritySection() {
   );
 }
 
+function LanguageSection() {
+  const { locale, setLocale, t } = useI18n();
+  return (
+    <section className="avm-settings-section">
+      <h2>{t("settings.language.title")}</h2>
+      <p className="avm-settings-muted">{t("settings.language.description")}</p>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginTop: 10 }}>
+        <label style={{ fontWeight: 600 }} htmlFor="avm-settings-locale">
+          {t("settings.language.label")} :
+        </label>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }} id="avm-settings-locale">
+          {SUPPORTED_LOCALES.map((item) => {
+            const active = locale === item.code;
+            return (
+              <Button
+                key={item.code}
+                variant={active ? "primary" : "secondary"}
+                onClick={() => setLocale(item.code)}
+              >
+                {item.nativeName}
+              </Button>
+            );
+          })}
+        </div>
+      </div>
+      <p className="avm-settings-muted" style={{ marginTop: 8 }}>
+        {t("settings.language.appliedNote")}
+      </p>
+    </section>
+  );
+}
+
 function SystemInfoSection() {
+  const { t } = useI18n();
   const isDiffuser = document.documentElement.getAttribute("data-diffuser") === "1";
   const [state, setState] = useState<DiagnosticsState>({ kind: "loading" });
   const [checking, setChecking] = useState(false);
@@ -895,18 +927,18 @@ function SystemInfoSection() {
 
   return (
     <section className="avm-settings-section">
-      <h2>Informations système</h2>
-      {state.kind === "loading" && <p>Chargement…</p>}
+      <h2>{t("settings.system.title")}</h2>
+      {state.kind === "loading" && <p>{t("settings.system.loading")}</p>}
       {state.kind === "error" && <p className="avm-settings-error">{state.message}</p>}
       {state.kind === "ready" && (
         <dl className="avm-settings-diagnostics">
-          <dt>Version</dt>
+          <dt>{t("settings.system.version")}</dt>
           <dd>{state.status.version}</dd>
-          <dt>Base de données</dt>
+          <dt>{t("settings.system.dbPath")}</dt>
           <dd className="avm-mono">{state.status.database_path}</dd>
-          <dt>Répertoire de logs</dt>
+          <dt>{t("settings.system.logsDir")}</dt>
           <dd className="avm-mono">{state.status.log_directory}</dd>
-          <dt>Profils enregistrés</dt>
+          <dt>{t("settings.system.profilesCount")}</dt>
           <dd>{state.status.profile_count}</dd>
         </dl>
       )}
@@ -922,35 +954,37 @@ function SystemInfoSection() {
         >
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
             <Button variant="secondary" disabled={checking} onClick={() => void checkUpdates()}>
-              {checking ? "Vérification…" : "Vérifier les mises à jour"}
+              {checking ? t("settings.system.checkingUpdates") : t("settings.system.checkUpdates")}
             </Button>
             {updateResult?.update_available && (
               <Button variant="primary" onClick={() => openUpdateModal(updateResult)}>
-                Mettre à jour ({updateResult.latest_version})
+                {t("settings.system.updateBtn", { version: updateResult.latest_version })}
               </Button>
             )}
             <Button
               variant="ghost"
               onClick={() => void openUrl(updateResult?.release_url ?? GITHUB_RELEASES_URL)}
             >
-              GitHub Releases
+              {t("settings.system.githubReleases")}
             </Button>
             <Button
               variant="ghost"
               onClick={() => void openUrl(updateResult?.website_url ?? OFFICIAL_WEBSITE_URL)}
             >
-              Site officiel
+              {t("settings.system.officialSite")}
             </Button>
           </div>
           {updateResult && !updateResult.update_available && (
             <p className="avm-settings-success" style={{ margin: 0 }}>
-              Vous utilisez la dernière version ({updateResult.current_version}).
+              {t("settings.system.upToDate", { version: updateResult.current_version })}
             </p>
           )}
           {updateResult?.update_available && (
             <p className="avm-settings-muted" style={{ margin: 0 }}>
-              Nouvelle version disponible : {updateResult.latest_version} (actuelle :{" "}
-              {updateResult.current_version}).
+              {t("settings.system.updateAvailable", {
+                latest: updateResult.latest_version,
+                current: updateResult.current_version,
+              })}
             </p>
           )}
           {updateError && (
@@ -1024,7 +1058,20 @@ choix et on propose une comparaison A/B (sans effet ↔ réglages actuels) sur
 le média en cours.
 */
 function AudioSection() {
+  const { t } = useI18n();
   const { isPlaying } = usePlayer();
+  const spatialLevels: LevelOption[] = [
+    { key: "off", label: t("settingsFull.audio.off"), hint: t("settingsFull.audio.spatialOffHint") },
+    { key: "light", label: t("settingsFull.audio.light"), hint: t("settingsFull.audio.spatialLightHint") },
+    { key: "medium", label: t("settingsFull.audio.medium"), hint: t("settingsFull.audio.spatialMediumHint") },
+    { key: "strong", label: t("settingsFull.audio.strong"), hint: t("settingsFull.audio.spatialStrongHint") },
+  ];
+  const cinemaLevels: LevelOption[] = [
+    { key: "off", label: t("settingsFull.audio.off"), hint: t("settingsFull.audio.cinemaOffHint") },
+    { key: "light", label: t("settingsFull.audio.light"), hint: t("settingsFull.audio.cinemaLightHint") },
+    { key: "medium", label: t("settingsFull.audio.medium"), hint: t("settingsFull.audio.cinemaMediumHint") },
+    { key: "strong", label: t("settingsFull.audio.strong"), hint: t("settingsFull.audio.cinemaStrongHint") },
+  ];
   const [spatial, setSpatial] = useState<SpatialLevel>("off");
   const [cinema, setCinema] = useState<CinemaLevel>("off");
   const [loaded, setLoaded] = useState(false);
@@ -1108,7 +1155,7 @@ function AudioSection() {
           ? err
           : err instanceof Error
             ? err.message
-            : "Impossible d'enregistrer ce réglage."
+            : t("settingsFull.audio.saveErr")
       );
     } finally {
       setBusy(false);
@@ -1116,9 +1163,13 @@ function AudioSection() {
   };
   const describeCurrent = [
     spatial !== "off" &&
-      `spatialisation ${SPATIAL_LEVELS.find((l) => l.key === spatial)?.label.toLowerCase()}`,
+      t("settingsFull.audio.spatialDescPart", {
+        level: (spatialLevels.find((l) => l.key === spatial)?.label ?? "").toLowerCase(),
+      }),
     cinema !== "off" &&
-      `ambiance cinéma ${CINEMA_LEVELS.find((l) => l.key === cinema)?.label.toLowerCase()}`,
+      t("settingsFull.audio.cinemaDescPart", {
+        level: (cinemaLevels.find((l) => l.key === cinema)?.label ?? "").toLowerCase(),
+      }),
   ]
     .filter(Boolean)
     .join(" + ");
@@ -1158,31 +1209,27 @@ function AudioSection() {
   );
   return (
     <section className="avm-settings-section">
-      <h2>Audio</h2>
-      {renderGroup("spatial", "Spatialisation audio (virtualisation casque)", SPATIAL_LEVELS, spatial)}
-      {renderGroup("cinema", "Ambiance cinéma (son de salle)", CINEMA_LEVELS, cinema)}
+      <h2>{t("settingsFull.audio.title")}</h2>
+      {renderGroup("spatial", t("settingsFull.audio.spatialLegend"), spatialLevels, spatial)}
+      {renderGroup("cinema", t("settingsFull.audio.cinemaLegend"), cinemaLevels, cinema)}
       <div style={{ display: "flex", gap: 12, alignItems: "center", marginTop: 8 }}>
         {abPhase === null ? (
           <Button variant="secondary" disabled={!canCompare} onClick={() => setAbPhase("A")}>
-            Comparer (A/B)
+            {t("settingsFull.audio.compareBtn")}
           </Button>
         ) : (
           <Button variant="secondary" onClick={stopAb}>
-            Arrêter la comparaison
+            {t("settingsFull.audio.stopCompareBtn")}
           </Button>
         )}
         <span role="status" aria-live="polite" className="avm-settings-muted">
-          {abPhase === "A" && "A — sans effet"}
-          {abPhase === "B" && `B — ${describeCurrent}`}
-          {abPhase === null && !canCompare && anyEffect && "Lancez une lecture pour comparer."}
+          {abPhase === "A" && t("settingsFull.audio.phaseA")}
+          {abPhase === "B" && t("settingsFull.audio.phaseB", { desc: describeCurrent })}
+          {abPhase === null && !canCompare && anyEffect && t("settingsFull.audio.playToCompare")}
         </span>
       </div>
       <p className="avm-settings-muted">
-        S'applique à toute lecture (fichiers, AetherFy, TV) ; effet immédiat sur le média en
-        cours. La comparaison alterne toutes les {AB_PHASE_MS / 1000} s entre « sans effet » et
-        vos réglages ; un léger saut sonore au changement est normal. L'ambiance cinéma simule
-        une salle (graves, voix, réverbération) : elle se règle à l'oreille, et le niveau
-        « Légère » est le plus prudent.
+        {t("settingsFull.audio.description", { secs: AB_PHASE_MS / 1000 })}
       </p>
       {error && <p className="avm-settings-error">{error}</p>}
     </section>
@@ -1190,14 +1237,15 @@ function AudioSection() {
 }
 
 function ExperimentalPlayerSection() {
+  const { t } = useI18n();
   return (
     <section className="avm-settings-section">
-      <h2>Lecteur expérimental</h2>
+      <h2>{t("settingsFull.experimental.title")}</h2>
       <p className="avm-settings-muted">
-        Ouvre une seconde fenêtre de lecture (moteur mpv natif) pour les tests internes.
+        {t("settingsFull.experimental.description")}
       </p>
       <Button variant="secondary" onClick={() => void invoke("open_player_window")}>
-        Ouvrir le lecteur expérimental
+        {t("settingsFull.experimental.button")}
       </Button>
     </section>
   );
@@ -1207,6 +1255,7 @@ function ExperimentalPlayerSection() {
 dans aethervault.db (non sensible), langue des fiches, enrichissement
 automatique après scan. */
 function TmdbSection() {
+  const { t } = useI18n();
   const [apiKey, setApiKey] = useState("");
   const [language, setLanguage] = useState("fr-FR");
   const [autoEnrich, setAutoEnrich] = useState(true);
@@ -1236,30 +1285,29 @@ function TmdbSection() {
       });
       setSaved(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Enregistrement impossible.");
+      setError(err instanceof Error ? err.message : t("settingsFull.tmdb.saveErr"));
     } finally {
       setSaving(false);
     }
   };
   return (
     <section className="avm-settings-section">
-      <h2>Métadonnées en ligne (TMDB)</h2>
+      <h2>{t("settingsFull.tmdb.title")}</h2>
       <form onSubmit={(e) => void handleSubmit(e)} className="avm-vault-form">
         <p className="avm-settings-muted">
-          Enrichit automatiquement les fiches (synopsis, genres, casting, affiches) via TMDB,
-          comme Jellyfin. La clé reste sur cette machine.
+          {t("settingsFull.tmdb.description")}
         </p>
         <label className="avm-form-field">
-          <span>Clé API TMDB (v3)</span>
+          <span>{t("settingsFull.tmdb.apiKeyLabel")}</span>
           <input
             type="password"
             value={apiKey}
             onChange={(event) => setApiKey(event.target.value)}
-            placeholder="Collez votre clé API"
+            placeholder={t("settingsFull.tmdb.apiKeyPlaceholder")}
           />
         </label>
         <label className="avm-form-field">
-          <span>Langue des fiches</span>
+          <span>{t("settingsFull.tmdb.languageLabel")}</span>
           <select value={language} onChange={(event) => setLanguage(event.target.value)}>
             <option value="fr-FR">Français</option>
             <option value="en-US">English</option>
@@ -1277,14 +1325,14 @@ function TmdbSection() {
               checked={autoEnrich}
               onChange={(event) => setAutoEnrich(event.target.checked)}
             />
-            Enrichir automatiquement après chaque scan
+            {t("settingsFull.tmdb.autoEnrichLabel")}
           </span>
         </label>
         {error && <p className="avm-settings-error">{error}</p>}
-        {saved && <p className="avm-settings-success">Paramètres TMDB enregistrés.</p>}
+        {saved && <p className="avm-settings-success">{t("settingsFull.tmdb.saved")}</p>}
         <div className="avm-form-actions">
           <Button type="submit" variant="primary" disabled={saving}>
-            {saving ? "Enregistrement…" : "Enregistrer"}
+            {saving ? t("settingsFull.tmdb.saving") : t("settingsFull.tmdb.save")}
           </Button>
         </div>
       </form>
@@ -1309,6 +1357,7 @@ function cssToHex(css: string): string {
 }
 
 function ThemeCustomizerSection() {
+  const { t } = useI18n();
   const [currentPreset, setCurrentPreset] = useState("default");
   const [edited, setEdited] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -1397,7 +1446,7 @@ function ThemeCustomizerSection() {
         setCurrentPreset("importé");
         writePersistedTheme({ preset: "importé", vars });
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Application impossible.");
+        setError(err instanceof Error ? err.message : t("settingsFull.theme.applyErr"));
       } finally {
         setBusy(false);
       }
@@ -1406,10 +1455,9 @@ function ThemeCustomizerSection() {
   };
   return (
     <section className="avm-settings-section">
-      <h2>Couleurs du thème</h2>
+      <h2>{t("settingsFull.theme.title")}</h2>
       <p className="avm-settings-muted">
-        Personnalise chaque couleur du thème actif, puis enregistre le résultat comme
-        thème personnalisé « Mon thème personnalisé ».
+        {t("settingsFull.theme.description")}
       </p>
       <div
         style={{
@@ -1437,14 +1485,16 @@ function ThemeCustomizerSection() {
             variant={currentPreset === name ? "primary" : "secondary"}
             onClick={() => selectPreset(name)}
           >
-            {name === "default" ? "Par défaut" : name.charAt(0).toUpperCase() + name.slice(1)}
+            {name === "default"
+              ? t("settingsFull.theme.defaultLabel")
+              : name.charAt(0).toUpperCase() + name.slice(1)}
           </Button>
         ))}
         <Button variant="secondary" onClick={handleExport}>
-          Exporter
+          {t("settingsFull.theme.exportBtn")}
         </Button>
         <Button variant="secondary" onClick={() => void handleImport()} disabled={busy}>
-          Importer
+          {t("settingsFull.theme.importBtn")}
         </Button>
       </div>
       {error && <p className="avm-settings-error">{error}</p>}
@@ -1485,6 +1535,7 @@ function applyTypography(t: TypographySettings): void {
 }
 
 function TypographySection() {
+  const { t } = useI18n();
   const [settings, setSettings] = useState<TypographySettings>(TYPO_DEFAULTS);
   useEffect(() => {
     invoke<TypographySettings>("get_typography_settings")
@@ -1501,17 +1552,32 @@ function TypographySection() {
     invoke("save_typography_settings", next).catch(() => {});
   };
   const rows: { key: keyof TypographySettings; label: string; hint: string }[] = [
-    { key: "display", label: "Titres & hero", hint: "Grands titres de pages, fiches, hero" },
-    { key: "ui", label: "Interface", hint: "Boutons, badges, onglets, navigation" },
-    { key: "body", label: "Corps de texte", hint: "Descriptions, synopsis, listes" },
-    { key: "mono", label: "Technique", hint: "Timecodes, durées, résolutions" },
+    {
+      key: "display",
+      label: t("settingsFull.typography.displayLabel"),
+      hint: t("settingsFull.typography.displayHint"),
+    },
+    {
+      key: "ui",
+      label: t("settingsFull.typography.uiLabel"),
+      hint: t("settingsFull.typography.uiHint"),
+    },
+    {
+      key: "body",
+      label: t("settingsFull.typography.bodyLabel"),
+      hint: t("settingsFull.typography.bodyHint"),
+    },
+    {
+      key: "mono",
+      label: t("settingsFull.typography.monoLabel"),
+      hint: t("settingsFull.typography.monoHint"),
+    },
   ];
   return (
     <section className="avm-settings-section">
-      <h2>Typographie</h2>
+      <h2>{t("settingsFull.typography.title")}</h2>
       <p className="avm-settings-muted">
-        Personnalise les polices utilisées dans l'application. Les changements
-        s'appliquent immédiatement et sont mémorisés.
+        {t("settingsFull.typography.description")}
       </p>
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         {rows.map((row) => (
@@ -1537,7 +1603,7 @@ function TypographySection() {
             >
               {FONT_OPTIONS.map((f) => (
                 <option key={f} value={f}>
-                  {f === "system-ui" ? "Système (défaut)" : f}
+                  {f === "system-ui" ? t("settingsFull.typography.systemDefault") : f}
                 </option>
               ))}
             </select>
@@ -1549,6 +1615,7 @@ function TypographySection() {
 }
 
 function HidePrivateSection() {
+  const { t } = useI18n();
   const [hidePrivate, setHidePrivate] = useState(() => {
     try {
       return localStorage.getItem("avm-home-hide-private") === "1";
@@ -1568,24 +1635,24 @@ function HidePrivateSection() {
   };
   return (
     <section className="avm-settings-section">
-      <h2>Visibilité — Catégorie Privé</h2>
+      <h2>{t("settingsFull.hidePrivate.title")}</h2>
       <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
         <input
           type="checkbox"
           checked={hidePrivate}
           onChange={(e) => toggle(e.target.checked)}
         />
-        Masquer la catégorie Privé de la page d'accueil
+        {t("settingsFull.hidePrivate.label")}
       </label>
       <p className="avm-settings-muted">
-        La catégorie Privé reste accessible depuis la barre latérale ; cette option
-        retire seulement sa tuile de l'accueil.
+        {t("settingsFull.hidePrivate.description")}
       </p>
     </section>
   );
 }
 
 function CategoryBackdropSection() {
+  const { t } = useI18n();
   const [hidden, setHidden] = useState(readCategoryBackdropHidden);
   const toggle = (value: boolean) => {
     setHidden(value);
@@ -1598,20 +1665,17 @@ function CategoryBackdropSection() {
   };
   return (
     <section className="avm-settings-section">
-      <h2>Fonds des pages Catégorie</h2>
+      <h2>{t("settingsFull.categoryBackdrop.title")}</h2>
       <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
         <input
           type="checkbox"
           checked={hidden}
           onChange={(e) => toggle(e.target.checked)}
         />
-        Masquer le fond issu des bannières de catégorie
+        {t("settingsFull.categoryBackdrop.label")}
       </label>
       <p className="avm-settings-muted">
-        Quand cette option est active, les pages Films, Séries, Animés et
-        Documentaires n'affichent plus le fond généré depuis leur bannière
-        ou leur première vignette : seul le fond global du logiciel reste
-        visible.
+        {t("settingsFull.categoryBackdrop.description")}
       </p>
     </section>
   );
@@ -1622,15 +1686,17 @@ function CategoryBackdropSection() {
 /* ------------------------------------------------------------------ */
 
 export function SettingsPage() {
+  const { t } = useI18n();
   return (
     <div>
       <ModernPageHeader
         icon={<SettingsIcon size={26} />}
         tint={PAGE_TINTS.settings}
-        kicker="Configuration"
-        title="Paramètres"
-        description="Apparence, sécurité du coffre privé et informations système."
+        kicker={t("settingsFull.kicker")}
+        title={t("settings.pageTitle")}
+        description={t("settings.pageSubtitle")}
       />
+      <LanguageSection />
       <ProfileAvatarSection />
       <QuickAccessSection />
       <HomeBackdropSection />

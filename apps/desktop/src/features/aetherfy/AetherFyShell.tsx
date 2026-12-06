@@ -1,21 +1,36 @@
-import { type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { Outlet } from "react-router-dom";
-import { AetherFySidebar } from "./AetherFySidebar";
+import { useCoverTint } from "./coverTint";
 import { AetherFyTopbar } from "./AetherFyTopbar";
-import "./aetherfy-modern.css";
+import "./aetherfyVideo.css";
+
+interface AetherFyTintContextValue {
+  setTintImage: (url: string | null | undefined) => void;
+}
+
+const AetherFyTintContext = createContext<AetherFyTintContextValue>({
+  setTintImage: () => {},
+});
+
+export function useAetherFyTint() {
+  return useContext(AetherFyTintContext);
+}
 
 /**
- * Layout dédié AetherFy : sidebar + topbar + zone de contenu.
- * Utilisé comme wrapper pour toutes les routes `/aetherfy/*`.
+ * Coque éditoriale unifiée pour AetherFy Vidéo (`/aetherfy/*`) :
+ * même ADN visuel que MusicHub (en-tête éditorial, navigation en pilules,
+ * halo dynamique teinté par la miniature active, zéro double sidebar).
  */
 export function AetherFyShell({ children }: { children?: ReactNode }) {
+  const [tintImage, setTintImage] = useState<string | null | undefined>(null);
+  const coverRgb = useCoverTint(tintImage);
+
   return (
-    <div className="afy-shell">
-      <AetherFySidebar />
-      <main className="afy-main">
+    <AetherFyTintContext.Provider value={{ setTintImage }}>
+      <div className="avm-vh" style={{ ["--vh-cover-rgb" as string]: coverRgb || "255, 46, 99" }}>
         <AetherFyTopbar />
         {children ?? <Outlet />}
-      </main>
-    </div>
+      </div>
+    </AetherFyTintContext.Provider>
   );
 }

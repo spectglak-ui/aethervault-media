@@ -43,12 +43,14 @@ export const DEFAULT_TRANSPARENT_COLORS: TransparentColors = {
 export interface TransparentPalette {
   id: string;
   label: string;
+  labelEn: string;
   colors: TransparentColors;
 }
 
 const palette = (
   id: string,
   label: string,
+  labelEn: string,
   accent: string,
   background: string,
   panels: string,
@@ -57,18 +59,19 @@ const palette = (
 ): TransparentPalette => ({
   id,
   label,
+  labelEn,
   colors: { ...DEFAULT_TRANSPARENT_COLORS, accent, background, panels, sidebar, text },
 });
 
 /** Ambiances prêtes à l'emploi (les opacités restent celles du thème livré). */
 export const TRANSPARENT_PALETTES: TransparentPalette[] = [
-  { id: "violet", label: "Violet nuit", colors: DEFAULT_TRANSPARENT_COLORS },
-  palette("ocean", "Océan", "#0ea5e9", "#0a1420", "#122233", "#08101a", "#e8f1f8"),
-  palette("foret", "Forêt", "#22c55e", "#0c1510", "#14231a", "#09110c", "#e9f3ec"),
-  palette("crepuscule", "Crépuscule", "#ec4899", "#180d17", "#251524", "#110a10", "#f6ecf4"),
-  palette("ambre", "Ambre", "#f59e0b", "#17120a", "#231b0f", "#100c06", "#f7f0e4"),
-  palette("cinema", "Rouge cinéma", "#ff2e63", "#160b0f", "#231318", "#0f0709", "#f6eaee"),
-  palette("graphite", "Graphite", "#94a3b8", "#121316", "#1c1e22", "#0d0e10", "#eceef0"),
+  { id: "violet", label: "Violet nuit", labelEn: "Midnight Violet", colors: DEFAULT_TRANSPARENT_COLORS },
+  palette("ocean", "Océan", "Ocean", "#0ea5e9", "#0a1420", "#122233", "#08101a", "#e8f1f8"),
+  palette("foret", "Forêt", "Forest", "#22c55e", "#0c1510", "#14231a", "#09110c", "#e9f3ec"),
+  palette("crepuscule", "Crépuscule", "Twilight", "#ec4899", "#180d17", "#251524", "#110a10", "#f6ecf4"),
+  palette("ambre", "Ambre", "Amber", "#f59e0b", "#17120a", "#231b0f", "#100c06", "#f7f0e4"),
+  palette("cinema", "Rouge cinéma", "Cinema Red", "#ff2e63", "#160b0f", "#231318", "#0f0709", "#f6eaee"),
+  palette("graphite", "Graphite", "Graphite", "#94a3b8", "#121316", "#1c1e22", "#0d0e10", "#eceef0"),
 ];
 
 export const ACCENT_SWATCHES = ["#7c5cff", "#3b82f6", "#0ea5e9", "#2ec4b6", "#22c55e", "#f59e0b", "#ec4899", "#ff2e63"];

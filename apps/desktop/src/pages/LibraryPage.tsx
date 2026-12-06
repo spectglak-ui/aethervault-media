@@ -7,6 +7,7 @@ import type { Category, Library } from "@aethervault/shared-types";
 import { libraryApi } from "../features/library/api";
 import { categoryApi } from "../features/category/api";
 import { getLibraryIcon } from "../features/library/mediaTypePresets";
+import { useI18n } from "../i18n";
 import "./pages.css";
 
 /**
@@ -20,6 +21,7 @@ import "./pages.css";
  */
 export function LibraryPage() {
   const navigate = useNavigate();
+  const { t, translateCategory } = useI18n();
   const [libraries, setLibraries] = useState<Library[] | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
 
@@ -48,23 +50,25 @@ export function LibraryPage() {
     };
   }, [refresh]);
 
-  const categoryName = (categoryId: number | null) =>
-    categories.find((category) => category.id === categoryId)?.name ?? "Catégorie inconnue";
+  const categoryName = (categoryId: number | null) => {
+    const found = categories.find((category) => category.id === categoryId);
+    return found ? translateCategory(found.key, found.name) : t("library.libraries.unknownCategory");
+  };
 
   return (
     <div>
       <PageHeader
-        title="Toutes les bibliothèques"
-        description="Vue d'ensemble et maintenance — pour parcourir le contenu par catégorie, utilisez l'Accueil."
+        title={t("library.libraries.pageTitle")}
+        description={t("library.libraries.pageDesc")}
       />
 
-      {libraries === null && <p>Chargement…</p>}
+      {libraries === null && <p>{t("library.common.loading")}</p>}
 
       {libraries !== null && libraries.length === 0 && (
         <EmptyState
           icon={<LibraryIcon size={32} />}
-          title="Aucune bibliothèque créée"
-          description="Rendez-vous sur une catégorie depuis l'Accueil pour créer votre première bibliothèque."
+          title={t("library.libraries.emptyTitle")}
+          description={t("library.libraries.emptyDesc")}
         />
       )}
 
@@ -76,13 +80,17 @@ export function LibraryPage() {
               <Card
                 key={lib.id}
                 title={lib.name}
-                subtitle={`${categoryName(lib.category_id)} · ${lib.media_count} média(s) · ${lib.folder_count} dossier(s)`}
+                subtitle={t("library.libraries.cardSubtitle", {
+                  category: categoryName(lib.category_id),
+                  media: lib.media_count,
+                  folders: lib.folder_count,
+                })}
                 onClick={() => navigate(`/libraries/${lib.id}`)}
               >
                 <div className="avm-card__icon-row">
                   <Icon size={18} color={lib.accent_color ?? undefined} />
                   {lib.unavailable_folder_count > 0 && (
-                    <span className="avm-badge avm-badge--warning">Indisponible</span>
+                    <span className="avm-badge avm-badge--warning">{t("library.libraries.unavailable")}</span>
                   )}
                 </div>
               </Card>

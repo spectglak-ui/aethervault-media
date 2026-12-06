@@ -38,23 +38,25 @@ import {
   type TransparentColors,
 } from "../../theme/transparentColors";
 import { TRANSPARENT_THEME_VARS, writePersistedTheme } from "../../theme/persistedCustomTheme";
+import { useI18n, type TranslationKey } from "../../i18n";
 import "./settings-sections.css";
 
-const SOUND_TESTS: { id: UiSoundId; label: string }[] = [
-  { id: "tap-primary", label: "Clic" },
-  { id: "toggle-on", label: "Interrupteur" },
-  { id: "nav", label: "Navigation" },
-  { id: "open", label: "Ouverture" },
-  { id: "success", label: "Succès" },
-  { id: "error", label: "Erreur" },
-  { id: "notify", label: "Notification" },
-  { id: "favorite", label: "Favori" },
-  { id: "unlock", label: "Déverrouillage" },
-  { id: "welcome", label: "Accueil" },
+const SOUND_TESTS: { id: UiSoundId; labelKey: TranslationKey }[] = [
+  { id: "tap-primary", labelKey: "settingsFull.uiSounds.sounds.tapPrimary" },
+  { id: "toggle-on", labelKey: "settingsFull.uiSounds.sounds.toggleOn" },
+  { id: "nav", labelKey: "settingsFull.uiSounds.sounds.nav" },
+  { id: "open", labelKey: "settingsFull.uiSounds.sounds.open" },
+  { id: "success", labelKey: "settingsFull.uiSounds.sounds.success" },
+  { id: "error", labelKey: "settingsFull.uiSounds.sounds.error" },
+  { id: "notify", labelKey: "settingsFull.uiSounds.sounds.notify" },
+  { id: "favorite", labelKey: "settingsFull.uiSounds.sounds.favorite" },
+  { id: "unlock", labelKey: "settingsFull.uiSounds.sounds.unlock" },
+  { id: "welcome", labelKey: "settingsFull.uiSounds.sounds.welcome" },
 ];
 
 /** Paramètres → Sons de l'interface (0.7.8). */
 export function UiSoundsSection() {
+  const { t } = useI18n();
   const [settings, setSettings] = useState<UiSoundSettings>(() => getUiSoundSettings());
   const previewTimer = useRef<number | null>(null);
   useEffect(() => subscribeUiSoundSettings(setSettings), []);
@@ -75,10 +77,9 @@ export function UiSoundsSection() {
 
   return (
     <section className="avm-settings-section">
-      <h2>Sons de l'interface</h2>
+      <h2>{t("settingsFull.uiSounds.title")}</h2>
       <p className="avm-settings-muted">
-        De petits sons discrets et doux accompagnent vos actions : clics, interrupteurs, navigation,
-        ouverture de fenêtres, confirmations. Ils sont automatiquement atténués pendant une lecture.
+        {t("settingsFull.uiSounds.description")}
       </p>
       <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
         <input
@@ -86,17 +87,17 @@ export function UiSoundsSection() {
           checked={settings.enabled}
           onChange={(e) => update({ enabled: e.target.checked })}
         />
-        Activer les sons de l'interface
+        {t("settingsFull.uiSounds.enableLabel")}
       </label>
       <div className="avm-volume-row">
-        <span>Volume</span>
+        <span>{t("settingsFull.uiSounds.volume")}</span>
         <Slider
           value={Math.round(settings.volume * 100)}
           min={0}
           max={100}
           step={1}
           onChange={onVolume}
-          ariaLabel="Volume des sons de l'interface"
+          ariaLabel={t("settingsFull.uiSounds.volumeAria")}
         />
         <span className="avm-volume-row__value">{Math.round(settings.volume * 100)} %</span>
       </div>
@@ -107,7 +108,7 @@ export function UiSoundsSection() {
           disabled={!settings.enabled}
           onChange={(e) => update({ welcome: e.target.checked })}
         />
-        Signature sonore à la connexion
+        {t("settingsFull.uiSounds.welcomeLabel")}
       </label>
       <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
         <input
@@ -116,9 +117,9 @@ export function UiSoundsSection() {
           disabled={!settings.enabled}
           onChange={(e) => update({ hover: e.target.checked })}
         />
-        Tic très discret au survol des boutons et des affiches
+        {t("settingsFull.uiSounds.hoverLabel")}
       </label>
-      <div className="avm-sound-tests" role="group" aria-label="Écouter les sons">
+      <div className="avm-sound-tests" role="group" aria-label={t("settingsFull.uiSounds.testGroupAria")}>
         {SOUND_TESTS.map((test) => (
           <Button
             key={test.id}
@@ -130,7 +131,7 @@ export function UiSoundsSection() {
               playUiSound(test.id);
             }}
           >
-            {test.label}
+            {t(test.labelKey)}
           </Button>
         ))}
       </div>
@@ -140,16 +141,14 @@ export function UiSoundsSection() {
 
 /** Paramètres → Bande-annonce dans le Héro de l'accueil (0.7.8). */
 export function HeroTrailerSection() {
+  const { t } = useI18n();
   const [enabled, setEnabled] = useState(() => getHeroTrailerEnabled());
   useEffect(() => subscribeHeroTrailerEnabled(setEnabled), []);
   return (
     <section className="avm-settings-section">
-      <h2>Bandes annonces à l'accueil</h2>
+      <h2>{t("settingsFull.heroTrailer.title")}</h2>
       <p className="avm-settings-muted">
-        Remplace l'image de bannière du titre à la une (le « Héro » de l'accueil) par sa bande-annonce,
-        lue en boucle et sans le son — un bouton permet de l'activer. Si aucune bande-annonce n'est
-        trouvée, la bannière habituelle reste affichée. Nécessite une connexion Internet : la vidéo est
-        lue via YouTube, qui est alors contacté.
+        {t("settingsFull.heroTrailer.description")}
       </p>
       <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
         <input
@@ -157,7 +156,7 @@ export function HeroTrailerSection() {
           checked={enabled}
           onChange={(e) => setHeroTrailerEnabled(e.target.checked)}
         />
-        Afficher la bande-annonce à la place de la bannière
+        {t("settingsFull.heroTrailer.enableLabel")}
       </label>
     </section>
   );
@@ -169,12 +168,16 @@ function ColorRow({
   onColor,
   opacity,
   onOpacity,
+  colorAria,
+  opacityAria,
 }: {
   label: string;
   color: string;
   onColor: (hex: string) => void;
   opacity?: number;
   onOpacity?: (value: number) => void;
+  colorAria: string;
+  opacityAria?: string;
 }) {
   return (
     <>
@@ -184,7 +187,7 @@ function ColorRow({
         className="avm-tcolors__color"
         value={color}
         onChange={(e) => onColor(e.target.value)}
-        aria-label={`Couleur : ${label}`}
+        aria-label={colorAria}
       />
       {opacity !== undefined && onOpacity ? (
         <>
@@ -194,7 +197,7 @@ function ColorRow({
             max={100}
             step={1}
             onChange={(v) => onOpacity(v / 100)}
-            ariaLabel={`Opacité : ${label}`}
+            ariaLabel={opacityAria ?? colorAria}
           />
           <span className="avm-tcolors__pct">{Math.round(opacity * 100)} %</span>
         </>
@@ -215,6 +218,7 @@ function ColorRow({
  * en direct et se conserve au redémarrage.
  */
 export function TransparentThemeSection() {
+  const { locale, t } = useI18n();
   const [state, setState] = useState(() => currentTransparentColors());
   useEffect(() => {
     const refresh = () => setState(currentTransparentColors());
@@ -238,23 +242,22 @@ export function TransparentThemeSection() {
 
   return (
     <section className="avm-settings-section">
-      <h2>Thème transparent — couleurs de l'interface</h2>
+      <h2>{t("settingsFull.transparentTheme.title")}</h2>
       {!active ? (
         <>
           <p className="avm-settings-muted">
-            Ces réglages s'appliquent au thème Transparent. Le thème actuel est « {preset} ».
+            {t("settingsFull.transparentTheme.inactiveNote", { preset })}
           </p>
           <Button variant="secondary" onClick={activate}>
-            Utiliser le thème Transparent
+            {t("settingsFull.transparentTheme.useBtn")}
           </Button>
         </>
       ) : (
         <>
           <p className="avm-settings-muted">
-            Choisissez une ambiance ou réglez chaque couleur : l'interface se met à jour en direct.
-            L'opacité détermine ce que l'on voit du fond d'écran à travers les panneaux.
+            {t("settingsFull.transparentTheme.description")}
           </p>
-          <div className="avm-tcolors__palettes" role="group" aria-label="Ambiances">
+          <div className="avm-tcolors__palettes" role="group" aria-label={t("settingsFull.transparentTheme.palettesAria")}>
             {TRANSPARENT_PALETTES.map((p) => (
               <button
                 key={p.id}
@@ -275,21 +278,21 @@ export function TransparentThemeSection() {
                   <i style={{ background: p.colors.panels }} />
                   <i style={{ background: p.colors.background }} />
                 </span>
-                {p.label}
+                {locale === "en" ? p.labelEn : p.label}
               </button>
             ))}
           </div>
 
           <div className="avm-tcolors__grid">
-            <span className="avm-tcolors__label">Accentuation</span>
+            <span className="avm-tcolors__label">{t("settingsFull.transparentTheme.accentLabel")}</span>
             <input
               type="color"
               className="avm-tcolors__color"
               value={colors.accent}
               onChange={(e) => change({ accent: e.target.value })}
-              aria-label="Couleur d'accentuation"
+              aria-label={t("settingsFull.transparentTheme.accentAria")}
             />
-            <div className="avm-tcolors__swatches" role="group" aria-label="Accents proposés">
+            <div className="avm-tcolors__swatches" role="group" aria-label={t("settingsFull.transparentTheme.swatchesAria")}>
               {ACCENT_SWATCHES.map((hex) => (
                 <button
                   key={hex}
@@ -297,38 +300,62 @@ export function TransparentThemeSection() {
                   className={`avm-tcolors__swatch${colors.accent === hex ? " avm-tcolors__swatch--on" : ""}`}
                   style={{ background: hex }}
                   onClick={() => change({ accent: hex })}
-                  aria-label={`Accentuation ${hex}`}
+                  aria-label={t("settingsFull.transparentTheme.accentSwatchAria", { hex })}
                 />
               ))}
             </div>
             <span />
             <ColorRow
-              label="Fond de l'application"
+              label={t("settingsFull.transparentTheme.backgroundLabel")}
               color={colors.background}
               onColor={(background) => change({ background })}
               opacity={colors.backgroundOpacity}
               onOpacity={(backgroundOpacity) => change({ backgroundOpacity })}
+              colorAria={t("settingsFull.transparentTheme.colorAria", {
+                label: t("settingsFull.transparentTheme.backgroundLabel"),
+              })}
+              opacityAria={t("settingsFull.transparentTheme.opacityAria", {
+                label: t("settingsFull.transparentTheme.backgroundLabel"),
+              })}
             />
             <ColorRow
-              label="Panneaux et cartes"
+              label={t("settingsFull.transparentTheme.panelsLabel")}
               color={colors.panels}
               onColor={(panels) => change({ panels })}
               opacity={colors.panelsOpacity}
               onOpacity={(panelsOpacity) => change({ panelsOpacity })}
+              colorAria={t("settingsFull.transparentTheme.colorAria", {
+                label: t("settingsFull.transparentTheme.panelsLabel"),
+              })}
+              opacityAria={t("settingsFull.transparentTheme.opacityAria", {
+                label: t("settingsFull.transparentTheme.panelsLabel"),
+              })}
             />
             <ColorRow
-              label="Barre latérale"
+              label={t("settingsFull.transparentTheme.sidebarLabel")}
               color={colors.sidebar}
               onColor={(sidebar) => change({ sidebar })}
               opacity={colors.sidebarOpacity}
               onOpacity={(sidebarOpacity) => change({ sidebarOpacity })}
+              colorAria={t("settingsFull.transparentTheme.colorAria", {
+                label: t("settingsFull.transparentTheme.sidebarLabel"),
+              })}
+              opacityAria={t("settingsFull.transparentTheme.opacityAria", {
+                label: t("settingsFull.transparentTheme.sidebarLabel"),
+              })}
             />
-            <ColorRow label="Texte" color={colors.text} onColor={(text) => change({ text })} />
+            <ColorRow
+              label={t("settingsFull.transparentTheme.textLabel")}
+              color={colors.text}
+              onColor={(text) => change({ text })}
+              colorAria={t("settingsFull.transparentTheme.colorAria", {
+                label: t("settingsFull.transparentTheme.textLabel"),
+              })}
+            />
           </div>
           {lowContrast && (
             <p className="avm-tcolors__warn" role="note">
-              Le texte et les panneaux sont très proches : la lecture risque d'être difficile. Éclaircissez
-              le texte ou assombrissez les panneaux.
+              {t("settingsFull.transparentTheme.lowContrastWarn")}
             </p>
           )}
           <Button
@@ -339,7 +366,7 @@ export function TransparentThemeSection() {
             disabled={samePalette(DEFAULT_TRANSPARENT_COLORS) && colors.backgroundOpacity === DEFAULT_TRANSPARENT_COLORS.backgroundOpacity &&
               colors.panelsOpacity === DEFAULT_TRANSPARENT_COLORS.panelsOpacity && colors.sidebarOpacity === DEFAULT_TRANSPARENT_COLORS.sidebarOpacity}
           >
-            Rétablir les couleurs d'origine
+            {t("settingsFull.transparentTheme.resetBtn")}
           </Button>
         </>
       )}
@@ -356,6 +383,7 @@ personnelle. Rendu SANS <section> propre : ce bloc s'insère dans le
 panneau « Fond animé » de SettingsPage.
 */
 export function AnimatedBackdropLibrarySection() {
+  const { t } = useI18n();
   const [library, setLibrary] = useState(getAnimatedBackdropLibrary);
   const [selected, setSelected] = useState<string | null>(getSelectedId);
   useEffect(() => {
@@ -370,7 +398,7 @@ export function AnimatedBackdropLibrarySection() {
   const pick = async () => {
     const picked = await open({
       multiple: true,
-      filters: [{ name: "Vidéo", extensions: ["mp4", "webm", "mov", "mkv"] }],
+      filters: [{ name: t("settingsFull.animatedBackdrop.libFilterName"), extensions: ["mp4", "webm", "mov", "mkv"] }],
     });
     if (!picked) return;
     const paths = (Array.isArray(picked) ? picked : [picked]).map(String);
@@ -380,24 +408,23 @@ export function AnimatedBackdropLibrarySection() {
   return (
     <div>
       <h3 style={{ fontSize: 15, fontWeight: 700, margin: "18px 0 6px" }}>
-        Bibliothèque personnelle
+        {t("settingsFull.animatedBackdrop.libTitle")}
       </h3>
       <p className="avm-settings-muted">
-        Ajoutez vos propres vidéos de fond : survolez une vignette pour l'animer, cliquez
-        pour l'activer — elle devient prioritaire sur les fonds intégrés.
+        {t("settingsFull.animatedBackdrop.libDesc")}
       </p>
       <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
         <Button variant="secondary" onClick={() => void pick()}>
-          <Plus size={14} /> Ajouter des vidéos…
+          <Plus size={14} /> {t("settingsFull.animatedBackdrop.libAddBtn")}
         </Button>
         {selected !== null && (
           <Button variant="ghost" onClick={() => setSelectedId(null)}>
-            Revenir aux fonds par défaut
+            {t("settingsFull.animatedBackdrop.libResetBtn")}
           </Button>
         )}
       </div>
       {library.length === 0 ? (
-        <p className="avm-settings-muted">Aucune vidéo personnelle pour l'instant.</p>
+        <p className="avm-settings-muted">{t("settingsFull.animatedBackdrop.libEmpty")}</p>
       ) : (
         <div
           style={{
@@ -466,7 +493,7 @@ export function AnimatedBackdropLibrarySection() {
                 </div>
                 {isOn && (
                   <p style={{ fontSize: 11, color: "var(--color-accent, #7c5cff)", margin: "4px 0 0" }}>
-                    Fond actif
+                    {t("settingsFull.animatedBackdrop.libActive")}
                   </p>
                 )}
               </div>

@@ -1,14 +1,15 @@
 import { useId, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 import type { FacetCount, FacetCounts, TitleSearchQuery } from "@aethervault/shared-types";
+import { translate, useI18n } from "../../i18n";
 import { MEDIA_TYPES, toggleValue } from "./queryParams";
 import "./search.css";
 
 /** Libellé lisible d'un code de langue (« fr » → « français ») quand le
     navigateur sait le traduire, sinon le code en majuscules. */
-export function languageLabel(code: string): string {
+export function languageLabel(code: string, locale = "fr"): string {
   try {
-    const label = new Intl.DisplayNames(["fr"], { type: "language" }).of(code);
+    const label = new Intl.DisplayNames([locale], { type: "language" }).of(code);
     if (label && label.toLowerCase() !== code.toLowerCase()) {
       return label.charAt(0).toUpperCase() + label.slice(1);
     }
@@ -69,7 +70,9 @@ function CheckList({
       ))}
       {items.length > visible && (
         <button type="button" className="avm-filter-more" onClick={() => setExpanded((v) => !v)}>
-          {expanded ? "Voir moins" : `Voir tout (${items.length})`}
+          {expanded
+            ? translate("library.filters.seeLess")
+            : translate("library.filters.seeAll", { count: items.length })}
         </button>
       )}
     </>
@@ -130,9 +133,11 @@ export function TitleFilters({
   facets,
   showMediaType = true,
   showTextSearch = false,
-  textPlaceholder = "Rechercher…",
+  textPlaceholder,
   layout = "stack",
 }: TitleFiltersProps) {
+  const { locale, t, translateCategory } = useI18n();
+  const effectivePlaceholder = textPlaceholder ?? t("library.filters.searchPlaceholder");
   const uid = useId();
   const actorList = `${uid}-actors`;
   const directorList = `${uid}-directors`;
@@ -142,9 +147,9 @@ export function TitleFilters({
   return (
     <div className={`avm-filters${layout === "grid" ? " avm-filters--grid" : ""}`}>
       <div className="avm-filters__head">
-        <span className="avm-filters__title">Filtres</span>
+        <span className="avm-filters__title">{t("library.filters.title")}</span>
         <button type="button" className="avm-filter-more" onClick={onReset}>
-          Réinitialiser
+          {t("library.filters.reset")}
         </button>
       </div>
 
@@ -154,13 +159,13 @@ export function TitleFilters({
           type="search"
           value={query.q ?? ""}
           onChange={(e) => onChange({ q: e.target.value })}
-          placeholder={textPlaceholder}
-          aria-label={textPlaceholder}
+          placeholder={effectivePlaceholder}
+          aria-label={effectivePlaceholder}
         />
       )}
 
       {showMediaType && (
-        <FilterGroup title="Type de média">
+        <FilterGroup title={t("library.filters.mediaType")}>
           {MEDIA_TYPES.map((type) => (
             <label key={type.key} className="avm-filter-check">
               <input
@@ -170,14 +175,14 @@ export function TitleFilters({
                   onChange({ category_keys: toggleValue(query.category_keys, type.key) })
                 }
               />
-              <span>{type.label}</span>
+              <span>{translateCategory(type.key, type.label)}</span>
             </label>
           ))}
         </FilterGroup>
       )}
 
       {facets && facets.genres.length > 0 && (
-        <FilterGroup title="Genre">
+        <FilterGroup title={t("library.filters.genre")}>
           <CheckList
             items={facets.genres}
             selected={query.genres}
@@ -186,7 +191,7 @@ export function TitleFilters({
         </FilterGroup>
       )}
 
-      <FilterGroup title="Année">
+      <FilterGroup title={t("library.filters.year")}>
         {facets && facets.decades.length > 0 && (
           <div className="avm-filter-chips">
             {facets.decades.map((d) => {
@@ -214,36 +219,44 @@ export function TitleFilters({
             className="avm-filter-input"
             type="number"
             inputMode="numeric"
-            placeholder={facets?.year_min ? `De ${facets.year_min}` : "De"}
+            placeholder={
+              facets?.year_min
+                ? t("library.filters.yearFromVal", { year: facets.year_min })
+                : t("library.filters.yearFrom")
+            }
             value={query.year_from ?? ""}
             onChange={(e) =>
               onChange({ year_from: e.target.value === "" ? null : Number(e.target.value) })
             }
-            aria-label="Année de début"
+            aria-label={t("library.filters.yearFromAria")}
           />
           <input
             className="avm-filter-input"
             type="number"
             inputMode="numeric"
-            placeholder={facets?.year_max ? `À ${facets.year_max}` : "À"}
+            placeholder={
+              facets?.year_max
+                ? t("library.filters.yearToVal", { year: facets.year_max })
+                : t("library.filters.yearTo")
+            }
             value={query.year_to ?? ""}
             onChange={(e) =>
               onChange({ year_to: e.target.value === "" ? null : Number(e.target.value) })
             }
-            aria-label="Année de fin"
+            aria-label={t("library.filters.yearToAria")}
           />
         </div>
       </FilterGroup>
 
-      <FilterGroup title="Acteur">
+      <FilterGroup title={t("library.filters.actor")}>
         <input
           className="avm-filter-input"
           type="text"
           list={actorList}
           value={query.actor ?? ""}
           onChange={(e) => onChange({ actor: e.target.value || null })}
-          placeholder="Nom d'un acteur"
-          aria-label="Acteur"
+          placeholder={t("library.filters.actorPlaceholder")}
+          aria-label={t("library.filters.actor")}
         />
         <datalist id={actorList}>
           {(facets?.actors ?? []).map((a) => (
@@ -252,15 +265,15 @@ export function TitleFilters({
         </datalist>
       </FilterGroup>
 
-      <FilterGroup title="Réalisateur">
+      <FilterGroup title={t("library.filters.director")}>
         <input
           className="avm-filter-input"
           type="text"
           list={directorList}
           value={query.director ?? ""}
           onChange={(e) => onChange({ director: e.target.value || null })}
-          placeholder="Nom d'un réalisateur"
-          aria-label="Réalisateur"
+          placeholder={t("library.filters.directorPlaceholder")}
+          aria-label={t("library.filters.director")}
         />
         <datalist id={directorList}>
           {(facets?.directors ?? []).map((d) => (
@@ -270,14 +283,14 @@ export function TitleFilters({
       </FilterGroup>
 
       {facets && facets.sagas.length > 0 && (
-        <FilterGroup title="Saga">
+        <FilterGroup title={t("library.filters.saga")}>
           <select
             className="avm-filter-input"
             value={query.sagas[0] ?? ""}
             onChange={(e) => onChange({ sagas: e.target.value ? [e.target.value] : [] })}
-            aria-label="Saga"
+            aria-label={t("library.filters.saga")}
           >
-            <option value="">Toutes les sagas</option>
+            <option value="">{t("library.filters.allSagas")}</option>
             {facets.sagas.map((s) => (
               <option key={s.value} value={s.value}>
                 {s.value} ({s.count})
@@ -288,7 +301,7 @@ export function TitleFilters({
       )}
 
       {facets && facets.resolutions.length > 0 && (
-        <FilterGroup title="Résolution">
+        <FilterGroup title={t("library.filters.resolution")}>
           <ChipList
             items={facets.resolutions}
             selected={query.resolutions}
@@ -298,7 +311,7 @@ export function TitleFilters({
       )}
 
       {facets && facets.codecs.length > 0 && (
-        <FilterGroup title="Codec" defaultOpen={false}>
+        <FilterGroup title={t("library.filters.codec")} defaultOpen={false}>
           <ChipList
             items={facets.codecs}
             selected={query.codecs}
@@ -308,11 +321,11 @@ export function TitleFilters({
       )}
 
       {facets && facets.audio_langs.length > 0 && (
-        <FilterGroup title="Langue audio" defaultOpen={false}>
+        <FilterGroup title={t("library.filters.audioLang")} defaultOpen={false}>
           <ChipList
             items={facets.audio_langs}
             selected={query.audio_langs}
-            label={languageLabel}
+            label={(code) => languageLabel(code, locale)}
             onToggle={(value) => onChange({ audio_langs: toggleValue(query.audio_langs, value) })}
           />
         </FilterGroup>
@@ -330,13 +343,14 @@ interface ActiveFilterChipsProps {
 
 /** Pastilles des filtres actifs, retirables une à une (comme dans la bande-annonce). */
 export function ActiveFilterChips({ query, onChange, showMediaType = true }: ActiveFilterChipsProps) {
+  const { locale, t, translateCategory } = useI18n();
   const chips: { key: string; label: string; remove: () => void }[] = [];
   if (showMediaType) {
     for (const key of query.category_keys) {
-      const label = MEDIA_TYPES.find((t) => t.key === key)?.label ?? key;
+      const fallback = MEDIA_TYPES.find((item) => item.key === key)?.label ?? key;
       chips.push({
         key: `type-${key}`,
-        label,
+        label: translateCategory(key, fallback),
         remove: () => onChange({ category_keys: query.category_keys.filter((k) => k !== key) }),
       });
     }
@@ -353,17 +367,21 @@ export function ActiveFilterChips({ query, onChange, showMediaType = true }: Act
       query.year_from != null && query.year_to != null
         ? `${query.year_from} – ${query.year_to}`
         : query.year_from != null
-          ? `Depuis ${query.year_from}`
-          : `Jusqu'à ${query.year_to}`;
+          ? t("library.filters.yearSince", { year: query.year_from })
+          : t("library.filters.yearUntil", { year: query.year_to ?? "" });
     chips.push({ key: "years", label, remove: () => onChange({ year_from: null, year_to: null }) });
   }
   if (query.actor?.trim()) {
-    chips.push({ key: "actor", label: `Acteur : ${query.actor}`, remove: () => onChange({ actor: null }) });
+    chips.push({
+      key: "actor",
+      label: t("library.filters.chipActor", { name: query.actor }),
+      remove: () => onChange({ actor: null }),
+    });
   }
   if (query.director?.trim()) {
     chips.push({
       key: "director",
-      label: `Réalisateur : ${query.director}`,
+      label: t("library.filters.chipDirector", { name: query.director }),
       remove: () => onChange({ director: null }),
     });
   }
@@ -387,17 +405,17 @@ export function ActiveFilterChips({ query, onChange, showMediaType = true }: Act
   for (const lang of query.audio_langs) {
     chips.push({
       key: `lang-${lang}`,
-      label: languageLabel(lang),
+      label: languageLabel(lang, locale),
       remove: () => onChange({ audio_langs: query.audio_langs.filter((l) => l !== lang) }),
     });
   }
   if (chips.length === 0) return null;
   return (
-    <div className="avm-active-chips" aria-label="Filtres actifs">
+    <div className="avm-active-chips" aria-label={t("library.filters.activeFiltersAria")}>
       {chips.map((chip) => (
         <span key={chip.key} className="avm-active-chip">
           {chip.label}
-          <button type="button" onClick={chip.remove} aria-label={`Retirer le filtre ${chip.label}`}>
+          <button type="button" onClick={chip.remove} aria-label={t("library.filters.removeFilterAria", { label: chip.label })}>
             <X size={12} />
           </button>
         </span>

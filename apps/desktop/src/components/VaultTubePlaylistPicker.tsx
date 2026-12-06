@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { vaultTubeApi, type PlaybackMode, type UserPlaylist } from "../features/vaulttube/api";
+import { useI18n } from "../i18n";
 
 export interface PickableVideo {
   youtube_id: string;
@@ -21,6 +22,7 @@ export function VaultTubePlaylistPicker({
   /** Espace d'origine : seules ses playlists sont proposées, et les nouvelles y sont créées. */
   mode?: PlaybackMode;
 }) {
+  const { t } = useI18n();
   const [playlists, setPlaylists] = useState<UserPlaylist[]>([]);
   const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -42,7 +44,7 @@ export function VaultTubePlaylistPicker({
         channel: video.channel,
         source: video.source ?? "youtube",   // ← ICI
       });
-      setFeedback("Ajouté ✔");
+      setFeedback(t("aetherfy.vaultTube.addedCheck"));
       setTimeout(onClose, 350);
     } catch (e) {
       setFeedback(String(e));
@@ -88,7 +90,7 @@ export function VaultTubePlaylistPicker({
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div style={{ fontWeight: 700, marginBottom: 4 }}>Ajouter à une playlist</div>
+        <div style={{ fontWeight: 700, marginBottom: 4 }}>{t("aetherfy.vaultTube.pickerTitle")}</div>
         <div
           style={{
             fontSize: 12,
@@ -107,7 +109,7 @@ export function VaultTubePlaylistPicker({
         <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 12 }}>
           {playlists.length === 0 && (
             <div style={{ fontSize: 12, color: "var(--color-text-muted, #9a9aa3)" }}>
-              Aucune playlist locale — créez-en une ci-dessous.
+              {t("aetherfy.vaultTube.noLocalPlaylist")}
             </div>
           )}
           {playlists.map((p) => (
@@ -128,7 +130,7 @@ export function VaultTubePlaylistPicker({
             >
               {p.name}{" "}
               <span style={{ color: "var(--color-text-muted, #9a9aa3)", fontSize: 11 }}>
-                ({p.item_count} vidéo(s))
+                {t("aetherfy.vaultTube.videoCount", { count: p.item_count })}
               </span>
             </button>
           ))}
@@ -138,7 +140,7 @@ export function VaultTubePlaylistPicker({
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && void createAndAdd()}
-            placeholder="Nouvelle playlist…"
+            placeholder={t("aetherfy.vaultTube.newPlaylistPlaceholder")}
             style={{
               flex: 1,
               background: "#131318",
@@ -164,7 +166,7 @@ export function VaultTubePlaylistPicker({
               fontWeight: 600,
             }}
           >
-            Créer
+            {t("aetherfy.vaultTube.create")}
           </button>
         </div>
       </div>

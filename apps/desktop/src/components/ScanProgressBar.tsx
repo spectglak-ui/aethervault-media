@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { useI18n } from "../i18n";
 import "./ScanProgressBar.css";
 
 /** Payload de `library:scan-progress` (Étape 6d) — un seul événement,
@@ -12,13 +13,6 @@ interface ScanProgressPayload {
   current: string;
 }
 
-const PHASE_LABELS: Record<ScanProgressPayload["phase"], string> = {
-  scan: "Analyse",
-  metadata: "Appariement",
-  thumbnails: "Vignettes",
-  done: "",
-};
-
 /** Mini barre de progression d'un scan (Étape 6d), à placer à côté du
  * bouton « Scanner » d'une bibliothèque. N'affiche strictement rien tant
  * qu'aucun scan n'est actif pour `libraryId` — zéro impact visuel au
@@ -26,6 +20,7 @@ const PHASE_LABELS: Record<ScanProgressPayload["phase"], string> = {
  * appariement Metadata Service → génération des vignettes) et disparaît
  * ~0 ms après le signal `done`. */
 export function ScanProgressBar({ libraryId }: { libraryId: number }) {
+  const { t } = useI18n();
   const [progress, setProgress] = useState<ScanProgressPayload | null>(null);
 
   useEffect(() => {
@@ -49,10 +44,12 @@ export function ScanProgressBar({ libraryId }: { libraryId: number }) {
       ? Math.min(100, Math.round((progress.processed / progress.total) * 100))
       : 0;
 
+  const phaseLabel = t(`library.scanProgress.${progress.phase}` as const);
+
   return (
     <div className="avm-scan-progress--inline" title={progress.current}>
       <span className="avm-scan-progress__label">
-        {PHASE_LABELS[progress.phase]}
+        {phaseLabel}
         {progress.total > 0 ? ` ${progress.processed}/${progress.total}` : ""}
       </span>
       <div className="avm-scan-progress__track">

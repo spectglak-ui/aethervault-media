@@ -4,11 +4,13 @@ import type { Category, TitleSummary } from "@aethervault/shared-types";
 import { categoryApi } from "../features/category/api";
 import { personApi, titleApi, type PersonCredit } from "../features/title/api";
 import { assetUrl } from "../lib/assetUrl";
+import { useI18n } from "../i18n";
 
 /** 0.6.0 : rangée « Distribution » — bannières verticales des acteurs
  * (photo TMDB locale), clic → page Personne. */
 export function CastRow({ titleId }: { titleId: number }) {
   const navigate = useNavigate();
+  const { t } = useI18n();
   const [cast, setCast] = useState<PersonCredit[]>([]);
   useEffect(() => {
     let alive = true;
@@ -23,7 +25,7 @@ export function CastRow({ titleId }: { titleId: number }) {
   if (cast.length === 0) return null;
   return (
     <section className="avm-title-page__similar">
-      <h2>Distribution</h2>
+      <h2>{t("library.titleDetail.castRowTitle")}</h2>
       <div className="avm-cast-row">
         {cast.map((p) => (
           <button
@@ -57,6 +59,7 @@ export function CastRow({ titleId }: { titleId: number }) {
  * `console.warn` nous indique quel appel a échoué. */
 export function GenreRow({ titleId, categoryKey }: { titleId: number; categoryKey: string }) {
   const navigate = useNavigate();
+  const { t } = useI18n();
   const [items, setItems] = useState<TitleSummary[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
 
@@ -107,7 +110,7 @@ export function GenreRow({ titleId, categoryKey }: { titleId: number; categoryKe
   };
   return (
     <section className="avm-title-page__similar">
-      <h2>Du même genre</h2>
+      <h2>{t("library.titleDetail.similarRowTitle")}</h2>
       <div className="avm-category-grid avm-category-grid--posters">
         {items.map((t) => (
           <button key={t.id} className="avm-explore-card" onClick={() => open(t)}>

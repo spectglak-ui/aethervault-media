@@ -76,6 +76,15 @@ export interface MusicResolution {
   alternatives: MusicAlternative[];
 }
 
+export interface MusicLyrics {
+  syncedLyrics: string | null;
+  plainLyrics: string | null;
+  trackName: string | null;
+  artistName: string | null;
+  albumName: string | null;
+  instrumental: boolean;
+}
+
 export const musicApi = {
   search: (kind: MusicSearchKind, query: string) =>
     invoke<MusicSearchResponse>("music_search", { kind, query }),
@@ -96,6 +105,13 @@ export const musicApi = {
   /** Choix manuel de la version à jouer pour un titre. */
   setMatch: (trackKey: string, videoId: string) =>
     invoke<void>("music_set_match", { trackKey, videoId }),
+  /** Paroles synchronisées (LRC) ou brutes via LRCLIB. */
+  getLyrics: (title: string, artist: string, durationMs?: number | null) =>
+    invoke<MusicLyrics | null>("music_get_lyrics", {
+      title,
+      artist,
+      durationMs: durationMs && durationMs > 0 ? Math.round(durationMs) : null,
+    }),
 };
 
 export function errorMessage(error: unknown, fallback: string): string {

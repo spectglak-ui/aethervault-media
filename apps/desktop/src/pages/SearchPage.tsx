@@ -16,17 +16,18 @@ import {
   queryToParams,
 } from "../features/search/queryParams";
 import "../features/search/search.css";
+import { useI18n } from "../i18n";
 import "./pages.css";
 
 const CURRENT_YEAR = new Date().getFullYear();
 
 /** Presets « envie du moment » en un clic, construits sur les mêmes critères. */
-const MOOD_CHIPS: Array<{ label: string; patch: Partial<TitleSearchQuery> }> = [
-  { label: "🍿 Sorties récentes", patch: { year_from: CURRENT_YEAR - 2, year_to: null } },
-  { label: "🕰️ Années 2000", patch: { year_from: 2000, year_to: 2009 } },
-  { label: "📼 Années 90", patch: { year_from: 1990, year_to: 1999 } },
-  { label: "🎬 Un film", patch: { kinds: ["movie"] } },
-  { label: "📺 Une série", patch: { kinds: ["series"] } },
+const MOOD_CHIPS: Array<{ labelKey: "library.search.moodRecent" | "library.search.mood2000s" | "library.search.mood90s" | "library.search.moodMovie" | "library.search.moodSeries"; patch: Partial<TitleSearchQuery> }> = [
+  { labelKey: "library.search.moodRecent", patch: { year_from: CURRENT_YEAR - 2, year_to: null } },
+  { labelKey: "library.search.mood2000s", patch: { year_from: 2000, year_to: 2009 } },
+  { labelKey: "library.search.mood90s", patch: { year_from: 1990, year_to: 1999 } },
+  { labelKey: "library.search.moodMovie", patch: { kinds: ["movie"] } },
+  { labelKey: "library.search.moodSeries", patch: { kinds: ["series"] } },
 ];
 
 /**
@@ -38,6 +39,7 @@ const MOOD_CHIPS: Array<{ label: string; patch: Partial<TitleSearchQuery> }> = [
 export function SearchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { t, translateCategory } = useI18n();
   const query = useMemo(() => paramsToQuery(searchParams), [searchParams]);
   const [text, setText] = useState(query.q ?? "");
   const [results, setResults] = useState<TitleSearchResult[] | null>(null);
@@ -93,13 +95,13 @@ export function SearchPage() {
       <ModernPageHeader
         icon={<SearchIcon size={26} />}
         tint={PAGE_TINTS.explore}
-        kicker="Recherche"
-        title="Recherche avancée"
-        description="Cherchez dans Films, Séries, Animés et Documentaires, puis affinez : genre, année, acteur, réalisateur, saga, qualité…"
+        kicker={t("library.search.kicker")}
+        title={t("library.search.title")}
+        description={t("library.search.description")}
         actions={
           <Button variant="ghost" onClick={() => setFiltersOpen((open) => !open)}>
             <span className="avm-filters-toggle">
-              <SlidersHorizontal size={16} /> Filtres
+              <SlidersHorizontal size={16} /> {t("library.search.filtersBtn")}
               {activeFilters > 0 && <span className="avm-filters-toggle__badge">{activeFilters}</span>}
             </span>
           </Button>
@@ -108,7 +110,7 @@ export function SearchPage() {
       <div className="avm-explore-moods">
         {MOOD_CHIPS.map((chip) => (
           <button
-            key={chip.label}
+            key={chip.labelKey}
             className={moodActive(chip.patch) ? "avm-chip avm-chip--active" : "avm-chip"}
             onClick={() =>
               setSearchParams(queryToParams({ ...emptyQuery(query.q ?? ""), ...chip.patch }), {
@@ -116,7 +118,7 @@ export function SearchPage() {
               })
             }
           >
-            {chip.label}
+            {t(chip.labelKey)}
           </button>
         ))}
       </div>
@@ -126,8 +128,8 @@ export function SearchPage() {
           className="avm-explore-input"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Titre, acteur, réalisateur, saga…"
-          aria-label="Rechercher dans le catalogue"
+          placeholder={t("library.search.inputPlaceholder")}
+          aria-label={t("library.search.inputAria")}
           autoFocus
         />
       </div>
@@ -142,20 +144,22 @@ export function SearchPage() {
         <div>
           {active && results !== null && (
             <p className="avm-results-count">
-              <strong>{results.length}</strong> résultat{results.length > 1 ? "s" : ""}
+              {t(results.length > 1 ? "library.common.resultsCountMany" : "library.common.resultsCountOne", {
+                count: results.length,
+              })}
             </p>
           )}
           {!active && (
             <EmptyState
               icon={<SearchIcon size={32} />}
-              title="Recherchez dans votre catalogue"
-              description="Tapez un titre, un acteur, un réalisateur ou une saga, ou utilisez les filtres : type de média, genre, année, résolution, codec, langue…"
+              title={t("library.search.emptyTitle")}
+              description={t("library.search.emptyDesc")}
             />
           )}
           {active && results !== null && results.length === 0 && (
             <EmptyState
-              title="Aucun résultat"
-              description="Essayez d'élargir la recherche ou de retirer des filtres."
+              title={t("library.search.noResultTitle")}
+              description={t("library.search.noResultDesc")}
             />
           )}
           {active && results !== null && results.length > 0 && (
@@ -175,8 +179,8 @@ export function SearchPage() {
                   <span className="avm-card__subtitle">
                     {[
                       result.year !== null ? String(result.year) : null,
-                      result.category_name,
-                      result.kind === "movie" ? "Film" : "Série",
+                      translateCategory(result.category_key, result.category_name),
+                      result.kind === "movie" ? t("library.common.movie") : t("library.common.series"),
                     ]
                       .filter(Boolean)
                       .join(" · ")}

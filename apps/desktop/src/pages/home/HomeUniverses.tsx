@@ -8,6 +8,7 @@ import { categoryRoute } from "../../lib/categoryRoute";
 import { PAGE_TINTS } from "../../components/ModernPageHeader";
 import { CountUp } from "./CountUp";
 import { tintFor } from "./homeTheme";
+import { useI18n, type TranslationKey } from "../../i18n";
 
 /** 0.4.0 : détection tolérante de la catégorie Animés. */
 function isAnimeCategory(c: Category): boolean {
@@ -30,25 +31,30 @@ interface Portal {
   variant?: "aetherfy" | "tv";
 }
 
-function buildPortals(categories: Category[], hidePrivate: boolean): Portal[] {
+function buildPortals(
+  categories: Category[],
+  hidePrivate: boolean,
+  t: (key: TranslationKey) => string,
+  translateCategory: (key: string, fallback: string) => string,
+): Portal[] {
   const aetherfy: Portal = {
     id: "aetherfy",
     route: "/vaulttube",
-    name: "AetherFy",
+    name: t("nav.aetherfy"),
     tint: tintFor("aetherfy"),
     icon: null,
-    subtitle: "Streaming en ligne",
+    subtitle: t("pages.home.onlineStreaming"),
     badge: "Alpha",
     variant: "aetherfy",
   };
   const tv: Portal = {
     id: "tv",
     route: "/tv",
-    name: "TV",
+    name: t("nav.tv"),
     tint: tintFor("tv"),
     icon: <Tv size={18} />,
     ghost: <Tv size={120} />,
-    subtitle: "Chaînes en direct",
+    subtitle: t("pages.home.liveChannels"),
     variant: "tv",
   };
   // 0.7.8 : portails Collections & Watchlist — mêmes teintes que leurs pages
@@ -56,20 +62,20 @@ function buildPortals(categories: Category[], hidePrivate: boolean): Portal[] {
   const collections: Portal = {
     id: "collections",
     route: "/collections",
-    name: "Collections",
+    name: t("nav.collections"),
     tint: PAGE_TINTS.collections,
     icon: <FolderHeart size={18} />,
     ghost: <FolderHeart size={120} />,
-    subtitle: "Vos listes personnalisées",
+    subtitle: t("pages.home.customLists"),
   };
   const watchlist: Portal = {
     id: "watchlist",
     route: "/watchlist",
-    name: "Watchlist",
+    name: t("nav.watchlist"),
     tint: PAGE_TINTS.watchlist,
     icon: <BookmarkCheck size={18} />,
     ghost: <BookmarkCheck size={120} />,
-    subtitle: "À regarder plus tard",
+    subtitle: t("pages.home.watchLater"),
   };
 
   // Tuile TV : après Privé, ou à la place d'une éventuelle catégorie « tv »
@@ -92,7 +98,7 @@ function buildPortals(categories: Category[], hidePrivate: boolean): Portal[] {
       out.push({
         id: `category-${category.id}`,
         route: categoryRoute(category),
-        name: category.name,
+        name: translateCategory(category.key, category.name),
         tint: tintFor(category.key),
         icon: categoryIcon(category.key, 18),
         ghost: categoryIcon(category.key, 120),
@@ -125,8 +131,9 @@ export function HomeUniverses({
   categories: Category[];
   hidePrivate: boolean;
 }) {
+  const { t, translateCategory } = useI18n();
   const navigate = useNavigate();
-  const portals = buildPortals(categories, hidePrivate);
+  const portals = buildPortals(categories, hidePrivate, t, translateCategory);
 
   // Projecteur qui suit le curseur (variables lues par la feuille de style).
   const trackPointer = (e: MouseEvent<HTMLButtonElement>) => {
@@ -136,10 +143,10 @@ export function HomeUniverses({
   };
 
   return (
-    <section className="avm-hx-section" aria-label="Vos univers">
+    <section className="avm-hx-section" aria-label={t("pages.home.yourUniverses")}>
       <div className="avm-hx-head">
-        <span className="avm-hx-kicker">Naviguer</span>
-        <h2>Vos univers</h2>
+        <span className="avm-hx-kicker">{t("pages.home.navigateKicker")}</span>
+        <h2>{t("pages.home.yourUniverses")}</h2>
       </div>
       <div className="avm-hx-universes">
         {portals.map((portal) => (
@@ -187,7 +194,8 @@ export function HomeUniverses({
                     "🔒"
                   ) : (
                     <>
-                      <CountUp value={portal.count} /> titre{portal.count > 1 ? "s" : ""}
+                      <CountUp value={portal.count} />{" "}
+                      {portal.count > 1 ? t("pages.home.titleMany") : t("pages.home.titleOne")}
                     </>
                   ))}
               </span>

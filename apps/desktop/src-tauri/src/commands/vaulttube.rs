@@ -291,23 +291,26 @@ pub fn vaulttube_remove_subscription(
 
 /// Synchronise tous les abonnements immédiatement (bouton "Sync maintenant").
 #[tauri::command]
-pub fn vaulttube_sync_all_now(
-    state: tauri::State<AppState>,
+pub async fn vaulttube_sync_all_now(
+    state: State<'_, AppState>,
 ) -> Result<usize, String> {
-    let repo = state.vaulttube_repository()?;
-    let sync = state.vaulttube_sync()?;
-    
-    let subs = repo.list_subscriptions()?;
-    let mut total = 0;
-    
-    for sub in &subs {
-        match sync.sync_subscription(sub) {
-            Ok(added) => total += added,
-            Err(e) => log::warn!("[vaulttube] sync manuel : échec pour {} : {e}", sub.name),
+    let pool = state.db_pool.clone();
+    blocking(move || {
+        let repo = VaultTubeRepository::new(pool.clone());
+        let sync = VaultTubeSync::new(VaultTubeRepository::new(pool));
+        let subs = repo.list_subscriptions()?;
+        let mut total = 0;
+
+        for sub in &subs {
+            match sync.sync_subscription(sub) {
+                Ok(added) => total += added,
+                Err(e) => log::warn!("[vaulttube] sync manuel : échec pour {} : {e}", sub.name),
+            }
         }
-    }
-    
-    Ok(total)
+
+        Ok(total)
+    })
+    .await
 }
 
 /// Lance la synchronisation automatique périodique (toutes les 6h).
@@ -343,18 +346,23 @@ pub fn vaulttube_auto_sync_stop(
 }
 
 /// 0.7.3 — récupère les commentaires d'une vidéo via yt-dlp
-/// (--write-comments --skip-download --dump-json).
+/// (--write-comments --skip-download --dump-json) hors du fil principal.
 #[tauri::command]
-pub fn vaulttube_get_comments(
+pub async fn vaulttube_get_comments(
     state: State<'_, AppState>,
     video_id: String,
     source: Option<String>,
 ) -> Result<Vec<crate::services::vaulttube::models::Comment>, String> {
-    VaultTubeSync::new(VaultTubeRepository::new(state.db_pool.clone()))
-        .get_comments(&video_id, source.as_deref())
+    let pool = state.db_pool.clone();
+    blocking(move || {
+        VaultTubeSync::new(VaultTubeRepository::new(pool))
+            .get_comments(&video_id, source.as_deref())
+    })
+    .await
 }
 
-/// 0.8.2 — télécharge une vidéo via yt-dlp dans Vidéos/AetherFy.
+/// 0.8.2 — télécharge une vidéo via yt-dlp dans Vidéos/AetherFy et émet
+/// `vaulttube-download-done` à la fin pour informer l'interface.
 #[tauri::command]
 pub fn vaulttube_download_video(
     state: State<'_, AppState>,
@@ -362,7 +370,7 @@ pub fn vaulttube_download_video(
     video_id: String,
     source: Option<String>,
 ) -> Result<String, String> {
-    use tauri::Manager;
+    use tauri::{Emitter, Manager};
     let sync = crate::services::vaulttube::VaultTubeSync::new(
         crate::services::vaulttube::VaultTubeRepository::new(state.db_pool.clone()),
     );
@@ -372,13 +380,36 @@ pub fn vaulttube_download_video(
         .map_err(|e| e.to_string())?
         .join("AetherFy");
     std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
+    let dest_str = dest.to_string_lossy().to_string();
     let dest_clone = dest.clone();
+    let dest_event = dest_str.clone();
+    let handle_clone = app_handle.clone();
+    let video_id_clone = video_id.clone();
     std::thread::spawn(move || {
-        if let Err(e) = sync.download_video(&video_id, source.as_deref(), &dest_clone) {
-            log::warn!("[aetherfy] téléchargement échoué : {e}");
-        } else {
-            log::info!("[aetherfy] téléchargement terminé : {}", dest_clone.display());
+        match sync.download_video(&video_id_clone, source.as_deref(), &dest_clone) {
+            Ok(()) => {
+                log::info!("[aetherfy] téléchargement terminé : {}", dest_clone.display());
+                let _ = handle_clone.emit(
+                    "vaulttube-download-done",
+                    serde_json::json!({
+                        "video_id": video_id_clone,
+                        "ok": true,
+                        "dest": dest_event,
+                    }),
+                );
+            }
+            Err(e) => {
+                log::warn!("[aetherfy] téléchargement échoué : {e}");
+                let _ = handle_clone.emit(
+                    "vaulttube-download-done",
+                    serde_json::json!({
+                        "video_id": video_id_clone,
+                        "ok": false,
+                        "error": e,
+                    }),
+                );
+            }
         }
     });
-    Ok(dest.to_string_lossy().to_string())
+    Ok(dest_str)
 }

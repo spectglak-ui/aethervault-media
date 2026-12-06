@@ -14,23 +14,54 @@ export interface AfySavedVideo {
   plays?: number;   // 0.8.1 : nombre de visionnages (pour la page Tendances)
 }
 
+export const AFY_LIBRARY_EVENT = "avm:afy-library-changed";
+
 const K_HISTORY = "afy_history_v1";
 const K_LATER = "afy_watchlater_v1";
 const K_LIKED = "afy_liked_v1";
+const K_ACCOUNT = "afy_account_v1";
 
-function read(key: string): AfySavedVideo[] {
+let activeProfileScope = "default";
+
+export function setAfyLibraryProfile(profileId: string | number | null | undefined): void {
+  const next = profileId != null && profileId !== "" ? String(profileId) : "default";
+  if (next === activeProfileScope) return;
+  activeProfileScope = next;
+  window.dispatchEvent(new Event(AFY_LIBRARY_EVENT));
+}
+
+export function getAfyAccountStorageKey(): string {
+  return `${K_ACCOUNT}.${activeProfileScope}`;
+}
+
+function scopedKey(base: string): string {
+  return `${base}.${activeProfileScope}`;
+}
+
+function read(base: string): AfySavedVideo[] {
+  const key = scopedKey(base);
   try {
-    return JSON.parse(localStorage.getItem(key) ?? "[]") as AfySavedVideo[];
+    const raw = localStorage.getItem(key);
+    if (raw !== null) return JSON.parse(raw) as AfySavedVideo[];
+    // Migration douce depuis la clé globale historique si présente.
+    const legacy = localStorage.getItem(base);
+    if (legacy !== null) {
+      localStorage.setItem(key, legacy);
+      return JSON.parse(legacy) as AfySavedVideo[];
+    }
+    return [];
   } catch {
     return [];
   }
 }
-function write(key: string, list: AfySavedVideo[]) {
+
+function write(base: string, list: AfySavedVideo[]) {
   try {
-    localStorage.setItem(key, JSON.stringify(list));
+    localStorage.setItem(scopedKey(base), JSON.stringify(list));
   } catch {
     /* best-effort */
   }
+  window.dispatchEvent(new Event(AFY_LIBRARY_EVENT));
 }
 
 /* ----- Historique ----- */

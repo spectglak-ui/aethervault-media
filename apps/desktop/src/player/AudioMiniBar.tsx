@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ChevronUp, Music, Pause, Play, SkipForward } from "lucide-react";
 import { usePlayer } from "./PlayerContext";
+import { useI18n } from "../i18n";
 
 /** 0.8.0 — même chaîne de candidats pochette que l'overlay immersif :
 la mini-barre affiche EXACTEMENT la même image que la liste MusicHub
@@ -48,6 +49,7 @@ function ArtImg({ chain, style }: { chain: string[]; style?: React.CSSProperties
 l'écran pour le multitâche ; le bouton ⌃ rouvre la vue immersive.
 0.8.0 — pochette HD + artiste partagés avec la liste et l'overlay. */
 export function AudioMiniBar() {
+  const { t } = useI18n();
   const {
     currentMedia,
     isPlaying,
@@ -137,7 +139,7 @@ export function AudioMiniBar() {
       </div>
       <button
         onClick={togglePlay}
-        title={isPlaying ? "Pause" : "Lecture"}
+        title={isPlaying ? t("socialTv.playerExtra.pauseTitle") : t("socialTv.playerExtra.playTitle")}
         style={{
           background: "transparent",
           border: "none",
@@ -152,7 +154,7 @@ export function AudioMiniBar() {
       {hasNext && (
         <button
           onClick={playNext}
-          title="Suivant"
+          title={t("socialTv.playerExtra.nextTitle")}
           style={{
             background: "transparent",
             border: "none",
@@ -167,7 +169,7 @@ export function AudioMiniBar() {
       )}
       <button
         onClick={openImmersive}
-        title="Agrandir le lecteur"
+        title={t("socialTv.playerExtra.expandPlayerTitle")}
         style={{
           background: "rgba(255,255,255,.08)",
           border: "none",

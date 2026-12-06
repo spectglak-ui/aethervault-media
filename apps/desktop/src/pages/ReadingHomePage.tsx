@@ -13,32 +13,40 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { readingApi, type ContinueReading, type ReadingLibrary, type ReadingLibraryKind } from "../features/reading/api";
 import { Trash2 } from "lucide-react";
 import { ModernPageHeader } from "../components/ModernPageHeader";
+import { translate, useI18n } from "../i18n";
 import "./reading-modern.css";
 
-const KIND_LABEL: Record<ReadingLibraryKind, string> = {
-  manga: "Manga",
-  webtoon: "Webtoon",
-  bd: "BD",
-  roman: "Roman",
-  custom: "Personnalisé",
+const KIND_LABEL_KEYS: Record<
+  ReadingLibraryKind,
+  "privateReading.reading.kindManga" | "privateReading.reading.kindWebtoon" | "privateReading.reading.kindBd" | "privateReading.reading.kindRoman" | "privateReading.reading.kindCustom"
+> = {
+  manga: "privateReading.reading.kindManga",
+  webtoon: "privateReading.reading.kindWebtoon",
+  bd: "privateReading.reading.kindBd",
+  roman: "privateReading.reading.kindRoman",
+  custom: "privateReading.reading.kindCustom",
 };
 
-const KIND_DESCRIPTION: Record<ReadingLibraryKind, string> = {
-  manga: "Sens de lecture japonais (droite → gauche), double page.",
-  webtoon: "Scroll vertical continu, format mobile.",
-  bd: "Sens de lecture occidental (gauche → droite).",
-  roman: "Mode typographique, lecture texte fluide.",
-  custom: "Paramètres à définir librement.",
+const KIND_DESC_KEYS: Record<
+  ReadingLibraryKind,
+  "privateReading.reading.descManga" | "privateReading.reading.descWebtoon" | "privateReading.reading.descBd" | "privateReading.reading.descRoman" | "privateReading.reading.descCustom"
+> = {
+  manga: "privateReading.reading.descManga",
+  webtoon: "privateReading.reading.descWebtoon",
+  bd: "privateReading.reading.descBd",
+  roman: "privateReading.reading.descRoman",
+  custom: "privateReading.reading.descCustom",
 };
 
 function formatProgressLabel(current: number, total: number): string {
-  if (total <= 0) return "Commencé";
+  if (total <= 0) return translate("privateReading.reading.progressStarted");
   const pct = Math.min(100, Math.round((current / total) * 100));
-  return `Page ${current} / ${total} · ${pct}%`;
+  return translate("privateReading.reading.progressPageOf", { current, total, pct });
 }
 
 export function ReadingHomePage() {
   const navigate = useNavigate();
+  const { t } = useI18n();
   const [libraries, setLibraries] = useState<ReadingLibrary[]>([]);
   const [continueList, setContinueList] = useState<ContinueReading[]>([]);
   const [loading, setLoading] = useState(true);
@@ -56,11 +64,11 @@ export function ReadingHomePage() {
       setLibraries(libs);
       setContinueList(cont);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Chargement impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.reading.loadErr"));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void refresh();
@@ -72,17 +80,22 @@ export function ReadingHomePage() {
       <ModernPageHeader
         icon={<BookOpen size={26} />}
         tint="245, 158, 11"
-        kicker="Votre espace de lecture"
-        title="Lecture"
+        kicker={t("privateReading.reading.kicker")}
+        title={t("privateReading.reading.title")}
         description={
           libraries.length === 0
-            ? "Créez votre première bibliothèque pour commencer à lire."
-            : `${libraries.length} bibliothèque${libraries.length > 1 ? "s" : ""} · votre espace de lecture personnel`
+            ? t("privateReading.reading.emptyDescHeader")
+            : t(
+                libraries.length > 1
+                  ? "privateReading.reading.libCountMany"
+                  : "privateReading.reading.libCountOne",
+                { count: libraries.length }
+              )
         }
         actions={
           <button type="button" style={styles.heroCta} onClick={() => setCreateOpen(true)}>
             <Plus size={18} strokeWidth={2.4} />
-            <span>Nouvelle bibliothèque</span>
+            <span>{t("privateReading.reading.newLibraryBtn")}</span>
           </button>
         }
       />
@@ -95,7 +108,7 @@ export function ReadingHomePage() {
           <div style={styles.sectionHeader}>
             <div style={styles.sectionTitleWrap}>
               <Clock3 size={16} style={{ color: "var(--color-accent, #7c5cff)" }} />
-              <h2 style={styles.sectionTitle}>Continuer à lire</h2>
+              <h2 style={styles.sectionTitle}>{t("privateReading.reading.continueHeading")}</h2>
             </div>
           </div>
           <div style={styles.continueStrip}>
@@ -154,7 +167,7 @@ export function ReadingHomePage() {
         <div style={styles.sectionHeader}>
           <div style={styles.sectionTitleWrap}>
             <LibraryIcon size={16} style={{ color: "var(--color-accent, #7c5cff)" }} />
-            <h2 style={styles.sectionTitle}>Mes bibliothèques</h2>
+            <h2 style={styles.sectionTitle}>{t("privateReading.reading.myLibrariesHeading")}</h2>
           </div>
           {libraries.length > 0 && (
             <button
@@ -163,13 +176,13 @@ export function ReadingHomePage() {
               onClick={() => setCreateOpen(true)}
             >
               <FolderPlus size={14} />
-              Ajouter
+              {t("privateReading.reading.addBtn")}
             </button>
           )}
         </div>
 
         {loading ? (
-          <p style={styles.muted}>Chargement…</p>
+          <p style={styles.muted}>{t("privateReading.reading.loading")}</p>
         ) : libraries.length === 0 ? (
           <EmptyLibraries onCreate={() => setCreateOpen(true)} />
         ) : (
@@ -198,7 +211,10 @@ export function ReadingHomePage() {
 /* ---------- Sous-composants ---------- */
 
 function LibraryCard({ library, onOpen }: { library: ReadingLibrary; onOpen: () => void }) {
+  const { t } = useI18n();
   const accent = library.accent_color ?? "#7c5cff";
+  const kindKey = KIND_LABEL_KEYS[library.kind as ReadingLibraryKind];
+  const descKey = KIND_DESC_KEYS[library.kind as ReadingLibraryKind];
   return (
     <button type="button" className="avm-hxr-card" style={styles.libraryCard} onClick={onOpen}>
       <div
@@ -209,7 +225,7 @@ function LibraryCard({ library, onOpen }: { library: ReadingLibrary; onOpen: () 
       >
         <div style={styles.libraryBadgeRow}>
           <span style={{ ...styles.libraryKindBadge, background: `${accent}22`, color: accent, borderColor: `${accent}55` }}>
-            {KIND_LABEL[library.kind as ReadingLibraryKind] ?? library.kind}
+            {kindKey ? t(kindKey) : library.kind}
           </span>
           <Sparkles size={14} style={{ color: accent, opacity: 0.85 }} />
         </div>
@@ -218,29 +234,29 @@ function LibraryCard({ library, onOpen }: { library: ReadingLibrary; onOpen: () 
         <div style={styles.libraryTitleRow}>
           <span style={styles.libraryName}>{library.name}</span>
         </div>
-        <p style={styles.libraryDesc}>{KIND_DESCRIPTION[library.kind as ReadingLibraryKind] ?? ""}</p>
+        <p style={styles.libraryDesc}>{descKey ? t(descKey) : ""}</p>
       </div>
       <div style={styles.libraryFooter}>
-        <span style={styles.libraryOpenLabel}>Ouvrir →</span>
+        <span style={styles.libraryOpenLabel}>{t("privateReading.reading.openArrow")}</span>
       </div>
     </button>
   );
 }
 
 function EmptyLibraries({ onCreate }: { onCreate: () => void }) {
+  const { t } = useI18n();
   return (
     <div style={styles.empty}>
       <div style={styles.emptyIconWrap}>
         <LibraryIcon size={28} />
       </div>
-      <h3 style={styles.emptyTitle}>Aucune bibliothèque pour le moment</h3>
+      <h3 style={styles.emptyTitle}>{t("privateReading.reading.emptyLibsTitle")}</h3>
       <p style={styles.emptyDesc}>
-        Créez votre première bibliothèque (Manga, Webtoon, BD ou Roman), puis ajoutez un
-        dossier contenant vos fichiers (.cbz, .zip) pour commencer à lire.
+        {t("privateReading.reading.emptyLibsDesc")}
       </p>
       <button type="button" style={styles.heroCta} onClick={onCreate}>
         <Plus size={18} strokeWidth={2.4} />
-        <span>Créer ma première bibliothèque</span>
+        <span>{t("privateReading.reading.createFirstBtn")}</span>
       </button>
     </div>
   );
@@ -253,6 +269,7 @@ function CreateLibraryModal({
   onClose: () => void;
   onCreated: () => void;
 }) {
+  const { t } = useI18n();
   const [name, setName] = useState("");
   const [kind, setKind] = useState<ReadingLibraryKind>("manga");
   const [busy, setBusy] = useState(false);
@@ -269,7 +286,7 @@ function CreateLibraryModal({
   const submit = async () => {
     const trimmed = name.trim();
     if (!trimmed) {
-      setError("Le nom de la bibliothèque ne peut pas être vide.");
+      setError(t("privateReading.reading.modalNameRequired"));
       return;
     }
     setBusy(true);
@@ -278,7 +295,7 @@ function CreateLibraryModal({
       await readingApi.createLibrary(trimmed, kind);
       onCreated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Création impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.reading.modalCreateErr"));
       setBusy(false);
     }
   };
@@ -287,19 +304,19 @@ function CreateLibraryModal({
     <div style={styles.modalBackdrop} onClick={onClose}>
       <div style={styles.modal} onClick={(e) => e.stopPropagation()}>
         <div style={styles.modalHeader}>
-          <h2 style={styles.modalTitle}>Nouvelle bibliothèque</h2>
-          <button type="button" style={styles.modalClose} onClick={onClose} aria-label="Fermer">
+          <h2 style={styles.modalTitle}>{t("privateReading.reading.modalTitle")}</h2>
+          <button type="button" style={styles.modalClose} onClick={onClose} aria-label={t("privateReading.reading.modalCloseAria")}>
             <X size={18} />
           </button>
         </div>
 
         <label style={styles.field}>
-          <span style={styles.fieldLabel}>Nom</span>
+          <span style={styles.fieldLabel}>{t("privateReading.reading.modalNameLabel")}</span>
           <input
             type="text"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Mes mangas, Romans policiers, BD franco-belges…"
+            placeholder={t("privateReading.reading.modalNamePlaceholder")}
             style={styles.fieldInput}
             autoFocus
             onKeyDown={(e) => {
@@ -309,7 +326,7 @@ function CreateLibraryModal({
         </label>
 
         <div style={styles.field}>
-          <span style={styles.fieldLabel}>Type de bibliothèque</span>
+          <span style={styles.fieldLabel}>{t("privateReading.reading.modalTypeLabel")}</span>
           <div style={styles.kindGrid}>
             {(["manga", "webtoon", "bd", "roman", "custom"] as ReadingLibraryKind[]).map((k) => {
               const active = kind === k;
@@ -323,8 +340,8 @@ function CreateLibraryModal({
                   }}
                   onClick={() => setKind(k)}
                 >
-                  <span style={styles.kindOptionTitle}>{KIND_LABEL[k]}</span>
-                  <span style={styles.kindOptionDesc}>{KIND_DESCRIPTION[k]}</span>
+                  <span style={styles.kindOptionTitle}>{t(KIND_LABEL_KEYS[k])}</span>
+                  <span style={styles.kindOptionDesc}>{t(KIND_DESC_KEYS[k])}</span>
                 </button>
               );
             })}
@@ -340,7 +357,7 @@ function CreateLibraryModal({
             onClick={onClose}
             disabled={busy}
           >
-            Annuler
+            {t("privateReading.reading.modalCancel")}
           </button>
           <button
             type="button"
@@ -348,7 +365,7 @@ function CreateLibraryModal({
             onClick={submit}
             disabled={busy}
           >
-            {busy ? "Création…" : "Créer la bibliothèque"}
+            {busy ? t("privateReading.reading.modalCreating") : t("privateReading.reading.modalCreateSubmit")}
           </button>
         </div>
       </div>

@@ -18,25 +18,32 @@ import {
   type ReadingLibraryKind,
   type ReadingScanSummary,
 } from "../features/reading/api";
+import { translate, useI18n } from "../i18n";
 
-const KIND_LABEL: Record<ReadingLibraryKind, string> = {
-  manga: "Manga",
-  webtoon: "Webtoon",
-  bd: "BD",
-  roman: "Roman",
-  custom: "Personnalisé",
+const KIND_LABEL_KEYS: Record<
+  ReadingLibraryKind,
+  "privateReading.reading.kindManga" | "privateReading.reading.kindWebtoon" | "privateReading.reading.kindBd" | "privateReading.reading.kindRoman" | "privateReading.reading.kindCustom"
+> = {
+  manga: "privateReading.reading.kindManga",
+  webtoon: "privateReading.reading.kindWebtoon",
+  bd: "privateReading.reading.kindBd",
+  roman: "privateReading.reading.kindRoman",
+  custom: "privateReading.reading.kindCustom",
 };
 
 function describeSummary(summary: ReadingScanSummary): string {
   const parts = [
-    `${summary.added} ajouté(s)`,
-    `${summary.updated} mis à jour`,
-    `${summary.removed} retiré(s)`,
+    translate("privateReading.reading.summaryAdded", { count: summary.added }),
+    translate("privateReading.reading.summaryUpdated", { count: summary.updated }),
+    translate("privateReading.reading.summaryRemoved", { count: summary.removed }),
   ];
-  return summary.failed > 0 ? `${parts.join(" · ")} · ${summary.failed} ignoré(s)` : parts.join(" · ");
+  return summary.failed > 0
+    ? `${parts.join(" · ")} · ${translate("privateReading.reading.summaryIgnored", { count: summary.failed })}`
+    : parts.join(" · ");
 }
 
 export function ReadingLibraryPage() {
+  const { t } = useI18n();
   const { id } = useParams<{ id: string }>();
   const libraryId = Number(id);
   const navigate = useNavigate();
@@ -60,11 +67,11 @@ export function ReadingLibraryPage() {
       setLibrary(found);
       setBooks(bookList);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Chargement impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.reading.loadErr"));
     } finally {
       setLoading(false);
     }
-  }, [libraryId]);
+  }, [libraryId, t]);
 
   useEffect(() => {
     void refresh();
@@ -86,7 +93,7 @@ export function ReadingLibraryPage() {
       setLastSummary(describeSummary(summary));
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Impossible d'ajouter ce dossier.");
+      setError(err instanceof Error ? err.message : t("privateReading.reading.addFolderErr"));
     } finally {
       setBusy(false);
     }
@@ -100,7 +107,7 @@ export function ReadingLibraryPage() {
       setLastSummary(describeSummary(summary));
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Scan impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.reading.scanErr"));
     } finally {
       setBusy(false);
     }
@@ -109,7 +116,7 @@ export function ReadingLibraryPage() {
   const handleRename = async (event: MouseEvent) => {
     event.stopPropagation();
     if (!library) return;
-    const next = window.prompt("Nouveau nom", library.name);
+    const next = window.prompt(t("privateReading.reading.renamePrompt"), library.name);
     if (!next || next.trim() === library.name) return;
     setBusy(true);
     setError(null);
@@ -117,7 +124,7 @@ export function ReadingLibraryPage() {
       await readingApi.renameLibrary(libraryId, next.trim());
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Renommage impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.reading.renameErr"));
     } finally {
       setBusy(false);
     }
@@ -126,7 +133,7 @@ export function ReadingLibraryPage() {
   const handleDelete = async (event: MouseEvent) => {
     event.stopPropagation();
     if (!library) return;
-    if (!window.confirm(`Supprimer la bibliothèque « ${library.name} » ? Les fichiers présents sur le disque ne seront jamais supprimés.`)) {
+    if (!window.confirm(t("privateReading.reading.deleteConfirm", { name: library.name }))) {
       return;
     }
     setBusy(true);
@@ -135,7 +142,7 @@ export function ReadingLibraryPage() {
       await readingApi.deleteLibrary(libraryId);
       navigate("/reading");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Suppression impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.reading.deleteErr"));
       setBusy(false);
     }
   };
@@ -146,19 +153,20 @@ export function ReadingLibraryPage() {
   );
 
   if (loading) {
-    return <div style={styles.page}><p style={styles.muted}>Chargement…</p></div>;
+    return <div style={styles.page}><p style={styles.muted}>{t("privateReading.reading.loading")}</p></div>;
   }
   if (!library) {
     return (
       <div style={styles.page}>
-        <p style={styles.error}>Bibliothèque introuvable.</p>
-        <Link to="/reading" style={styles.backLink}>← Retour à la lecture</Link>
+        <p style={styles.error}>{t("privateReading.reading.libNotFound")}</p>
+        <Link to="/reading" style={styles.backLink}>{t("privateReading.reading.backToReading")}</Link>
       </div>
     );
   }
 
   const accent = library.accent_color ?? "#7c5cff";
-  const kindLabel = KIND_LABEL[library.kind as ReadingLibraryKind] ?? library.kind;
+  const kindKey = KIND_LABEL_KEYS[library.kind as ReadingLibraryKind];
+  const kindLabel = kindKey ? t(kindKey) : library.kind;
 
   return (
     <div style={styles.page}>
@@ -166,7 +174,7 @@ export function ReadingLibraryPage() {
       <nav style={styles.crumb}>
         <Link to="/reading" style={styles.crumbLink}>
           <ArrowLeft size={14} />
-          <span>Lecture</span>
+          <span>{t("privateReading.reading.title")}</span>
         </Link>
         <span style={styles.crumbSep}>/</span>
         <span style={styles.crumbCurrent}>{library.name}</span>
@@ -178,21 +186,24 @@ export function ReadingLibraryPage() {
         tint={hexToTint(accent)}
         kicker={kindLabel}
         title={library.name}
-        description={`${availableBooks.length} livre${availableBooks.length > 1 ? "s" : ""}`}
+        description={t(
+          availableBooks.length > 1 ? "privateReading.reading.bookCountMany" : "privateReading.reading.bookCountOne",
+          { count: availableBooks.length }
+        )}
         actions={
           <div style={styles.headActions}>
             <button type="button" style={styles.ghostBtn} onClick={handleAddFolder} disabled={busy}>
               <FolderPlus size={15} />
-              Ajouter un dossier
+              {t("privateReading.reading.addFolderBtn")}
             </button>
             <button type="button" style={styles.ghostBtn} onClick={handleScan} disabled={busy}>
               <RefreshCw size={15} />
-              {busy ? "Analyse…" : "Scanner"}
+              {busy ? t("privateReading.reading.scanningBtn") : t("privateReading.reading.scanBtn")}
             </button>
-            <button type="button" style={styles.iconBtn} onClick={handleRename} title="Renommer" disabled={busy}>
+            <button type="button" style={styles.iconBtn} onClick={handleRename} title={t("privateReading.reading.renameTitle")} disabled={busy}>
               <Pencil size={15} />
             </button>
-            <button type="button" style={styles.iconBtnDanger} onClick={handleDelete} title="Supprimer" disabled={busy}>
+            <button type="button" style={styles.iconBtnDanger} onClick={handleDelete} title={t("privateReading.reading.deleteTitle")} disabled={busy}>
               <Trash2 size={15} />
             </button>
           </div>
@@ -208,14 +219,15 @@ export function ReadingLibraryPage() {
           <div style={styles.emptyIconWrap}>
             <FolderPlus size={28} />
           </div>
-          <h3 style={styles.emptyTitle}>Aucun livre dans cette bibliothèque</h3>
+          <h3 style={styles.emptyTitle}>{t("privateReading.reading.noBooksTitle")}</h3>
           <p style={styles.emptyDesc}>
-            Ajoutez un dossier contenant vos fichiers <code style={styles.code}>.cbz</code> ou <code style={styles.code}>.zip</code> (ou un dossier d'images),
-            puis lancez un scan pour détecter les livres.
+            {t("privateReading.reading.noBooksDescBefore")}{" "}
+            <code style={styles.code}>.cbz</code> {t("privateReading.reading.noBooksDescOr")}{" "}
+            <code style={styles.code}>.zip</code> {t("privateReading.reading.noBooksDescAfter")}
           </p>
           <button type="button" style={styles.primaryBtn} onClick={handleAddFolder} disabled={busy}>
             <FolderPlus size={15} />
-            Ajouter un dossier
+            {t("privateReading.reading.addFolderBtn")}
           </button>
         </div>
       ) : (
@@ -238,6 +250,7 @@ function hexToTint(hex: string): string {
 }
 
 function BookCard({ book, onOpen }: { book: ReadingBook; onOpen: () => void }) {
+  const { t } = useI18n();
   const cover = book.cover_path ? convertFileSrc(book.cover_path) : null;
   return (
     <button type="button" className="avm-hxr-card" style={styles.bookCard} onClick={onOpen}>
@@ -250,14 +263,16 @@ function BookCard({ book, onOpen }: { book: ReadingBook; onOpen: () => void }) {
             <span>{book.title.slice(0, 1).toUpperCase()}</span>
           </div>
         )}
-        {!book.is_available && <span style={styles.unavailableBadge}>Indisponible</span>}
+        {!book.is_available && <span style={styles.unavailableBadge}>{t("privateReading.reading.unavailable")}</span>}
       </div>
       <div style={styles.bookMeta}>
         <span style={styles.bookTitle} title={book.title}>
           {book.title}
         </span>
         <span style={styles.bookSub}>
-          {book.page_count > 0 ? `${book.page_count} pages` : "— pages"}
+          {book.page_count > 0
+            ? t("privateReading.reading.pagesCount", { count: book.page_count })
+            : t("privateReading.reading.pagesUnknown")}
           {book.format ? ` · ${book.format.toUpperCase()}` : ""}
         </span>
       </div>

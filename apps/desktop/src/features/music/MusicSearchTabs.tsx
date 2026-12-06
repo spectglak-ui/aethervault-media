@@ -2,15 +2,23 @@ import { useSearchParams } from "react-router-dom";
 import { AetherFySearchPage } from "../aetherfy/AetherFySearchPage";
 import { MusicSearchResults } from "./MusicSearchResults";
 import type { MusicSearchKind } from "./api";
+import { useI18n } from "../../i18n";
 import "./music.css";
 
 type Scope = "videos" | MusicSearchKind;
 
-const SCOPES: { scope: Scope; label: string }[] = [
-  { scope: "videos", label: "Vidéos" },
-  { scope: "track", label: "Titres" },
-  { scope: "album", label: "Albums" },
-  { scope: "artist", label: "Artistes" },
+const SCOPES: {
+  scope: Scope;
+  labelKey:
+    | "aetherfy.music.scopeVideos"
+    | "aetherfy.music.scopeTracks"
+    | "aetherfy.music.scopeAlbums"
+    | "aetherfy.music.scopeArtists";
+}[] = [
+  { scope: "videos", labelKey: "aetherfy.music.scopeVideos" },
+  { scope: "track", labelKey: "aetherfy.music.scopeTracks" },
+  { scope: "album", labelKey: "aetherfy.music.scopeAlbums" },
+  { scope: "artist", labelKey: "aetherfy.music.scopeArtists" },
 ];
 
 const STORAGE_KEY = "avm.afy.searchScope";
@@ -30,6 +38,7 @@ function readStoredScope(): Scope {
  * musical par titres, albums et artistes. L'onglet choisi est mémorisé.
  */
 export function MusicSearchTabs() {
+  const { t } = useI18n();
   const [params, setParams] = useSearchParams();
   const query = (params.get("q") ?? "").trim();
   const asked = params.get("scope");
@@ -51,7 +60,7 @@ export function MusicSearchTabs() {
 
   return (
     <div>
-      <div className="avm-music-tabs" role="tablist" aria-label="Type de recherche">
+      <div className="avm-music-tabs" role="tablist" aria-label={t("aetherfy.music.searchTypeLabel")}>
         {SCOPES.map((s) => (
           <button
             key={s.scope}
@@ -61,7 +70,7 @@ export function MusicSearchTabs() {
             className={`avm-music-tab${scope === s.scope ? " avm-music-tab--active" : ""}`}
             onClick={() => select(s.scope)}
           >
-            {s.label}
+            {t(s.labelKey)}
           </button>
         ))}
       </div>

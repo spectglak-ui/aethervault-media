@@ -13,6 +13,7 @@ import {
   validateSecretForm,
   type SecretFormState,
 } from "./secret";
+import { useI18n } from "../../i18n";
 import "./profileSecret.css";
 
 interface ProfileSecurityPanelProps {
@@ -29,6 +30,7 @@ interface ProfileSecurityPanelProps {
  * n'est plus valable).
  */
 export function ProfileSecurityPanel({ profile, isSelf, onChanged }: ProfileSecurityPanelProps) {
+  const { t } = useI18n();
   const { refresh } = useActiveProfile();
   const currentKind = kindOfProfile(profile);
   const [form, setForm] = useState<SecretFormState>(EMPTY_SECRET_FORM);
@@ -46,7 +48,7 @@ export function ProfileSecurityPanel({ profile, isSelf, onChanged }: ProfileSecu
     setError(null);
     setNotice(null);
     if (removing && currentKind === null) {
-      setError("Choisissez un mot de passe ou un code PIN.");
+      setError(t("socialTv.profiles.secChooseSecret"));
       return;
     }
     const problem = validateSecretForm(form);
@@ -55,7 +57,7 @@ export function ProfileSecurityPanel({ profile, isSelf, onChanged }: ProfileSecu
       return;
     }
     if (needsCurrent && !current) {
-      setError(`Saisissez votre ${secretLabel(currentKind)} actuel.`);
+      setError(t("socialTv.profiles.secEnterCurrent", { label: secretLabel(currentKind) }));
       return;
     }
     setBusy(true);
@@ -69,9 +71,15 @@ export function ProfileSecurityPanel({ profile, isSelf, onChanged }: ProfileSecu
       await refresh();
       onChanged?.();
       if (code) setRecoveryCode(code);
-      else setNotice("Protection retirée : ce compte s'ouvre sans mot de passe.");
+      else setNotice(t("socialTv.profiles.secRemovedNotice"));
     } catch (err) {
-      setError(typeof err === "string" ? err : err instanceof Error ? err.message : "Échec de l'enregistrement.");
+      setError(
+        typeof err === "string"
+          ? err
+          : err instanceof Error
+            ? err.message
+            : t("socialTv.profiles.secSaveErr")
+      );
     } finally {
       setBusy(false);
     }
@@ -84,7 +92,7 @@ export function ProfileSecurityPanel({ profile, isSelf, onChanged }: ProfileSecu
         profileName={profile.name}
         onDone={() => {
           setRecoveryCode(null);
-          setNotice("Protection enregistrée.");
+          setNotice(t("socialTv.profiles.secSavedNotice"));
         }}
       />
     );
@@ -103,13 +111,17 @@ export function ProfileSecurityPanel({ profile, isSelf, onChanged }: ProfileSecu
     >
       <p className="avm-secret__status">
         {currentKind
-          ? `Ce compte est protégé par un ${secretLabel(currentKind)}.`
-          : "Aucune protection : tout le monde peut ouvrir ce compte."}
+          ? t("socialTv.profiles.secProtectedBy", { label: secretLabel(currentKind) })
+          : t("socialTv.profiles.secNoProtection")}
       </p>
 
       {needsCurrent && currentKind && (
         <label className="avm-form-field">
-          <span>{currentKind === "pin" ? "Code PIN actuel" : "Mot de passe actuel"}</span>
+          <span>
+            {currentKind === "pin"
+              ? t("socialTv.profiles.secCurrentPin")
+              : t("socialTv.profiles.secCurrentPassword")}
+          </span>
           <input
             type="password"
             inputMode={currentKind === "pin" ? "numeric" : undefined}
@@ -127,12 +139,12 @@ export function ProfileSecurityPanel({ profile, isSelf, onChanged }: ProfileSecu
 
       <Button type="button" variant="secondary" disabled={busy} onClick={() => void apply()}>
         {busy
-          ? "Enregistrement…"
+          ? t("socialTv.profiles.secSaving")
           : removing
-            ? "Retirer la protection"
+            ? t("socialTv.profiles.secRemoveBtn")
             : currentKind
-              ? "Modifier la protection"
-              : "Activer la protection"}
+              ? t("socialTv.profiles.secChangeBtn")
+              : t("socialTv.profiles.secEnableBtn")}
       </Button>
     </div>
   );

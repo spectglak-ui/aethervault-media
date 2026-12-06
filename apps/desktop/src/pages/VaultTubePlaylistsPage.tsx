@@ -7,11 +7,13 @@ import {
   type VaultTubePlaylist,
   type VaultTubeSubscription,
 } from "../features/vaulttube/api";
+import { useI18n } from "../i18n";
 import "./pages.css";
 
 /** 0.4.0 — Playlists publiques d'une chaîne suivie. Cliquer une playlist
  * ouvre l'aperçu de ses vidéos (lecture immédiate + option « Suivre »). */
 export function VaultTubePlaylistsPage() {
+  const { t } = useI18n();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const [subscription, setSubscription] = useState<VaultTubeSubscription | null>(null);
@@ -45,26 +47,26 @@ export function VaultTubePlaylistsPage() {
       <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 18 }}>
         <Button variant="secondary" onClick={() => navigate(`/vaulttube/${id}`)}>
           <ArrowLeft size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-          Vidéos
+          {t("aetherfy.vaultTube.playlistsBackVideos")}
         </Button>
         <div style={{ flex: 1, fontSize: 20, fontWeight: 700 }}>
-          Playlists — {subscription?.name ?? "…"}
+          {t("aetherfy.vaultTube.playlistsHeader", { name: subscription?.name ?? "…" })}
         </div>
         <Button variant="secondary" onClick={() => void load()} disabled={loading}>
           <RefreshCw size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-          Actualiser
+          {t("aetherfy.vaultTube.playlistsRefresh")}
         </Button>
       </div>
 
       {loading && (
         <p style={{ color: "var(--color-text-muted, #9a9aa3)", textAlign: "center", padding: 40 }}>
-          Synchronisation des playlists…
+          {t("aetherfy.vaultTube.playlistsSyncing")}
         </p>
       )}
 
       {!loading && playlists.length === 0 && (
         <p style={{ color: "var(--color-text-muted, #9a9aa3)", textAlign: "center", padding: 40 }}>
-          Aucune playlist publique trouvée pour cette chaîne.
+          {t("aetherfy.vaultTube.playlistsEmpty")}
         </p>
       )}
 
@@ -133,7 +135,7 @@ export function VaultTubePlaylistsPage() {
                     fontSize: 11,
                   }}
                 >
-                  {pl.video_count} vidéo(s)
+                  {t("aetherfy.vaultTube.playlistsCardCount", { count: pl.video_count })}
                 </span>
               )}
             </div>

@@ -3,6 +3,7 @@ import { Copy, Check, UserPlus } from "lucide-react";
 import { Button, Modal } from "@aethervault/ui-kit";
 import { friendsApi, type RemoteFriend } from "./api";
 import { playUiSound } from "../sound/uiSounds";
+import { useI18n } from "../../i18n";
 
 interface Props {
   open: boolean;
@@ -15,6 +16,7 @@ interface Props {
  * « Entrer un code » (pour appairer un ami distant).
  */
 export function FriendCodeModal({ open, onClose, onAdded }: Props) {
+  const { t } = useI18n();
   const [tab, setTab] = useState<"mine" | "enter">("mine");
   const [myCode, setMyCode] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
@@ -32,9 +34,9 @@ export function FriendCodeModal({ open, onClose, onAdded }: Props) {
     friendsApi
       .generateCode()
       .then(setMyCode)
-      .catch((e) => setError(e instanceof Error ? e.message : "Génération impossible."))
+      .catch((e) => setError(e instanceof Error ? e.message : t("socialTv.friends.genErr")))
       .finally(() => setGenerating(false));
-  }, [open]);
+  }, [open, t]);
 
   const handleCopy = async () => {
     if (!myCode) return;
@@ -58,14 +60,14 @@ export function FriendCodeModal({ open, onClose, onAdded }: Props) {
       onClose();
       console.log("[friends] ami distant ajouté :", f.peer_name);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Appairage impossible.");
+      setError(e instanceof Error ? e.message : t("socialTv.friends.pairErr"));
     } finally {
       setAdding(false);
     }
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Code ami distant">
+    <Modal open={open} onClose={onClose} title={t("socialTv.friends.codeModalTitle")}>
       <div style={{ display: "flex", gap: 4, marginBottom: 16 }}>
         <button
           type="button"
@@ -81,7 +83,7 @@ export function FriendCodeModal({ open, onClose, onAdded }: Props) {
             color: tab === "mine" ? "#fff" : "var(--color-text-muted, #9a9aa3)",
           }}
         >
-          Mon code
+          {t("socialTv.friends.tabMyCode")}
         </button>
         <button
           type="button"
@@ -97,15 +99,14 @@ export function FriendCodeModal({ open, onClose, onAdded }: Props) {
             color: tab === "enter" ? "#fff" : "var(--color-text-muted, #9a9aa3)",
           }}
         >
-          Entrer un code
+          {t("socialTv.friends.tabEnterCode")}
         </button>
       </div>
 
       {tab === "mine" && (
         <div>
           <p style={{ marginTop: 0, fontSize: 13, color: "var(--color-text-muted, #9a9aa3)" }}>
-            Partage ce code avec un autre utilisateur d'AetherVault Media pour
-            l'ajouter comme ami distant.
+            {t("socialTv.friends.myCodeDesc")}
           </p>
           <div
             style={{
@@ -120,7 +121,7 @@ export function FriendCodeModal({ open, onClose, onAdded }: Props) {
               minHeight: 60,
             }}
           >
-            {generating ? "Génération…" : myCode ?? "—"}
+            {generating ? t("socialTv.friends.generating") : myCode ?? "—"}
           </div>
           {myCode && (
             <Button
@@ -130,7 +131,7 @@ export function FriendCodeModal({ open, onClose, onAdded }: Props) {
             >
               {copied ? <Check size={14} /> : <Copy size={14} />}
               <span style={{ marginLeft: 6 }}>
-                {copied ? "Copié !" : "Copier le code"}
+                {copied ? t("socialTv.friends.copied") : t("socialTv.friends.copyCode")}
               </span>
             </Button>
           )}
@@ -140,7 +141,7 @@ export function FriendCodeModal({ open, onClose, onAdded }: Props) {
       {tab === "enter" && (
         <div>
           <p style={{ marginTop: 0, fontSize: 13, color: "var(--color-text-muted, #9a9aa3)" }}>
-            Colle le code que ton ami t'a envoyé pour l'ajouter.
+            {t("socialTv.friends.enterCodeDesc")}
           </p>
           <textarea
             value={enterCode}
@@ -166,7 +167,7 @@ export function FriendCodeModal({ open, onClose, onAdded }: Props) {
             style={{ marginTop: 8, width: "100%" }}
           >
             <UserPlus size={14} style={{ marginRight: 6 }} />
-            {adding ? "Appairage…" : "Ajouter cet ami"}
+            {adding ? t("socialTv.friends.pairing") : t("socialTv.friends.addThisFriend")}
           </Button>
         </div>
       )}

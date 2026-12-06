@@ -1,8 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type MutableRefObject } from "react";
 import { Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { playerApi } from "../features/player/api";
-import { usePlayer } from "./PlayerContext";
+import { usePlayerCore, usePlayerProgress } from "./PlayerContext";
+import { useI18n } from "../i18n";
 
 interface PlayerSurfaceProps {
   className?: string;
@@ -51,9 +52,68 @@ interface ParsedFrame {
  *   cooldown 8 s entre deux changements — fini le ping-pong d'échelle ;
  * - filet anti-écran-noir 500 ms inclus dans tous les chemins.
  */
+/**
+ * Pont isolé sur `usePlayerProgress()` : met à jour l'ancre d'horloge média et
+ * n'affiche le spinner de mise en mémoire tampon que lorsque nécessaire, afin
+ * d'éviter de re-render `<PlayerSurface>` (WebGL canvas) 5 fois/seconde.
+ */
+function PlayerSurfaceProgressBridge({
+  anchorRef,
+  isPlaying,
+  isBuffering,
+}: {
+  anchorRef: MutableRefObject<{ posMs: number; wall: number }>;
+  isPlaying: boolean;
+  isBuffering: boolean;
+}) {
+  const { t } = useI18n();
+  const { position, duration, buffered } = usePlayerProgress();
+  const lastPosRef = useRef<number | null>(null);
+  if (lastPosRef.current !== position) {
+    lastPosRef.current = position;
+    anchorRef.current = { posMs: position * 1000, wall: performance.now() };
+  }
+
+  const needsBuffering =
+    isPlaying &&
+    (isBuffering ||
+      (duration > 0 && position < 0.5 && buffered > 0 && buffered - position < 5));
+
+  if (!needsBuffering) return null;
+  return (
+    <div
+      style={{
+        position: "absolute",
+        inset: 0,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        background: "rgba(0,0,0,.55)",
+        color: "#fff",
+        fontSize: 14,
+        zIndex: 10,
+        pointerEvents: "none",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div
+          style={{
+            width: 20,
+            height: 20,
+            border: "2px solid rgba(255,255,255,.3)",
+            borderTopColor: "#fff",
+            borderRadius: "50%",
+            animation: "avm-spin .8s linear infinite",
+          }}
+        />
+        {t("player.buffering")}
+      </div>
+    </div>
+  );
+}
+
 export function PlayerSurface({ className }: PlayerSurfaceProps) {
-  const { currentMedia, displayMode, isPlaying, buffered, position, duration, isBuffering } =
-    usePlayer();
+  const { currentMedia, displayMode, isPlaying, isBuffering } = usePlayerCore();
   // Clé STABLE du média courant. L'effet d'attache ci-dessous en dépend (et non
   // de l'identité de l'objet `currentMedia`) : chaque événement
   // `player-queue-changed` — ajout à la file, réordonnancement, enrichissement
@@ -72,15 +132,8 @@ export function PlayerSurface({ className }: PlayerSurfaceProps) {
   const applyDisplayModeRef = useRef<(() => void) | null>(null);
   const playingRef = useRef(isPlaying);
   playingRef.current = isPlaying;
-  // 0.5.5 (B) : ancre d'horloge média — mise à jour UNIQUEMENT quand la
-  // position change vraiment (sinon un re-render pour une autre raison
-  // recalerait l'horloge sur une position périmée).
+  // 0.5.5 (B) : ancre d'horloge média — mise à jour par PlayerSurfaceProgressBridge.
   const mediaAnchorRef = useRef({ posMs: 0, wall: 0 });
-  const lastPosRef = useRef<number | null>(null);
-  if (lastPosRef.current !== position) {
-    lastPosRef.current = position;
-    mediaAnchorRef.current = { posMs: position * 1000, wall: performance.now() };
-  }
 
   useEffect(() => {
     let disposed = false;
@@ -632,16 +685,6 @@ export function PlayerSurface({ className }: PlayerSurfaceProps) {
     };
   }, [mediaKey]);
 
-  // 0.4.0 : indicateur de mise en mémoire tampon — PUREMENT VISUEL,
-  // ne bloque JAMAIS la lecture (mpv gère lui-même la reprise).
-  // Vrai tampon vide (`paused-for-cache` de mpv), OU démarrage : tout début de
-  // média encore sous le seuil de la start gate. L'ancien critère seul
-  // (« moins de 5 s d'avance ») assombrissait l'image et affichait le spinner
-  // alors que mpv lisait normalement.
-  const needsBuffering =
-    isPlaying &&
-    (isBuffering ||
-      (duration > 0 && position < 0.5 && buffered > 0 && buffered - position < 5));
   return (
     <div style={{ position: "relative", width: "100%", height: "100%" }}>
       <style>{`@keyframes avm-spin { to { transform: rotate(360deg); } }`}</style>
@@ -657,36 +700,11 @@ export function PlayerSurface({ className }: PlayerSurfaceProps) {
           className={className}
         />
       )}
-      {needsBuffering && (
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            background: "rgba(0,0,0,.55)",
-            color: "#fff",
-            fontSize: 14,
-            zIndex: 10,
-            pointerEvents: "none",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <div
-              style={{
-                width: 20,
-                height: 20,
-                border: "2px solid rgba(255,255,255,.3)",
-                borderTopColor: "#fff",
-                borderRadius: "50%",
-                animation: "avm-spin .8s linear infinite",
-              }}
-            />
-            Mise en mémoire tampon…
-          </div>
-        </div>
-      )}
+      <PlayerSurfaceProgressBridge
+        anchorRef={mediaAnchorRef}
+        isPlaying={isPlaying}
+        isBuffering={isBuffering}
+      />
     </div>
   );
 }

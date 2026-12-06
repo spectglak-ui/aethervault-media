@@ -1,39 +1,25 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { CheckCircle2, ListVideo, RefreshCw, Users } from "lucide-react";
+import { CheckCircle2, ListVideo, Play, RefreshCw, Users } from "lucide-react";
 import type {
   VaultTubePlaylist,
   VaultTubeSubscription,
   VaultTubeVideo,
 } from "../vaulttube/api";
 import { vaultTubeApi } from "../vaulttube/api";
+import { VaultTubePlaylistPicker, type PickableVideo } from "../../components/VaultTubePlaylistPicker";
 import { AetherFyVideoCard } from "./AetherFyVideoCard";
-
-/**
- * Page chaîne / abonnement, rangée en trois parties comme une chaîne YouTube :
- *  - « Vidéos »    : format horizontal (hors Shorts), triables ;
- *  - « Shorts »    : format vertical ;
- *  - « Playlists » : playlists publiques de la chaîne (chargées à la demande).
- *
- * Les Shorts suivent la même règle que l'accueil : le drapeau `is_short`
- * calculé par le backend (et non plus une heuristique de durée côté page).
- * Un seul onglet est rendu à la fois, par tranches (« Afficher plus ») : une
- * chaîne peut compter des milliers de vidéos.
- */
+import { useAetherFyTint } from "./AetherFyShell";
+import { getCachedVideoFeed, invalidateVideoFeedCache } from "./aetherfyCache";
+import { useI18n } from "../../i18n";
 
 type Tab = "videos" | "shorts" | "playlists";
 type SortKey = "recent" | "oldest" | "popular";
 
 const VIDEOS_PAGE = 36;
 const SHORTS_PAGE = 48;
+const SORT_KEYS: SortKey[] = ["recent", "oldest", "popular"];
 
-const SORT_LABELS: Record<SortKey, string> = {
-  recent: "Plus récentes",
-  oldest: "Plus anciennes",
-  popular: "Plus populaires",
-};
-
-/** Date de référence d'une vidéo (secondes) : publication, sinon ajout. */
 function dateOf(v: VaultTubeVideo): number {
   return v.published_at ?? v.added_at ?? 0;
 }
@@ -51,28 +37,35 @@ function sortVideos(list: VaultTubeVideo[], key: SortKey): VaultTubeVideo[] {
 }
 
 export function AetherFySubscriptionPage() {
+  const { t } = useI18n();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { setTintImage } = useAetherFyTint();
   const subId = Number(id);
 
-  const [subscription, setSubscription] = useState<VaultTubeSubscription | null>(null);
-  const [videos, setVideos] = useState<VaultTubeVideo[]>([]);
-  const [loading, setLoading] = useState(true);
+  const cachedFeed = getCachedVideoFeed();
+  const [subscription, setSubscription] = useState<VaultTubeSubscription | null>(
+    () => cachedFeed?.subscriptions.find((s) => s.id === subId) ?? null
+  );
+  const [videos, setVideos] = useState<VaultTubeVideo[]>(
+    () => cachedFeed?.videos.filter((v) => v.subId === subId) ?? []
+  );
+  const [loading, setLoading] = useState(() => videos.length === 0);
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [tab, setTab] = useState<Tab>("videos");
   const [sort, setSort] = useState<SortKey>("recent");
+  const [filter, setFilter] = useState("");
   const [videosShown, setVideosShown] = useState(VIDEOS_PAGE);
   const [shortsShown, setShortsShown] = useState(SHORTS_PAGE);
+  const [pickerVideo, setPickerVideo] = useState<PickableVideo | null>(null);
 
-  // `null` = pas encore demandé (chargé à la première ouverture de l'onglet).
   const [playlists, setPlaylists] = useState<VaultTubePlaylist[] | null>(null);
   const [playlistsLoading, setPlaylistsLoading] = useState(false);
   const [playlistsError, setPlaylistsError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    setLoading(true);
     setError(null);
     try {
       const [subs, vids] = await Promise.all([
@@ -82,22 +75,26 @@ export function AetherFySubscriptionPage() {
       setSubscription(subs.find((s) => s.id === subId) ?? null);
       setVideos(vids);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Chargement impossible.");
+      setError(err instanceof Error ? err.message : t("aetherfy.subscription.loadingFailed"));
     } finally {
       setLoading(false);
     }
-  }, [subId]);
+  }, [subId, t]);
 
-  // Nouvelle chaîne : on repart d'un état neuf.
   useEffect(() => {
     setTab("videos");
     setSort("recent");
+    setFilter("");
     setVideosShown(VIDEOS_PAGE);
     setShortsShown(SHORTS_PAGE);
     setPlaylists(null);
     setPlaylistsError(null);
     void load();
   }, [load]);
+
+  useEffect(() => {
+    setTintImage(subscription?.thumbnail_url ?? videos[0]?.thumbnail_url ?? null);
+  }, [subscription?.thumbnail_url, videos, setTintImage]);
 
   const loadPlaylists = useCallback(
     async (forceSync: boolean) => {
@@ -106,7 +103,6 @@ export function AetherFySubscriptionPage() {
       try {
         let list = await vaultTubeApi.listPlaylists(subId);
         if (list.length === 0 || forceSync) {
-          // Aucune playlist en base (ou actualisation demandée) : on interroge la chaîne.
           await vaultTubeApi.syncPlaylists(subId).catch(() => 0);
           list = await vaultTubeApi.listPlaylists(subId);
         }
@@ -132,24 +128,31 @@ export function AetherFySubscriptionPage() {
     setError(null);
     try {
       await vaultTubeApi.refreshSubscription(subId);
+      invalidateVideoFeedCache();
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Synchronisation impossible.");
+      setError(err instanceof Error ? err.message : t("aetherfy.subscription.syncFailed"));
     } finally {
       setSyncing(false);
     }
   };
 
-  const horizontal = useMemo(
-    () => sortVideos(videos.filter((v) => !v.is_short), sort),
-    [videos, sort]
-  );
-  const shorts = useMemo(
-    () => sortVideos(videos.filter((v) => v.is_short), "recent"),
-    [videos]
-  );
+  const horizontal = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    const list = videos.filter(
+      (v) => !v.is_short && (!q || v.title.toLowerCase().includes(q))
+    );
+    return sortVideos(list, sort);
+  }, [videos, sort, filter]);
 
-  // Changer le tri ramène la liste à sa première tranche.
+  const shorts = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    return sortVideos(
+      videos.filter((v) => v.is_short && (!q || v.title.toLowerCase().includes(q))),
+      "recent"
+    );
+  }, [videos, filter]);
+
   const changeSort = (next: SortKey) => {
     setSort(next);
     setVideosShown(VIDEOS_PAGE);
@@ -159,242 +162,310 @@ export function AetherFySubscriptionPage() {
     ...v,
     channel: subscription?.name ?? null,
     channelAvatar: subscription?.thumbnail_url ?? null,
+    subId,
   });
 
+  const handlePlayAll = () => {
+    const first = horizontal[0];
+    if (!first) return;
+    navigate(`/aetherfy/watch/${first.youtube_id}`, {
+      state: { video: withChannel(first) },
+    });
+  };
+
   if (loading && videos.length === 0) {
-    return <div className="afy-loader">Chargement de la chaîne…</div>;
+    return <div className="afy-loader">{t("aetherfy.subscription.loading")}</div>;
   }
 
   const tabs: { key: Tab; label: string; count: string }[] = [
-    { key: "videos", label: "Vidéos", count: String(horizontal.length) },
-    { key: "shorts", label: "Shorts", count: String(shorts.length) },
+    { key: "videos", label: t("aetherfy.subscription.tabVideos"), count: String(horizontal.length) },
+    { key: "shorts", label: t("aetherfy.subscription.tabShorts"), count: String(shorts.length) },
     {
       key: "playlists",
-      label: "Playlists",
+      label: t("aetherfy.subscription.tabPlaylists"),
       count: playlists === null ? "" : String(playlists.length),
     },
   ];
 
+  const sortLabel = (k: SortKey) =>
+    k === "recent"
+      ? t("aetherfy.subscription.sortRecent")
+      : k === "oldest"
+        ? t("aetherfy.subscription.sortOldest")
+        : t("aetherfy.subscription.sortPopular");
+
   return (
-    <div>
+    <>
       {subscription && (
-        <header className="afy-sub-head">
+        <header className="avm-vh-channel-banner">
           {subscription.thumbnail_url ? (
-            <img className="afy-sub-head__avatar" src={subscription.thumbnail_url} alt="" />
+            <img
+              className="avm-vh-channel-banner__avatar"
+              src={subscription.thumbnail_url}
+              alt=""
+            />
           ) : (
-            <div className="afy-sub-head__avatar afy-sub-head__avatar--fallback">
+            <div className="avm-vh-channel-banner__avatar">
               {subscription.name.slice(0, 2).toUpperCase()}
             </div>
           )}
-          <div className="afy-sub-head__info">
-            <h1 className="afy-sub-head__name">
-              {subscription.name}
-              <CheckCircle2 size={16} className="afy-sub-head__verified" />
+          <div className="avm-vh-channel-banner__info">
+            <h1 className="avm-vh-channel-banner__name">
+              <span>{subscription.name}</span>
+              <CheckCircle2 size={17} style={{ color: "rgb(var(--vh-cover-rgb))" }} />
             </h1>
-            <div className="afy-sub-head__meta">
-              <Users size={13} /> {horizontal.length} vidéo(s) • {shorts.length} short(s)
-              {playlists !== null && <> • {playlists.length} playlist(s)</>}
+            <div className="avm-vh-channel-banner__meta">
+              <Users size={13} />
+              <span>
+                {t("aetherfy.subscription.metaCounts", {
+                  videos: horizontal.length,
+                  shorts: shorts.length,
+                })}
+                {playlists !== null &&
+                  t("aetherfy.subscription.metaPlaylists", { playlists: playlists.length })}
+              </span>
             </div>
           </div>
-          <button
-            type="button"
-            className="afy-btn-secondary"
-            onClick={handleSync}
-            disabled={syncing}
-          >
-            <RefreshCw size={14} className={syncing ? "afy-spin" : undefined} />
-            {syncing ? "Synchronisation…" : "Synchroniser"}
-          </button>
+
+          <div className="avm-vh-toolbar">
+            {horizontal.length > 0 && (
+              <button
+                type="button"
+                className="avm-vh-btn avm-vh-btn--primary avm-vh-btn--small"
+                onClick={handlePlayAll}
+              >
+                <Play size={13} fill="#fff" />
+                <span>{t("aetherfy.videoHub.subPlayAll")}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="avm-vh-btn avm-vh-btn--small"
+              onClick={handleSync}
+              disabled={syncing}
+            >
+              <RefreshCw size={13} className={syncing ? "afy-spin" : undefined} />
+              <span>
+                {syncing ? t("aetherfy.subscription.syncing") : t("aetherfy.subscription.sync")}
+              </span>
+            </button>
+          </div>
         </header>
       )}
 
       {error && (
-        <div className="afy-empty">
-          <div className="afy-empty__title">{error}</div>
+        <div className="avm-vh-empty">
+          <strong>{error}</strong>
         </div>
       )}
 
-      <div className="afy-tabs" role="tablist" aria-label="Contenu de la chaîne">
-        {tabs.map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            role="tab"
-            aria-selected={tab === t.key}
-            className={`afy-tab${tab === t.key ? " afy-tab--active" : ""}`}
-            onClick={() => setTab(t.key)}
+      <div className="avm-vh-panel">
+        <div className="avm-vh-head">
+          <div
+            className="avm-vh-nav"
+            role="tablist"
+            aria-label={t("aetherfy.subscription.channelContentLabel")}
           >
-            {t.label}
-            {t.count !== "" && <span className="afy-tab__count">{t.count}</span>}
-          </button>
-        ))}
-      </div>
+            {tabs.map((tb) => (
+              <button
+                key={tb.key}
+                type="button"
+                role="tab"
+                aria-selected={tab === tb.key}
+                className={`avm-vh-tab${tab === tb.key ? " is-active" : ""}`}
+                onClick={() => setTab(tb.key)}
+              >
+                <span>{tb.label}</span>
+                {tb.count !== "" && <span className="avm-vh-tab-count">{tb.count}</span>}
+              </button>
+            ))}
+          </div>
 
-      {/* ---------------- Vidéos (format horizontal) ---------------- */}
-      {tab === "videos" && (
-        <div role="tabpanel">
-          {horizontal.length > 0 ? (
-            <>
-              <div className="afy-toolbar">
-                <label className="afy-toolbar__label">
-                  Trier par
-                  <select
-                    className="afy-select"
-                    value={sort}
-                    onChange={(e) => changeSort(e.target.value as SortKey)}
-                  >
-                    {(Object.keys(SORT_LABELS) as SortKey[]).map((k) => (
-                      <option key={k} value={k}>
-                        {SORT_LABELS[k]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <section className="afy-row">
-                <div className="afy-grid">
+          {tab !== "playlists" && (
+            <div className="avm-vh-toolbar">
+              <input
+                type="text"
+                className="avm-vh-input"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder={t("aetherfy.videoHub.subFilterPlaceholder")}
+              />
+              {tab === "videos" && (
+                <select
+                  className="avm-vh-select"
+                  value={sort}
+                  onChange={(e) => changeSort(e.target.value as SortKey)}
+                  aria-label={t("aetherfy.subscription.sortBy")}
+                >
+                  {SORT_KEYS.map((k) => (
+                    <option key={k} value={k}>
+                      {sortLabel(k)}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Vidéos */}
+        {tab === "videos" && (
+          <div role="tabpanel">
+            {horizontal.length > 0 ? (
+              <>
+                <div className="avm-vh-grid">
                   {horizontal.slice(0, videosShown).map((v) => (
                     <AetherFyVideoCard
                       key={`${v.source}-${v.youtube_id}`}
                       video={withChannel(v)}
+                      onPickPlaylist={setPickerVideo}
                     />
                   ))}
                 </div>
                 {videosShown < horizontal.length && (
-                  <div className="afy-more">
+                  <div style={{ display: "flex", justifyContent: "center", marginTop: 18 }}>
                     <button
                       type="button"
-                      className="afy-btn-secondary"
+                      className="avm-vh-btn avm-vh-btn--small"
                       onClick={() => setVideosShown((n) => n + VIDEOS_PAGE)}
                     >
-                      Afficher plus ({horizontal.length - videosShown} restantes)
+                      {t("aetherfy.subscription.showMoreRemaining", {
+                        count: horizontal.length - videosShown,
+                      })}
                     </button>
                   </div>
                 )}
-              </section>
-            </>
-          ) : (
-            !loading &&
-            !error && (
-              <div className="afy-empty">
-                <div className="afy-empty__title">
-                  {videos.length === 0 ? "Aucune vidéo synchronisée" : "Aucune vidéo horizontale"}
+              </>
+            ) : (
+              !loading &&
+              !error && (
+                <div className="avm-vh-empty">
+                  <strong>
+                    {videos.length === 0
+                      ? t("aetherfy.subscription.noSyncedVideo")
+                      : t("aetherfy.subscription.noHorizontalVideo")}
+                  </strong>
+                  {videos.length === 0 && <p>{t("aetherfy.subscription.syncHint")}</p>}
                 </div>
-                {videos.length === 0 && (
-                  <div>
-                    Lancez une synchronisation pour récupérer les dernières vidéos de la chaîne.
+              )
+            )}
+          </div>
+        )}
+
+        {/* Shorts */}
+        {tab === "shorts" && (
+          <div role="tabpanel">
+            {shorts.length > 0 ? (
+              <>
+                <div className="avm-vh-grid avm-vh-grid--shorts">
+                  {shorts.slice(0, shortsShown).map((v) => (
+                    <AetherFyVideoCard
+                      key={`s-${v.source}-${v.youtube_id}`}
+                      video={withChannel(v)}
+                      variant="short"
+                      onPickPlaylist={setPickerVideo}
+                    />
+                  ))}
+                </div>
+                {shortsShown < shorts.length && (
+                  <div style={{ display: "flex", justifyContent: "center", marginTop: 18 }}>
+                    <button
+                      type="button"
+                      className="avm-vh-btn avm-vh-btn--small"
+                      onClick={() => setShortsShown((n) => n + SHORTS_PAGE)}
+                    >
+                      {t("aetherfy.subscription.showMoreShortsRemaining", {
+                        count: shorts.length - shortsShown,
+                      })}
+                    </button>
                   </div>
                 )}
+              </>
+            ) : (
+              <div className="avm-vh-empty">
+                <strong>{t("aetherfy.subscription.noShort")}</strong>
               </div>
-            )
-          )}
-        </div>
-      )}
-
-      {/* ---------------- Shorts (format vertical) ---------------- */}
-      {tab === "shorts" && (
-        <div role="tabpanel">
-          {shorts.length > 0 ? (
-            <section className="afy-row">
-              <div className="afy-grid afy-grid--shorts">
-                {shorts.slice(0, shortsShown).map((v) => (
-                  <AetherFyVideoCard
-                    key={`s-${v.source}-${v.youtube_id}`}
-                    video={withChannel(v)}
-                    variant="short"
-                  />
-                ))}
-              </div>
-              {shortsShown < shorts.length && (
-                <div className="afy-more">
-                  <button
-                    type="button"
-                    className="afy-btn-secondary"
-                    onClick={() => setShortsShown((n) => n + SHORTS_PAGE)}
-                  >
-                    Afficher plus ({shorts.length - shortsShown} restants)
-                  </button>
-                </div>
-              )}
-            </section>
-          ) : (
-            <div className="afy-empty">
-              <div className="afy-empty__title">Aucun short pour cette chaîne</div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ---------------- Playlists ---------------- */}
-      {tab === "playlists" && (
-        <div role="tabpanel">
-          <div className="afy-toolbar">
-            <span className="afy-toolbar__label">Playlists publiques de la chaîne</span>
-            <button
-              type="button"
-              className="afy-btn-secondary"
-              onClick={() => void loadPlaylists(true)}
-              disabled={playlistsLoading}
-            >
-              <RefreshCw size={14} className={playlistsLoading ? "afy-spin" : undefined} />
-              Actualiser
-            </button>
+            )}
           </div>
+        )}
 
-          {playlistsLoading && playlists === null && (
-            <div className="afy-loader">Synchronisation des playlists…</div>
-          )}
-          {playlistsError && (
-            <div className="afy-empty">
-              <div className="afy-empty__title">{playlistsError}</div>
+        {/* Playlists publiques */}
+        {tab === "playlists" && (
+          <div role="tabpanel" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <div className="avm-vh-head">
+              <span className="avm-vh-head-sub">{t("aetherfy.subscription.publicPlaylists")}</span>
+              <button
+                type="button"
+                className="avm-vh-btn avm-vh-btn--small"
+                onClick={() => void loadPlaylists(true)}
+                disabled={playlistsLoading}
+              >
+                <RefreshCw size={13} className={playlistsLoading ? "afy-spin" : undefined} />
+                <span>{t("aetherfy.subscription.refresh")}</span>
+              </button>
             </div>
-          )}
-          {playlists !== null && playlists.length === 0 && !playlistsLoading && !playlistsError && (
-            <div className="afy-empty">
-              <div className="afy-empty__title">Aucune playlist publique trouvée</div>
-            </div>
-          )}
-          {playlists !== null && playlists.length > 0 && (
-            <section className="afy-row">
-              <div className="afy-grid">
+
+            {playlistsLoading && playlists === null && (
+              <div className="afy-loader">{t("aetherfy.subscription.syncingPlaylists")}</div>
+            )}
+            {playlistsError && (
+              <div className="avm-vh-empty">
+                <strong>{playlistsError}</strong>
+              </div>
+            )}
+            {playlists !== null && playlists.length === 0 && !playlistsLoading && !playlistsError && (
+              <div className="avm-vh-empty">
+                <strong>{t("aetherfy.subscription.noPublicPlaylist")}</strong>
+              </div>
+            )}
+            {playlists !== null && playlists.length > 0 && (
+              <div className="avm-vh-playlists">
                 {playlists.map((pl) => (
-                  <button
-                    key={pl.id}
-                    type="button"
-                    className="afy-pl-card"
-                    onClick={() =>
-                      navigate(`/aetherfy/yt-playlist/${pl.youtube_id}`, {
-                        state: {
-                          title: pl.title,
-                          channel: subscription?.name ?? null,
-                          count: pl.video_count,
-                        },
-                      })
-                    }
-                  >
-                    <div className="afy-pl-card__thumb">
-                      {pl.thumbnail_url ? (
-                        <img src={pl.thumbnail_url} alt="" loading="lazy" />
-                      ) : (
-                        <ListVideo size={36} />
-                      )}
-                      {pl.video_count != null && (
-                        <span className="afy-pl-card__badge">
-                          <ListVideo size={13} /> {pl.video_count}
-                        </span>
-                      )}
-                    </div>
-                    <div className="afy-pl-card__title">{pl.title}</div>
-                    <div className="afy-pl-card__meta">
-                      {pl.video_count != null ? `${pl.video_count} vidéos` : "Playlist"}
-                    </div>
-                  </button>
+                  <div key={pl.id} className="avm-vh-pl-item">
+                    <button
+                      type="button"
+                      className="avm-vh-pl"
+                      onClick={() =>
+                        navigate(`/aetherfy/yt-playlist/${pl.youtube_id}`, {
+                          state: {
+                            title: pl.title,
+                            channel: subscription?.name ?? null,
+                            count: pl.video_count,
+                          },
+                        })
+                      }
+                    >
+                      <span className="avm-mh-cover">
+                        {pl.thumbnail_url ? (
+                          <img src={pl.thumbnail_url} alt="" loading="lazy" />
+                        ) : (
+                          <ListVideo size={26} />
+                        )}
+                      </span>
+                      <strong>{pl.title}</strong>
+                      <small>
+                        {pl.video_count != null
+                          ? t("aetherfy.subscription.playlistVideoCount", {
+                              count: pl.video_count,
+                            })
+                          : t("aetherfy.subscription.playlistFallback")}
+                      </small>
+                    </button>
+                  </div>
                 ))}
               </div>
-            </section>
-          )}
-        </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {pickerVideo && (
+        <VaultTubePlaylistPicker
+          video={pickerVideo}
+          mode="video"
+          onClose={() => setPickerVideo(null)}
+        />
       )}
-    </div>
+    </>
   );
 }

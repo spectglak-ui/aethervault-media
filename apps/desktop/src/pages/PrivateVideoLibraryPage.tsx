@@ -8,6 +8,7 @@ import { privacyApi } from "../features/privacy/api";
 import { privateVideoApi } from "../features/privateVideo/api";
 import { usePlayer } from "../player/PlayerContext";
 import { PrivateScanProgressBar } from "../components/PrivateScanProgressBar";
+import { translate, useI18n } from "../i18n";
 import "./privateGallery.css";
 import "./private-modern.css";
 
@@ -37,9 +38,13 @@ function describeSummary(summary: {
   removed: number;
   failed: number;
 }): string {
-  const base = `${summary.added} ajouté(s), ${summary.updated} mis à jour, ${summary.removed} retiré(s).`;
+  const base = translate("privateReading.vault.summaryBase", {
+    added: summary.added,
+    updated: summary.updated,
+    removed: summary.removed,
+  });
   return summary.failed > 0
-    ? `${base} ${summary.failed} fichier(s) ignoré(s) (erreur de lecture).`
+    ? translate("privateReading.vault.summaryFailed", { base, failed: summary.failed })
     : base;
 }
 
@@ -75,6 +80,7 @@ function PrivateVideoThumb({ fileId }: { fileId: number }) {
 }
 
 export function PrivateVideoLibraryPage() {
+  const { t } = useI18n();
   const { id } = useParams<{ id: string }>();
   const privateLibraryId = Number(id);
   const navigate = useNavigate();
@@ -106,7 +112,7 @@ export function PrivateVideoLibraryPage() {
       ]);
       const library = libraries.find((c) => c.id === privateLibraryId) ?? null;
       if (!library) {
-        setError("Bibliothèque privée introuvable.");
+        setError(t("privateReading.vault.libNotFound"));
         setLibraryName(null);
         return;
       }
@@ -119,9 +125,9 @@ export function PrivateVideoLibraryPage() {
       );
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Chargement impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.loadErr"));
     }
-  }, [privateLibraryId]);
+  }, [privateLibraryId, t]);
 
   useEffect(() => {
     void refresh();
@@ -163,7 +169,7 @@ export function PrivateVideoLibraryPage() {
       setLastSummary(describeSummary(summary));
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Impossible d'ajouter ce dossier.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.addFolderErr"));
     } finally {
       setBusy(false);
     }
@@ -177,7 +183,7 @@ export function PrivateVideoLibraryPage() {
       if (activeFolderId === folderId) setActiveFolderId(null);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Suppression du dossier impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.removeFolderErr"));
     } finally {
       setBusy(false);
     }
@@ -191,7 +197,7 @@ export function PrivateVideoLibraryPage() {
       setLastSummary(describeSummary(summary));
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Scan impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.scanErr"));
     } finally {
       setBusy(false);
     }
@@ -203,36 +209,36 @@ export function PrivateVideoLibraryPage() {
       await privacyApi.removeLibrary(privateLibraryId);
       navigate("/private");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Suppression impossible.");
+      setError(err instanceof Error ? err.message : t("privateReading.vault.deleteErr"));
       setDeleting(false);
       setDeleteModalOpen(false);
     }
   };
 
   if (libraryName === null && !error) {
-    return <p>Chargement…</p>;
+    return <p>{t("privateReading.vault.loading")}</p>;
   }
 
   return (
     <div className="pvg-sub">
       <nav className="pvg-crumb">
         <Link to="/private">
-          <ArrowLeft size={15} /> Privé
+          <ArrowLeft size={15} /> {t("privateReading.vault.gateTitle")}
         </Link>
         <span>/</span>
-        <span>{libraryName ?? "Vidéos"}</span>
+        <span>{libraryName ?? t("privateReading.vault.navVideos")}</span>
       </nav>
 
       <div className="pvg-sub__head">
         <div>
-          <h1 className="pvg-header__title">{libraryName ?? "Bibliothèque introuvable"}</h1>
+          <h1 className="pvg-header__title">{libraryName ?? t("privateReading.vault.libNotFoundTitle")}</h1>
           <div className="pvg-header__sub">
-            {files.length} vidéo(s) • {folders.length} dossier(s) • catalogue chiffré
+            {t("privateReading.vault.videoHeaderSub", { files: files.length, folders: folders.length })}
           </div>
         </div>
         <div className="pvg-sub__actions">
           <button type="button" className="pvg-btn-soft" onClick={handleAddFolder} disabled={busy}>
-            <FolderPlus size={15} /> Ajouter un dossier
+            <FolderPlus size={15} /> {t("privateReading.vault.addFolderBtn")}
           </button>
           <button
             type="button"
@@ -240,7 +246,7 @@ export function PrivateVideoLibraryPage() {
             onClick={handleScan}
             disabled={busy || folders.length === 0}
           >
-            <RefreshCw size={15} /> {busy ? "Analyse…" : "Scanner"}
+            <RefreshCw size={15} /> {busy ? t("privateReading.vault.scanningBtn") : t("privateReading.vault.scanBtn")}
           </button>
           <button
             type="button"
@@ -248,7 +254,7 @@ export function PrivateVideoLibraryPage() {
             onClick={() => setDeleteModalOpen(true)}
             style={{ color: "#fb7185" }}
           >
-            <Trash2 size={15} /> Supprimer
+            <Trash2 size={15} /> {t("privateReading.vault.deleteBtn")}
           </button>
         </div>
       </div>
@@ -258,19 +264,19 @@ export function PrivateVideoLibraryPage() {
       <Modal
         open={deleteModalOpen}
         onClose={() => setDeleteModalOpen(false)}
-        title={`Supprimer « ${libraryName} » ?`}
+        title={t("privateReading.vault.deleteModalTitle", { name: libraryName ?? "" })}
       >
         <p>
-          Cette bibliothèque privée sera retirée du coffre.{" "}
-          <strong>Les fichiers présents sur le disque ne seront jamais supprimés.</strong>
+          {t("privateReading.vault.deleteModalBody")}{" "}
+          <strong>{t("privateReading.vault.deleteModalDisk")}</strong>
         </p>
-        <p>Cette action est irréversible.</p>
+        <p>{t("privateReading.vault.deleteModalIrreversible")}</p>
         <div className="avm-form-actions">
           <Button variant="ghost" onClick={() => setDeleteModalOpen(false)} disabled={deleting}>
-            Annuler
+            {t("privateReading.vault.createCancel")}
           </Button>
           <Button variant="danger" onClick={handleDelete} disabled={deleting}>
-            {deleting ? "Suppression…" : "Supprimer définitivement"}
+            {deleting ? t("privateReading.vault.deleting") : t("privateReading.vault.deleteForever")}
           </Button>
         </div>
       </Modal>
@@ -286,7 +292,7 @@ export function PrivateVideoLibraryPage() {
             onClick={() => setActiveFolderId(null)}
           >
             <Film size={15} />
-            <span>Toutes les vidéos</span>
+            <span>{t("privateReading.vault.allVideos")}</span>
             <span className="pvg-folder__count">{files.length}</span>
           </button>
           {folders.map((folder) => (
@@ -305,7 +311,7 @@ export function PrivateVideoLibraryPage() {
               </button>
               <span className="pvg-folder-wrap__del">
                 <IconButton
-                  label="Retirer ce dossier"
+                  label={t("privateReading.vault.removeFolderLabel")}
                   onClick={() => void handleRemoveFolder(folder.id)}
                 >
                   <Trash2 size={13} />
@@ -318,8 +324,8 @@ export function PrivateVideoLibraryPage() {
         {visible.length === 0 ? (
           <EmptyState
             icon={<Film size={32} />}
-            title="Aucune vidéo"
-            description="Ajoutez un dossier puis lancez un scan pour remplir cette bibliothèque."
+            title={t("privateReading.vault.noVideoTitle")}
+            description={t("privateReading.vault.noVideoDesc")}
           />
         ) : (
           <div className="pvg-grid">
@@ -339,7 +345,9 @@ export function PrivateVideoLibraryPage() {
                       <Film size={18} />
                     </span>
                   </span>
-                  {!video.is_available && <span className="pvg-card__badge">Indisponible</span>}
+                  {!video.is_available && (
+                    <span className="pvg-card__badge">{t("privateReading.vault.unavailable")}</span>
+                  )}
                 </div>
                 <div className="pvg-card__meta">
                   <span className="pvg-card__title">{video.file_name}</span>
