@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import type { TranslationKey } from "../../i18n";
 
 export const EQ_BAND_LABELS = [
   "62 Hz",
@@ -76,7 +77,7 @@ export function subscribeEqualizerState(
 
 export function getPresetDisplayName(
   profile: EqualizerProfile,
-  t: (key: string) => string,
+  t: (key: TranslationKey) => string,
 ): string {
   if (!profile.builtin) return profile.name;
   switch (profile.id) {

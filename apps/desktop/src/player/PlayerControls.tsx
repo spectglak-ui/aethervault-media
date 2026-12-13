@@ -29,6 +29,7 @@ import { playerApi } from "../features/player/api";
 import { windowApi } from "../features/window/api";
 import { formatTime } from "./formatTime";
 import { useI18n } from "../i18n";
+import { EqualizerQuickMenu } from "../features/playerSettings/EqualizerQuickMenu";
 
 interface PlayerControlsProps {
   variant: "normal" | "detached";
@@ -607,6 +608,12 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
             <IconButton label={t("socialTv.playerExtra.audioTrackBtn")} onClick={() => void toggleMenu("audio")}>
               <AudioLines size={16} />
             </IconButton>
+            <EqualizerQuickMenu
+              variant="icon-button"
+              onOpenSettings={() => {
+                if (isFullscreen) toggleFullscreen();
+              }}
+            />
             <IconButton label={t("socialTv.playerExtra.subtitlesBtn")} onClick={() => void toggleMenu("subtitles")}>
               <Captions size={16} />
             </IconButton>
