@@ -1,20 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
+  Check,
   Clapperboard,
+  Images,
   ImageUp,
   ListPlus,
   RotateCcw,
   Search,
   Volume2,
   VolumeX,
+  Youtube,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { loadYouTubeApi } from "../features/trailer/youtubeApi";
 import { Menu, CheckMenuItem } from "@tauri-apps/api/menu";
 import { Button, EmptyState, IconButton, Modal, PageHeader } from "@aethervault/ui-kit";
 import type { TitleDetails } from "@aethervault/shared-types";
-import { titleApi, type TmdbSearchCandidate } from "../features/title/api";
+import {
+  titleApi,
+  type TitlePosterCatalog,
+  type TitleTrailerCatalog,
+  type TmdbPosterOption,
+  type TmdbSearchCandidate,
+  type YoutubeTrailerSearchResult,
+} from "../features/title/api";
 import { useAnimatedBackdropActive } from "../hooks/useAnimatedBackdropActive";
 import { libraryApi } from "../features/library/api";
 import { PersonalizableImage } from "../features/personalization/PersonalizableImage";
@@ -184,6 +194,112 @@ export function TitleDetailPage() {
   const [tmdbSearching, setTmdbSearching] = useState(false);
   const [tmdbApplyingId, setTmdbApplyingId] = useState<number | null>(null);
   const [tmdbError, setTmdbError] = useState<string | null>(null);
+  const [trailerRefreshNonce, setTrailerRefreshNonce] = useState(0);
+
+  // Sélecteur d'affiches TMDB disponibles pour ce titre (Film/Série/Anime/Doc).
+  const [posterModalOpen, setPosterModalOpen] = useState(false);
+  const [posterCatalog, setPosterCatalog] = useState<TitlePosterCatalog | null>(null);
+  const [posterLoading, setPosterLoading] = useState(false);
+  const [posterApplyingPath, setPosterApplyingPath] = useState<string | null>(null);
+  const [posterError, setPosterError] = useState<string | null>(null);
+  const [posterLangFilter, setPosterLangFilter] = useState<string>("all");
+
+  // Sélecteur de bande-annonce YouTube (TMDB + recherche YouTube + URL/ID direct).
+  const [trailerModalOpen, setTrailerModalOpen] = useState(false);
+  const [trailerCatalog, setTrailerCatalog] = useState<TitleTrailerCatalog | null>(null);
+  const [trailerLoading, setTrailerLoading] = useState(false);
+  const [trailerApplying, setTrailerApplying] = useState<string | null>(null);
+  const [trailerModalError, setTrailerModalError] = useState<string | null>(null);
+  const [trailerQuery, setTrailerQuery] = useState("");
+  const [ytSearchResults, setYtSearchResults] = useState<YoutubeTrailerSearchResult[]>([]);
+  const [ytSearching, setYtSearching] = useState(false);
+
+  const openPosterModal = async () => {
+    if (!title) return;
+    setPosterModalOpen(true);
+    setPosterLoading(true);
+    setPosterError(null);
+    setPosterLangFilter("all");
+    try {
+      const cat = await titleApi.listTmdbPosters(title.id);
+      setPosterCatalog(cat);
+    } catch (err) {
+      setPosterError(err instanceof Error ? err.message : t("library.titleDetail.posterApplyErr"));
+    } finally {
+      setPosterLoading(false);
+    }
+  };
+
+  const applyTmdbPoster = async (opt: TmdbPosterOption) => {
+    if (!title) return;
+    setPosterApplyingPath(opt.file_path);
+    setPosterError(null);
+    try {
+      await titleApi.setTmdbPoster(title.id, opt.file_path);
+      setPosterModalOpen(false);
+      refresh();
+    } catch (err) {
+      setPosterError(err instanceof Error ? err.message : t("library.titleDetail.posterApplyErr"));
+    } finally {
+      setPosterApplyingPath(null);
+    }
+  };
+
+  const openTrailerModal = async () => {
+    if (!title) return;
+    setTrailerModalOpen(true);
+    setTrailerLoading(true);
+    setTrailerModalError(null);
+    setTrailerQuery(`${title.name}${title.year ? ` ${title.year}` : ""} trailer`);
+    setYtSearchResults([]);
+    try {
+      const cat = await titleApi.listTrailerOptions(title.id);
+      setTrailerCatalog(cat);
+    } catch (err) {
+      setTrailerModalError(err instanceof Error ? err.message : t("library.titleDetail.trailerErr"));
+    } finally {
+      setTrailerLoading(false);
+    }
+  };
+
+  const applyTrailerChoice = async (keyOrUrl: string | null) => {
+    if (!title) return;
+    setTrailerApplying(keyOrUrl ?? "__reset__");
+    setTrailerModalError(null);
+    try {
+      const saved = await titleApi.setCustomTrailer(title.id, keyOrUrl);
+      setTrailerCatalog((prev) => (prev ? { ...prev, selected_key: saved } : prev));
+      setTrailerRefreshNonce((n) => n + 1);
+      if (saved) {
+        setTrailerMode("trailer");
+        try {
+          localStorage.setItem("avm-title-trailer-mode", "trailer");
+        } catch {
+          // best-effort
+        }
+      }
+      setTrailerModalOpen(false);
+    } catch (err) {
+      setTrailerModalError(err instanceof Error ? err.message : t("library.titleDetail.trailerErr"));
+    } finally {
+      setTrailerApplying(null);
+    }
+  };
+
+  const runYoutubeTrailerSearch = async () => {
+    const q = trailerQuery.trim();
+    if (!q) return;
+    setYtSearching(true);
+    setTrailerModalError(null);
+    try {
+      const results = await titleApi.searchYoutubeTrailers(q);
+      setYtSearchResults(results);
+    } catch (err) {
+      setTrailerModalError(err instanceof Error ? err.message : t("library.titleDetail.trailerErr"));
+    } finally {
+      setYtSearching(false);
+    }
+  };
 
   const runTmdbSearch = useCallback(
     async (query: string) => {
@@ -252,7 +368,7 @@ export function TitleDetailPage() {
     return () => {
       alive = false;
     };
-  }, [titleId, titleName]);
+  }, [titleId, titleName, trailerRefreshNonce]);
 
   const handlePlay = async () => {
     if (!title || title.media_file_id === null) return;
@@ -384,6 +500,12 @@ export function TitleDetailPage() {
         <IconButton label={t("library.titleDetail.fixTmdb")} onClick={openTmdbModal}>
           <Search size={16} />
         </IconButton>
+        <IconButton label={t("library.titleDetail.chooseTmdbPoster")} onClick={() => void openPosterModal()}>
+          <Images size={16} />
+        </IconButton>
+        <IconButton label={t("library.titleDetail.chooseTrailer")} onClick={() => void openTrailerModal()}>
+          <Youtube size={16} />
+        </IconButton>
         {title.banner_is_custom && (
           <IconButton
             label={t("library.titleDetail.resetAutoBackdrop")}
@@ -428,6 +550,8 @@ export function TitleDetailPage() {
             alt=""
             variant="poster"
             isCustom={title.poster_is_custom}
+            onPickTmdb={() => void openPosterModal()}
+            tmdbLabel={t("library.titleDetail.chooseTmdbPoster")}
             onPick={async (sourcePath) => {
               try {
                 await titleApi.setPoster(title.id, sourcePath);
@@ -685,6 +809,332 @@ export function TitleDetailPage() {
                   </Button>
                 </li>
               ))}
+            </ul>
+          )}
+        </div>
+      </Modal>
+
+      {/* Sélecteur d'affiches disponibles sur TMDB */}
+      <Modal
+        portal
+        size="lg"
+        open={posterModalOpen}
+        onClose={() => setPosterModalOpen(false)}
+        title={t("library.titleDetail.posterModalTitle", { name: title.name })}
+      >
+        <div className="avm-picker-body">
+          <div className="avm-picker-toolbar">
+            <div className="avm-picker-chips">
+              {(() => {
+                const list = posterCatalog?.posters ?? [];
+                const langs = Array.from(
+                  new Set(list.map((p) => p.lang ?? "__textless__"))
+                );
+                return (
+                  <>
+                    <button
+                      type="button"
+                      className={`avm-picker-chip${posterLangFilter === "all" ? " is-active" : ""}`}
+                      onClick={() => setPosterLangFilter("all")}
+                    >
+                      {t("library.titleDetail.posterFilterAll", { count: list.length })}
+                    </button>
+                    {langs.map((code) => (
+                      <button
+                        key={code}
+                        type="button"
+                        className={`avm-picker-chip${posterLangFilter === code ? " is-active" : ""}`}
+                        onClick={() => setPosterLangFilter(code)}
+                      >
+                        {code === "__textless__"
+                          ? t("library.titleDetail.posterFilterTextless")
+                          : code.toUpperCase()}
+                      </button>
+                    ))}
+                  </>
+                );
+              })()}
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <Button
+                variant="secondary"
+                onClick={async () => {
+                  const src = await categoryApiPick();
+                  if (!src) return;
+                  await titleApi.setPoster(title.id, src);
+                  setPosterModalOpen(false);
+                  refresh();
+                }}
+              >
+                <ImageUp size={15} />
+                <span>{t("library.titleDetail.posterPickLocal")}</span>
+              </Button>
+              {title.poster_is_custom && (
+                <Button
+                  variant="ghost"
+                  onClick={async () => {
+                    await titleApi.setPoster(title.id, null);
+                    setPosterModalOpen(false);
+                    refresh();
+                  }}
+                >
+                  <RotateCcw size={15} />
+                  <span>{t("library.titleDetail.posterReset")}</span>
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {posterError && (
+            <p style={{ color: "#ff6b6b", fontSize: 13, margin: 0 }}>{posterError}</p>
+          )}
+
+          {posterLoading ? (
+            <p style={{ fontSize: 13, color: "var(--color-text-muted)" }}>
+              {t("library.titleDetail.posterLoading")}
+            </p>
+          ) : posterCatalog && !posterCatalog.has_tmdb_id ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10, alignItems: "flex-start" }}>
+              <p style={{ fontSize: 13, color: "var(--color-text-muted)", margin: 0 }}>
+                {t("library.titleDetail.posterMissingTmdb")}
+              </p>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setPosterModalOpen(false);
+                  openTmdbModal();
+                }}
+              >
+                <Search size={15} />
+                <span>{t("library.titleDetail.fixTmdb")}</span>
+              </Button>
+            </div>
+          ) : posterCatalog && !posterCatalog.has_api_key ? (
+            <p style={{ fontSize: 13, color: "var(--color-text-muted)", margin: 0 }}>
+              {t("library.titleDetail.posterMissingKey")}
+            </p>
+          ) : (
+            (() => {
+              const filtered = (posterCatalog?.posters ?? []).filter((p) =>
+                posterLangFilter === "all"
+                  ? true
+                  : (p.lang ?? "__textless__") === posterLangFilter
+              );
+              if (filtered.length === 0) {
+                return (
+                  <p style={{ fontSize: 13, color: "var(--color-text-muted)", margin: 0 }}>
+                    {t("library.titleDetail.posterEmpty")}
+                  </p>
+                );
+              }
+              return (
+                <div className="avm-poster-grid">
+                  {filtered.map((opt) => (
+                    <button
+                      key={opt.file_path}
+                      type="button"
+                      className="avm-poster-choice"
+                      disabled={posterApplyingPath !== null}
+                      onClick={() => void applyTmdbPoster(opt)}
+                    >
+                      <img
+                        className="avm-poster-choice__img"
+                        src={opt.thumb_url}
+                        alt=""
+                        loading="lazy"
+                      />
+                      <div className="avm-poster-choice__meta">
+                        <span className="avm-poster-choice__lang">
+                          {posterApplyingPath === opt.file_path
+                            ? "…"
+                            : opt.lang
+                              ? opt.lang
+                              : t("library.titleDetail.posterFilterTextless")}
+                        </span>
+                        <span>
+                          {opt.width && opt.height ? `${opt.width}×${opt.height}` : ""}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              );
+            })()
+          )}
+        </div>
+      </Modal>
+
+      {/* Sélecteur de bande-annonce YouTube (TMDB + recherche YouTube + lien direct) */}
+      <Modal
+        portal
+        size="md"
+        open={trailerModalOpen}
+        onClose={() => setTrailerModalOpen(false)}
+        title={t("library.titleDetail.trailerModalTitle", { name: title.name })}
+      >
+        <div className="avm-picker-body">
+          {trailerCatalog?.selected_key && (
+            <div className="avm-picker-toolbar">
+              <span style={{ fontSize: 13, color: "var(--color-accent, #7c5cff)", fontWeight: 600 }}>
+                {t("library.titleDetail.trailerCurrentCustom", { key: trailerCatalog.selected_key })}
+              </span>
+              <Button
+                variant="ghost"
+                disabled={trailerApplying !== null}
+                onClick={() => void applyTrailerChoice(null)}
+              >
+                <RotateCcw size={14} />
+                <span>{t("library.titleDetail.trailerAutoReset")}</span>
+              </Button>
+            </div>
+          )}
+
+          <div className="avm-picker-input-row">
+            <input
+              type="text"
+              className="avm-picker-input"
+              value={trailerQuery}
+              onChange={(e) => setTrailerQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void runYoutubeTrailerSearch();
+              }}
+              placeholder={t("library.titleDetail.trailerSearchPlaceholder")}
+            />
+            {(trailerQuery.includes("youtube.com") ||
+              trailerQuery.includes("youtu.be/") ||
+              /^[A-Za-z0-9_-]{11}$/.test(trailerQuery.trim())) && (
+              <Button
+                variant="primary"
+                disabled={trailerApplying !== null}
+                onClick={() => void applyTrailerChoice(trailerQuery)}
+              >
+                <Check size={15} />
+                <span>{t("library.titleDetail.trailerApplyUrlBtn")}</span>
+              </Button>
+            )}
+            <Button
+              variant="secondary"
+              disabled={ytSearching || !trailerQuery.trim()}
+              onClick={() => void runYoutubeTrailerSearch()}
+            >
+              <Search size={15} />
+              <span>{t("library.titleDetail.trailerSearchBtn")}</span>
+            </Button>
+          </div>
+
+          {trailerModalError && (
+            <p style={{ color: "#ff6b6b", fontSize: 13, margin: 0 }}>{trailerModalError}</p>
+          )}
+
+          {ytSearching && (
+            <p style={{ fontSize: 13, color: "var(--color-text-muted)", margin: 0 }}>
+              {t("library.titleDetail.trailerSearching")}
+            </p>
+          )}
+
+          {ytSearchResults.length > 0 && (
+            <>
+              <h3 className="avm-picker-section-title">
+                {t("library.titleDetail.trailerYtHeading")}
+              </h3>
+              <ul className="avm-trailer-list">
+                {ytSearchResults.map((item) => {
+                  const isActive =
+                    trailerCatalog?.selected_key === item.key ||
+                    (!trailerCatalog?.selected_key && trailerKey === item.key);
+                  return (
+                    <li
+                      key={`yt-${item.key}`}
+                      className={`avm-trailer-item${isActive ? " is-selected" : ""}`}
+                    >
+                      <img
+                        className="avm-trailer-item__thumb"
+                        src={`https://i.ytimg.com/vi/${item.key}/hqdefault.jpg`}
+                        alt=""
+                        loading="lazy"
+                      />
+                      <div className="avm-trailer-item__info">
+                        <div className="avm-trailer-item__name" title={item.title}>
+                          {item.title}
+                        </div>
+                        <div className="avm-trailer-item__sub">
+                          {item.channel && <span>{item.channel}</span>}
+                          {item.duration_seconds !== null && (
+                            <span>· {Math.floor(item.duration_seconds / 60)}:{String(item.duration_seconds % 60).padStart(2, "0")}</span>
+                          )}
+                        </div>
+                      </div>
+                      <Button
+                        variant={isActive ? "primary" : "secondary"}
+                        disabled={trailerApplying !== null}
+                        onClick={() => void applyTrailerChoice(item.key)}
+                      >
+                        {trailerApplying === item.key
+                          ? "…"
+                          : isActive
+                            ? t("library.titleDetail.trailerActiveBtn")
+                            : t("library.titleDetail.trailerPickBtn")}
+                      </Button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
+
+          <h3 className="avm-picker-section-title">
+            {t("library.titleDetail.trailerTmdbHeading")}
+          </h3>
+
+          {trailerLoading ? (
+            <p style={{ fontSize: 13, color: "var(--color-text-muted)", margin: 0 }}>
+              {t("library.titleDetail.trailerLoading")}
+            </p>
+          ) : (trailerCatalog?.tmdb_options.length ?? 0) === 0 ? (
+            <p style={{ fontSize: 13, color: "var(--color-text-muted)", margin: 0 }}>
+              {t("library.titleDetail.trailerEmpty")}
+            </p>
+          ) : (
+            <ul className="avm-trailer-list">
+              {trailerCatalog!.tmdb_options.map((opt) => {
+                const isActive =
+                  trailerCatalog?.selected_key === opt.key ||
+                  (!trailerCatalog?.selected_key && trailerKey === opt.key);
+                return (
+                  <li
+                    key={`tmdb-${opt.key}`}
+                    className={`avm-trailer-item${isActive ? " is-selected" : ""}`}
+                  >
+                    <img
+                      className="avm-trailer-item__thumb"
+                      src={`https://i.ytimg.com/vi/${opt.key}/hqdefault.jpg`}
+                      alt=""
+                      loading="lazy"
+                    />
+                    <div className="avm-trailer-item__info">
+                      <div className="avm-trailer-item__name" title={opt.name}>
+                        {opt.name}
+                      </div>
+                      <div className="avm-trailer-item__sub">
+                        <span>{opt.video_type}</span>
+                        {opt.official && <span>· {t("library.titleDetail.trailerOfficial")}</span>}
+                        {opt.lang && <span>· {opt.lang.toUpperCase()}</span>}
+                      </div>
+                    </div>
+                    <Button
+                      variant={isActive ? "primary" : "secondary"}
+                      disabled={trailerApplying !== null}
+                      onClick={() => void applyTrailerChoice(opt.key)}
+                    >
+                      {trailerApplying === opt.key
+                        ? "…"
+                        : isActive
+                          ? t("library.titleDetail.trailerActiveBtn")
+                          : t("library.titleDetail.trailerPickBtn")}
+                    </Button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>

@@ -181,23 +181,35 @@ fn get_json(url: &str) -> Option<serde_json::Value> {
     }
 }
 
-fn download_image(url: &str, dest: &std::path::Path) -> Option<()> {
-    if dest.exists() {
-        return Some(());
-    }
-    // 0.5.4 : même agent IPv4 (image.tmdb.org a aussi des AAAA cassées).
+pub fn download_image_overwrite(url: &str, dest: &std::path::Path) -> Result<(), String> {
     let resp = http_agent()
         .get(url)
         .set("User-Agent", "AetherVaultMedia/0.5 (+tmdb)")
         .timeout(Duration::from_secs(15))
         .call()
-        .ok()?;
-    let mut bytes = Vec::new();
-    resp.into_reader().read_to_end(&mut bytes).ok()?;
-    if let Some(parent) = dest.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        .map_err(|e| format!("Téléchargement image TMDB impossible : {e}"))?;
+    if resp.status() != 200 {
+        return Err(format!("Statut HTTP {} lors du téléchargement de l'image.", resp.status()));
     }
-    std::fs::write(dest, bytes).ok()
+    let mut bytes = Vec::new();
+    resp.into_reader()
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("Lecture de l'image impossible : {e}"))?;
+    if bytes.is_empty() {
+        return Err("L'image renvoyée par TMDB est vide.".to_string());
+    }
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Création du dossier d'images impossible : {e}"))?;
+    }
+    std::fs::write(dest, bytes).map_err(|e| format!("Écriture de l'image impossible : {e}"))
+}
+
+fn download_image(url: &str, dest: &std::path::Path) -> Option<()> {
+    if dest.exists() {
+        return Some(());
+    }
+    download_image_overwrite(url, dest).ok()
 }
 
 pub struct TmdbClient {
@@ -724,6 +736,163 @@ impl TmdbClient {
         }
         Vec::new()
     }
+
+    /// Liste les affiches disponibles sur TMDB pour ce média (`/images`),
+    /// triées par langue du profil, puis sans texte (`null`), puis `en`.
+    pub fn fetch_poster_options(&self, kind: &str, tmdb_id: i64) -> Vec<TmdbPosterOption> {
+        let path = if kind == "movie" {
+            format!("/movie/{tmdb_id}/images")
+        } else {
+            format!("/tv/{tmdb_id}/images")
+        };
+        let profile_short = self.lang.split('-').next().unwrap_or("fr");
+        let mut langs = vec![profile_short, "fr", "en", "null"];
+        langs.dedup();
+        let include = langs.join(",");
+        let url = format!(
+            "{API_BASE}{path}?api_key={}&include_image_language={include}",
+            self.api_key
+        );
+        let Some(v) = get_json(&url) else {
+            return Vec::new();
+        };
+        let Some(posters) = v.get("posters").and_then(|p| p.as_array()) else {
+            return Vec::new();
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut items: Vec<(u8, f64, TmdbPosterOption)> = Vec::new();
+        for p in posters {
+            let Some(file_path) = p.get("file_path").and_then(|s| s.as_str()) else {
+                continue;
+            };
+            if !file_path.starts_with('/') || !seen.insert(file_path.to_string()) {
+                continue;
+            }
+            let lang = p
+                .get("iso_639_1")
+                .and_then(|s| s.as_str())
+                .map(|s| s.to_string());
+            let lang_rank = match lang.as_deref() {
+                Some(l) if l.eq_ignore_ascii_case(profile_short) => 0,
+                None => 1,
+                Some("en") => 2,
+                _ => 3,
+            };
+            let vote_average = p.get("vote_average").and_then(|n| n.as_f64());
+            let vote_count = p.get("vote_count").and_then(|n| n.as_f64()).unwrap_or(0.0);
+            let score = vote_average.unwrap_or(0.0) * 100.0 + vote_count.min(100.0);
+            items.push((
+                lang_rank,
+                score,
+                TmdbPosterOption {
+                    file_path: file_path.to_string(),
+                    thumb_url: format!("{IMG_BASE}/w342{file_path}"),
+                    full_url: format!("{IMG_BASE}/w780{file_path}"),
+                    lang,
+                    width: p.get("width").and_then(|n| n.as_i64()),
+                    height: p.get("height").and_then(|n| n.as_i64()),
+                    vote_average,
+                },
+            ));
+        }
+        items.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| b.1.total_cmp(&a.1))
+        });
+        items.into_iter().take(36).map(|(_, _, opt)| opt).collect()
+    }
+
+    /// Liste toutes les vidéos YouTube TMDB (langue du profil + en-US) pour
+    /// permettre à l'utilisateur de choisir sa bande-annonce préférée.
+    pub fn fetch_trailer_options(&self, kind: &str, tmdb_id: i64) -> Vec<TmdbTrailerOption> {
+        let path = if kind == "movie" {
+            format!("/movie/{tmdb_id}/videos")
+        } else {
+            format!("/tv/{tmdb_id}/videos")
+        };
+        let mut req_langs = vec![self.lang.as_str()];
+        if self.lang != "en-US" {
+            req_langs.push("en-US");
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut ranked: Vec<(u8, usize, TmdbTrailerOption)> = Vec::new();
+        for (lang_idx, lang) in req_langs.iter().enumerate() {
+            let Some(v) = get_json(&self.url(&path, "", lang)) else {
+                continue;
+            };
+            let Some(results) = v.get("results").and_then(|r| r.as_array()) else {
+                continue;
+            };
+            for r in results {
+                if r.get("site").and_then(|s| s.as_str()) != Some("YouTube") {
+                    continue;
+                }
+                let Some(key) = r.get("key").and_then(|k| k.as_str()) else {
+                    continue;
+                };
+                if !seen.insert(key.to_string()) {
+                    continue;
+                }
+                let video_type = r
+                    .get("type")
+                    .and_then(|t| t.as_str())
+                    .unwrap_or("Video")
+                    .to_string();
+                let official = r.get("official").and_then(|o| o.as_bool()).unwrap_or(false);
+                let name = r
+                    .get("name")
+                    .and_then(|n| n.as_str())
+                    .unwrap_or(&video_type)
+                    .to_string();
+                let vid_lang = r
+                    .get("iso_639_1")
+                    .and_then(|l| l.as_str())
+                    .map(|l| l.to_string());
+                let type_rank = match (video_type.as_str(), official) {
+                    ("Trailer", true) => 0,
+                    ("Trailer", false) => 1,
+                    ("Teaser", true) => 2,
+                    ("Teaser", false) => 3,
+                    _ => 4,
+                };
+                ranked.push((
+                    type_rank,
+                    lang_idx,
+                    TmdbTrailerOption {
+                        key: key.to_string(),
+                        name,
+                        video_type,
+                        official,
+                        lang: vid_lang,
+                    },
+                ));
+            }
+        }
+        ranked.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        ranked.into_iter().map(|(_, _, opt)| opt).collect()
+    }
+}
+
+/// Option d'affiche TMDB sélectionnable manuellement sur une fiche Titre.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TmdbPosterOption {
+    pub file_path: String,
+    pub thumb_url: String,
+    pub full_url: String,
+    pub lang: Option<String>,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub vote_average: Option<f64>,
+}
+
+/// Option de bande-annonce YouTube renvoyée par TMDB pour sélection manuelle.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TmdbTrailerOption {
+    pub key: String,
+    pub name: String,
+    pub video_type: String,
+    pub official: bool,
+    pub lang: Option<String>,
 }
 
 /// 0.6.0 : personne TMDB (fiche + photo téléchargée en local).

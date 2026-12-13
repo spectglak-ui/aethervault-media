@@ -191,6 +191,10 @@ pub fn run() {
                 if let (Ok(engine), Ok(conn)) = (state.playback_engine.handle(), state.get_conn()) {
                     let spatial = commands::settings::read_audio_spatialization_level(&conn);
                     let cinema = commands::settings::read_audio_cinema_level(&conn);
+                    let eq = commands::settings::read_audio_equalizer_config(&conn);
+                    if let Err(err) = engine.set_equalizer(eq) {
+                        log::warn!("Égaliseur audio : réglage initial non appliqué : {err}");
+                    }
                     if let Err(err) = engine.set_audio_effects(spatial, cinema) {
                         log::warn!("Effets audio : niveaux initiaux non appliqués : {err}");
                     }
@@ -237,6 +241,11 @@ pub fn run() {
             commands::settings::get_title_trailer,
             commands::settings::get_typography_settings,
             commands::settings::save_typography_settings,
+            commands::settings::get_audio_equalizer_state,
+            commands::settings::apply_audio_equalizer,
+            commands::settings::select_audio_equalizer_profile,
+            commands::settings::save_audio_equalizer_profile,
+            commands::settings::delete_audio_equalizer_profile,
             commands::segments::get_episode_segments,
             commands::segments::set_episode_segment,
             commands::segments::delete_episode_segment,
@@ -405,6 +414,10 @@ pub fn run() {
             commands::title::list_person_titles,
             commands::title::search_tmdb_matches,
             commands::title::rematch_title_tmdb,
+            commands::title::list_title_tmdb_posters,
+            commands::title::set_title_tmdb_poster,
+            commands::title::list_title_trailer_options,
+            commands::title::set_title_trailer,
             commands::playback::get_playback_progress,
             commands::playback::save_playback_progress,
             commands::playback::list_continue_watching,
@@ -470,6 +483,7 @@ pub fn run() {
             services::friends_net::friends_set_request_status,
             // Playback Engine Bridge (Étape 3b) + AetherFy 0.5.0
             services::playback_engine::player_find_trailer,
+            services::playback_engine::player_search_trailers,
             services::playback_engine::player_pull_frame,
             services::playback_engine::player_load_url,
             // 0.5.4 : mode musique audio-seul (anti-grésillement).

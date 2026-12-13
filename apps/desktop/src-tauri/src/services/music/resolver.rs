@@ -19,7 +19,7 @@ use super::text::{coverage, normalize, strip_decorations, token_set, tokens};
 pub const MIN_ACCEPT: f64 = 0.35;
 pub const MIN_CACHE: f64 = 0.60;
 /// Au-delà, inutile de lancer une seconde recherche.
-const GOOD_ENOUGH: f64 = 0.80;
+pub const GOOD_ENOUGH: f64 = 0.80;
 
 #[derive(Debug, Clone)]
 pub struct ResolveRequest {
@@ -181,43 +181,103 @@ pub fn set_manual_match(conn: &Connection, key: &str, video_id: &str) -> Result<
 
 // ---- Résolution --------------------------------------------------------------------
 
-/// `search` interroge YouTube (« artiste titre ») et renvoie des candidats.
-pub fn resolve(
+/// Construit les deux requêtes utilisées par le moteur de résolution.
+/// La seconde est plus ciblée et n'est exécutée que si la première est insuffisante.
+pub fn search_queries(req: &ResolveRequest) -> (String, String) {
+    let clean_title = strip_decorations(&req.title);
+    (
+        format!("{} {}", req.artist, clean_title),
+        format!("{} {} audio", req.artist, clean_title),
+    )
+}
+
+/// Retourne le meilleur score parmi plusieurs lots de candidats.
+/// Utilisé par les fournisseurs asynchrones pour savoir si une seconde recherche
+/// ou le fournisseur de secours est nécessaire.
+pub fn best_confidence(req: &ResolveRequest, candidate_sets: &[Vec<Candidate>]) -> f64 {
+    candidate_sets
+        .iter()
+        .flat_map(|set| set.iter())
+        .filter(|candidate| !candidate.video_id.is_empty())
+        .map(|candidate| score_candidate(req, candidate))
+        .fold(0.0_f64, f64::max)
+}
+
+/// Lit une résolution mémorisée sans déclencher de recherche réseau.
+pub fn cached_resolution(
     conn: &Connection,
     req: &ResolveRequest,
-    search: &dyn Fn(&str) -> Result<Vec<Candidate>, String>,
+) -> Result<Option<Resolution>, String> {
+    ensure_table(conn).map_err(|e| e.to_string())?;
+    let key = track_key(req.mbid.as_deref(), &req.artist, &req.title);
+    let Some((video_id, confidence, verified)) =
+        cached(conn, &key).map_err(|e| e.to_string())?
+    else {
+        return Ok(None);
+    };
+
+    Ok(Some(Resolution {
+        track_key: key,
+        video_id,
+        confidence,
+        cached: true,
+        verified,
+        alternatives: Vec::new(),
+    }))
+}
+
+/// Résout un titre à partir de lots de candidats déjà récupérés.
+///
+/// Les lots sont examinés dans l'ordre : le second fournisseur/recherche n'est
+/// utile que si le meilleur candidat du lot précédent n'a pas atteint
+/// `GOOD_ENOUGH`. Cette fonction est adaptée aux fournisseurs asynchrones :
+/// le réseau est interrogé en amont et SQLite reste synchrone et court.
+pub fn resolve_with_candidate_sets(
+    conn: &Connection,
+    req: &ResolveRequest,
+    candidate_sets: &[Vec<Candidate>],
+    last_error: Option<String>,
 ) -> Result<Resolution, String> {
     ensure_table(conn).map_err(|e| e.to_string())?;
     let key = track_key(req.mbid.as_deref(), &req.artist, &req.title);
-    if let Some((video_id, confidence, verified)) = cached(conn, &key).map_err(|e| e.to_string())? {
-        return Ok(Resolution { track_key: key, video_id, confidence, cached: true, verified, alternatives: Vec::new() });
+
+    // Une autre requête concurrente a pu remplir le cache pendant l'appel réseau.
+    if let Some((video_id, confidence, verified)) =
+        cached(conn, &key).map_err(|e| e.to_string())?
+    {
+        return Ok(Resolution {
+            track_key: key,
+            video_id,
+            confidence,
+            cached: true,
+            verified,
+            alternatives: Vec::new(),
+        });
     }
 
-    let clean_title = strip_decorations(&req.title);
-    let queries = [format!("{} {}", req.artist, clean_title), format!("{} {} audio", req.artist, clean_title)];
     let mut ranked: Vec<(Candidate, f64)> = Vec::new();
-    let mut last_error = None;
-    for (i, query) in queries.iter().enumerate() {
-        match search(query) {
-            Ok(found) => {
-                for (candidate, score) in rank(req, found) {
-                    match ranked.iter_mut().find(|(c, _)| c.video_id == candidate.video_id) {
-                        Some(existing) if existing.1 >= score => {}
-                        Some(existing) => *existing = (candidate, score),
-                        None => ranked.push((candidate, score)),
-                    }
-                }
-                ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.video_id.cmp(&b.0.video_id)));
+    for candidates in candidate_sets {
+        for (candidate, score) in rank(req, candidates.clone()) {
+            match ranked.iter_mut().find(|(existing, _)| existing.video_id == candidate.video_id) {
+                Some(existing) if existing.1 >= score => {}
+                Some(existing) => *existing = (candidate, score),
+                None => ranked.push((candidate, score)),
             }
-            Err(e) => last_error = Some(e),
         }
-        if ranked.first().is_some_and(|(_, s)| *s >= GOOD_ENOUGH) || i == queries.len() - 1 {
+        ranked.sort_by(|a, b| {
+            b.1.total_cmp(&a.1)
+                .then_with(|| a.0.video_id.cmp(&b.0.video_id))
+        });
+
+        if ranked.first().is_some_and(|(_, score)| *score >= GOOD_ENOUGH) {
             break;
         }
     }
 
     let Some((best, confidence)) = ranked.first().cloned() else {
-        return Err(last_error.unwrap_or_else(|| "Aucune version trouvée pour ce titre.".to_string()));
+        return Err(last_error.unwrap_or_else(|| {
+            "Aucune version trouvée pour ce titre.".to_string()
+        }));
     };
     if confidence < MIN_ACCEPT {
         return Err("Aucune version fiable trouvée pour ce titre.".to_string());
@@ -225,20 +285,60 @@ pub fn resolve(
     if confidence >= MIN_CACHE {
         store(conn, &key, &best.video_id, confidence, false).map_err(|e| e.to_string())?;
     }
+
     let alternatives = ranked
         .iter()
         .skip(1)
-        .filter(|(_, s)| *s >= 0.2)
+        .filter(|(_, score)| *score >= 0.2)
         .take(4)
-        .map(|(c, s)| Alternative {
-            video_id: c.video_id.clone(),
-            title: c.title.clone(),
-            channel: c.channel.clone(),
-            duration_s: c.duration_s,
-            score: *s,
+        .map(|(candidate, score)| Alternative {
+            video_id: candidate.video_id.clone(),
+            title: candidate.title.clone(),
+            channel: candidate.channel.clone(),
+            duration_s: candidate.duration_s,
+            score: *score,
         })
         .collect();
-    Ok(Resolution { track_key: key, video_id: best.video_id, confidence, cached: false, verified: false, alternatives })
+
+    Ok(Resolution {
+        track_key: key,
+        video_id: best.video_id,
+        confidence,
+        cached: false,
+        verified: false,
+        alternatives,
+    })
+}
+
+/// `search` interroge un fournisseur (« artiste titre ») et renvoie des candidats.
+/// Utilisé par les tests unitaires synchrones (l'exécution en production passe
+/// par `resolve_with_candidate_sets` de façon asynchrone).
+#[cfg(test)]
+pub fn resolve(
+    conn: &Connection,
+    req: &ResolveRequest,
+    search: &dyn Fn(&str) -> Result<Vec<Candidate>, String>,
+) -> Result<Resolution, String> {
+    if let Some(hit) = cached_resolution(conn, req)? {
+        return Ok(hit);
+    }
+
+    let (first_query, second_query) = search_queries(req);
+    let queries = [first_query, second_query];
+    let mut candidate_sets = Vec::new();
+    let mut last_error = None;
+
+    for (index, query) in queries.iter().enumerate() {
+        match search(query) {
+            Ok(found) => candidate_sets.push(found),
+            Err(error) => last_error = Some(error),
+        }
+        if best_confidence(req, &candidate_sets) >= GOOD_ENOUGH || index == queries.len() - 1 {
+            break;
+        }
+    }
+
+    resolve_with_candidate_sets(conn, req, &candidate_sets, last_error)
 }
 
 #[cfg(test)]

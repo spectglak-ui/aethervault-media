@@ -65,6 +65,12 @@ export const settingsFullEn = {
     description:
       "When a video file appears in a library folder, the app waits for copying to finish, then runs a full scan: title matching, poster and info, episode thumbnails. At startup, a catch-up scan covers files added while the app was closed. On a network drive, new files are not always reported: the \"Scan\" button remains available.",
   },
+  scanBooster: {
+    title: "Libraries — discovery booster",
+    label: "Show a foil ticket booster when a scan finds new titles",
+    description:
+      "At the end of a scan that detects new movies, series, anime, or documentaries, shows an AetherVault Media foil booster pack you can tear open to reveal their posters as cinema tickets.",
+  },
   prefetch: {
     title: "Playback — prefetching",
     videoLabel: "Prefetch next video (Movies, Series, AetherFy Video)",
@@ -121,6 +127,40 @@ export const settingsFullEn = {
     description:
       "Applies to all playback (files, AetherFy, TV); immediate effect on current media. Comparison alternates every {secs}s between bypass and your settings; a slight volume step on switch is normal. Cinema ambiance simulates a theater (bass, voices, reverb): tune by ear, \"Light\" is the safest starting point.",
     saveErr: "Unable to save this setting.",
+  },
+  equalizer: {
+    title: "10-band audio equalizer & effects",
+    profileLabel: "Equalizer profile",
+    unsavedLabel: "Custom tuning (unsaved)",
+    builtinGroup: "Built-in presets",
+    customGroup: "My saved profiles",
+    presetOff: "Disabled (flat)",
+    presetGeneral: "General",
+    presetMusic: "Music",
+    presetCinema: "Cinema",
+    presetVoice: "Voice & Dialogue",
+    presetBass: "Bass & Impact",
+    statusOn: "On",
+    statusOff: "Off",
+    resetFlat: "Reset flat",
+    updateProfile: "Update",
+    deleteProfile: "Delete",
+    clarity: "Clarity",
+    ambience: "Ambience",
+    surround: "Surround sound",
+    dynamicBoost: "Dynamic boost",
+    bassBoost: "Bass boost",
+    savePlaceholder: "New custom profile name…",
+    saveNewBtn: "Save profile",
+    savedMsg: "Profile \"{name}\" saved.",
+    updatedMsg: "Profile \"{name}\" updated.",
+    deletedMsg: "Custom profile deleted.",
+    description:
+      "Tune all 10 frequency bands (62 Hz to 13 kHz) and 5 audio effects in real time. Save custom profiles to switch quickly from the equalizer shortcut button inside any player.",
+    quickBtn: "Audio equalizer profile",
+    quickHeading: "Audio equalizer",
+    customTag: "Custom",
+    openSettingsBtn: "Configure equalizer…",
   },
   experimental: {
     title: "Experimental player",

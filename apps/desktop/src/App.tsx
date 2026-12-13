@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { RouterProvider } from "react-router-dom";
+import { invoke } from "@tauri-apps/api/core";
 import { MotionConfig } from "framer-motion";
 import { ThemeProvider } from "@aethervault/ui-kit";
 import { PlayerProvider } from "./player/PlayerContext";
@@ -34,6 +35,16 @@ function App() {
   // course pour de bon, à chaque démarrage.
   useEffect(() => {
     applyPersistedTheme();
+    invoke<{ display: string; ui: string; body: string; mono: string }>("get_typography_settings")
+      .then((typo) => {
+        const root = document.documentElement;
+        root.style.setProperty("--font-display", `"${typo.display}", system-ui, sans-serif`);
+        root.style.setProperty("--font-ui", `"${typo.ui}", system-ui, sans-serif`);
+        root.style.setProperty("--font-body", `"${typo.body}", system-ui, sans-serif`);
+        root.style.setProperty("--font-sans", `"${typo.body}", system-ui, sans-serif`);
+        root.style.setProperty("--font-mono", `"${typo.mono}", ui-monospace, monospace`);
+      })
+      .catch(() => {});
   }, []);
 
   return (

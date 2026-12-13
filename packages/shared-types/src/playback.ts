@@ -37,6 +37,13 @@ export interface PlayableMedia {
   youtubeId?: string;
   /** 0.4.0 (AetherFy) : URL de vignette personnalisée (priorité sur youtubeId). */
   thumbnail?: string;
+  /** Catalogue AetherFy Musique : métadonnées permettant de résoudre l'URL YouTube à la volée. */
+  resolveTrack?: {
+    id: string;
+    artist: string;
+    title: string;
+    duration_ms: number | null;
+  };
 }
 
 /**
@@ -49,6 +56,7 @@ export interface PlayerStateEvent {
   position_seconds?: number | null;
   duration_seconds?: number | null;
   playing?: boolean | null;
+  buffering?: boolean | null;
   ended: boolean;
   error?: string | null;
 }

@@ -1,0 +1,589 @@
+/* Booster foil & tickets de cinéma AetherVault Media (révélation fin de scan). */
+
+.avm-booster-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1150;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 28px;
+  background:
+    radial-gradient(ellipse 68% 58% at 50% 42%, rgba(var(--booster-accent, 124, 92, 255), 0.22) 0%, transparent 66%),
+    radial-gradient(ellipse 52% 48% at 24% 78%, rgba(var(--booster-secondary, 236, 72, 153), 0.14) 0%, transparent 64%),
+    rgba(7, 7, 13, 0.84);
+  backdrop-filter: blur(20px) saturate(1.2);
+  -webkit-backdrop-filter: blur(20px) saturate(1.2);
+  overflow-y: auto;
+}
+
+.avm-booster-topbar {
+  width: min(980px, 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.avm-booster-heading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.avm-booster-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgb(var(--booster-accent, 124, 92, 255));
+}
+
+.avm-booster-title {
+  margin: 0;
+  font-size: clamp(20px, 2.2vw, 26px);
+  font-weight: 800;
+  color: #f6f6fb;
+  letter-spacing: -0.02em;
+}
+
+.avm-booster-sub {
+  margin: 0;
+  font-size: 13px;
+  color: rgba(235, 236, 245, 0.68);
+}
+
+/* ── État scellé : pochette booster foil 3D ───────────────────────────── */
+.avm-booster-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  padding: 12px 0 6px;
+}
+
+.avm-booster-pack-wrap {
+  perspective: 1100px;
+}
+
+.avm-booster-pack {
+  --mx: 50%;
+  --my: 50%;
+  --rx: 0deg;
+  --ry: 0deg;
+  position: relative;
+  width: 266px;
+  height: 392px;
+  border: none;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  transform-style: preserve-3d;
+  transform: rotateX(var(--rx)) rotateY(var(--ry));
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  outline: none;
+}
+
+.avm-booster-pack:focus-visible {
+  filter: drop-shadow(0 0 18px rgba(var(--booster-accent, 124, 92, 255), 0.7));
+}
+
+/* Corps métallisé du sachet foil (plis + crans haut/bas) */
+.avm-booster-body {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background:
+    radial-gradient(circle at var(--mx) var(--my), rgba(255, 255, 255, 0.24) 0%, transparent 48%),
+    repeating-linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.045) 0px,
+      rgba(255, 255, 255, 0.0) 14px,
+      rgba(0, 0, 0, 0.22) 28px,
+      rgba(255, 255, 255, 0.03) 42px
+    ),
+    linear-gradient(
+      138deg,
+      #141522 0%,
+      rgba(var(--booster-accent, 124, 92, 255), 0.38) 38%,
+      #1c1a2e 56%,
+      rgba(var(--booster-secondary, 236, 72, 153), 0.34) 84%,
+      #0e0f1a 100%
+    );
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    0 28px 65px rgba(0, 0, 0, 0.68),
+    0 0 46px rgba(var(--booster-accent, 124, 92, 255), 0.26),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+/* Reflet prisme holographique */
+.avm-booster-foil {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      115deg,
+      transparent 16%,
+      rgba(34, 211, 238, 0.24) 34%,
+      rgba(255, 255, 255, 0.34) 48%,
+      rgba(236, 72, 153, 0.24) 62%,
+      rgba(245, 158, 11, 0.16) 76%,
+      transparent 88%
+    );
+  background-size: 200% 200%;
+  background-position: var(--mx) var(--my);
+  mix-blend-mode: screen;
+  opacity: 0.72;
+  transition: opacity 200ms ease;
+}
+
+.avm-booster-pack:hover .avm-booster-foil {
+  opacity: 1;
+}
+
+/* Bords crantés façon sachet collector */
+.avm-booster-crimp {
+  position: relative;
+  height: 30px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    repeating-linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.2) 0px,
+      rgba(255, 255, 255, 0.2) 2px,
+      rgba(0, 0, 0, 0.38) 2px,
+      rgba(0, 0, 0, 0.38) 4px
+    ),
+    linear-gradient(90deg, #1b1d2b, #2c2f44, #1b1d2b);
+  z-index: 2;
+}
+
+.avm-booster-crimp--top {
+  border-bottom: 1.5px dashed rgba(255, 255, 255, 0.42);
+  transform-origin: left center;
+  transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1), opacity 320ms ease;
+}
+
+.avm-booster-crimp--bottom {
+  border-top: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.avm-booster-tear-hint {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(10, 11, 18, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #fff;
+  text-transform: uppercase;
+}
+
+.avm-booster-pack.is-tearing .avm-booster-crimp--top {
+  transform: translate3d(26px, -42px, 0) rotate(14deg);
+  opacity: 0;
+}
+
+.avm-booster-pack.is-tearing .avm-booster-body {
+  filter: brightness(1.32);
+  transform: scale(1.04);
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), filter 320ms ease;
+}
+
+/* Cœur graphique AetherVault Media */
+.avm-booster-center {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 18px 20px;
+  text-align: center;
+  gap: 12px;
+}
+
+.avm-booster-emblem {
+  width: 68px;
+  height: 68px;
+  border-radius: 18px;
+  padding: 10px;
+  background: rgba(11, 12, 20, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    0 12px 28px rgba(0, 0, 0, 0.48),
+    inset 0 0 18px rgba(var(--booster-accent, 124, 92, 255), 0.35);
+  display: grid;
+  place-items: center;
+}
+
+.avm-booster-emblem img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.avm-booster-brand {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.6);
+}
+
+.avm-booster-edition {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(var(--booster-accent, 124, 92, 255), 0.28);
+  border: 1px solid rgba(var(--booster-accent, 124, 92, 255), 0.65);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #fff;
+  text-transform: uppercase;
+}
+
+.avm-booster-count {
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  color: #fff;
+  text-shadow: 0 4px 18px rgba(0, 0, 0, 0.55);
+}
+
+.avm-booster-lib-tag {
+  font-size: 11px;
+  color: rgba(240, 240, 250, 0.78);
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.avm-booster-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 44px;
+  padding: 0 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(var(--booster-accent, 124, 92, 255), 0.72);
+  background: linear-gradient(
+    135deg,
+    rgb(var(--booster-accent, 124, 92, 255)),
+    rgb(var(--booster-secondary, 236, 72, 153))
+  );
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 12px 32px rgba(var(--booster-accent, 124, 92, 255), 0.38);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), filter 180ms ease;
+}
+
+.avm-booster-cta:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.08);
+}
+
+/* ── État ouvert : tickets de cinéma & cartes collector ──────────────── */
+.avm-booster-spread {
+  width: min(1020px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+}
+
+.avm-ticket-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(195px, 224px));
+  justify-content: center;
+  gap: 18px;
+}
+
+.avm-ticket-card {
+  --mx: 50%;
+  --my: 50%;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #131420;
+  color: #f4f4f8;
+  text-align: left;
+  padding: 0;
+  overflow: hidden;
+  cursor: pointer;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.48);
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease,
+    box-shadow 240ms ease;
+}
+
+.avm-ticket-card:hover {
+  transform: translateY(-6px) scale(1.02);
+}
+
+.avm-ticket-card--prism {
+  border-color: rgba(250, 204, 21, 0.58);
+  box-shadow:
+    0 18px 44px rgba(0, 0, 0, 0.54),
+    0 0 28px rgba(250, 204, 21, 0.22);
+}
+
+.avm-ticket-card--holo {
+  border-color: rgba(var(--booster-accent, 124, 92, 255), 0.62);
+  box-shadow:
+    0 18px 44px rgba(0, 0, 0, 0.52),
+    0 0 26px rgba(var(--booster-accent, 124, 92, 255), 0.24);
+}
+
+.avm-ticket-card--hidden {
+  background:
+    linear-gradient(
+      145deg,
+      rgba(var(--booster-accent, 124, 92, 255), 0.28),
+      #141522 52%,
+      rgba(var(--booster-secondary, 236, 72, 153), 0.22)
+    );
+}
+
+.avm-ticket-poster {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  width: 100%;
+  background: #0d0e16;
+  overflow: hidden;
+}
+
+.avm-ticket-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.avm-ticket-poster-fallback {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 13px;
+  font-weight: 700;
+  background: radial-gradient(circle at 30% 25%, rgba(var(--booster-accent, 124, 92, 255), 0.3), #0e0f18);
+}
+
+.avm-ticket-holo {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at var(--mx) var(--my), rgba(255, 255, 255, 0.28) 0%, transparent 52%),
+    linear-gradient(
+      125deg,
+      transparent 20%,
+      rgba(34, 211, 238, 0.2) 40%,
+      rgba(250, 204, 21, 0.2) 52%,
+      rgba(236, 72, 153, 0.2) 66%,
+      transparent 82%
+    );
+  mix-blend-mode: screen;
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+
+.avm-ticket-card:hover .avm-ticket-holo,
+.avm-ticket-card--prism .avm-ticket-holo {
+  opacity: 0.85;
+}
+
+.avm-ticket-rarity {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  backdrop-filter: blur(8px);
+  background: rgba(10, 11, 18, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+
+.avm-ticket-card--prism .avm-ticket-rarity {
+  border-color: rgba(250, 204, 21, 0.7);
+  color: #fde047;
+}
+
+/* Talon perforé type ticket de cinéma */
+.avm-ticket-stub {
+  position: relative;
+  padding: 12px 14px 13px;
+  border-top: 1.5px dashed rgba(255, 255, 255, 0.2);
+  background: rgba(16, 17, 28, 0.94);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+/* Encoches latérales du ticket */
+.avm-ticket-stub::before,
+.avm-ticket-stub::after {
+  content: "";
+  position: absolute;
+  top: -8px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: rgba(8, 9, 16, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.avm-ticket-stub::before {
+  left: -8px;
+}
+
+.avm-ticket-stub::after {
+  right: -8px;
+}
+
+.avm-ticket-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: #f7f7fc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.avm-ticket-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: rgba(225, 226, 240, 0.72);
+}
+
+.avm-ticket-admit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 2px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: rgba(var(--booster-accent, 124, 92, 255), 0.95);
+  text-transform: uppercase;
+}
+
+.avm-ticket-backface {
+  aspect-ratio: 2 / 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 18px;
+  text-align: center;
+}
+
+.avm-ticket-backface img {
+  width: 44px;
+  height: 44px;
+  opacity: 0.92;
+}
+
+.avm-ticket-backface span {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.avm-booster-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.avm-booster-btn-sec {
+  height: 38px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.07);
+  color: #f4f4f8;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  transition: background-color 180ms ease;
+}
+
+.avm-booster-btn-sec:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.avm-booster-more-pill {
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 12px;
+  color: rgba(235, 236, 245, 0.8);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .avm-booster-pack {
+    transform: none !important;
+    transition: none !important;
+  }
+  .avm-booster-crimp--top,
+  .avm-ticket-card {
+    transition: none !important;
+  }
+}
+
+[data-diffuser="1"] .avm-booster-backdrop {
+  display: none !important;
+}

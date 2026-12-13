@@ -18,11 +18,13 @@ import {
   VolumeX,
 } from "lucide-react";
 import { usePlayerCore, usePlayerProgress } from "./PlayerContext";
+import { PlayerErrorBanner } from "./PlayerErrorBanner";
 import { formatDuration } from "../pages/VaultTubeVideoGrid";
 import { useI18n } from "../i18n";
 import { useActiveProfile } from "../profile/ActiveProfileContext";
 import { useCoverTint } from "../features/aetherfy/coverTint";
 import { MusicLyricsView } from "../features/aetherfy/MusicLyricsView";
+import { EqualizerQuickMenu } from "../features/playerSettings/EqualizerQuickMenu";
 import {
   isTrackLiked,
   listMusicLikes,
@@ -207,6 +209,7 @@ export function AudioPlayerOverlay() {
         color: "var(--color-text, #f4f4f6)",
       }}
     >
+      <PlayerErrorBanner />
       {/* ── En-tête minimaliste ──────────────────────────────────── */}
       <div
         style={{
@@ -687,6 +690,7 @@ export function AudioPlayerOverlay() {
           </div>
 
           <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 10 }}>
+            <EqualizerQuickMenu variant="audio" onOpenSettings={closeAudioView} />
             <button
               type="button"
               onClick={toggleMuted}

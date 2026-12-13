@@ -83,23 +83,31 @@
    plus spécifiques et écraseraient cette police. Utilisation prévue :
    toujours sur un <span> dédié entourant le seul mot "AetherFy", jamais
    directement sur un <button>/<nav>/<h1> englobant. */
-#root .avm-brand-aetherfy {
+#root .avm-brand-aetherfy,
+.avm-modal-backdrop--portal .avm-brand-aetherfy {
   font-family: "Major Mono Display", "Space Grotesk", system-ui, sans-serif;
   font-weight: 400;
   letter-spacing: 0.04em;
 }
 
-/* --- Variables globales + fallbacks système --- */
-:root {
+/* --- Variables globales + fallbacks système ---
+   `html:root` (0,1,1) prend le pas sur `:root` (0,1,0) de tokens.css pour que
+   `--font-sans` pointe bien vers Space Grotesk (jamais Segoe UI), tout en
+   laissant le style inline de Typographie dans Paramètres prioritaire. */
+html:root {
   --font-display: "Panchang", "Space Grotesk", system-ui, sans-serif;
   --font-ui: "Panchang", "Space Grotesk", system-ui, sans-serif;
   --font-body: "Space Grotesk", system-ui, sans-serif;
+  --font-sans: var(--font-body);
+  --font-mono: "Space Grotesk", ui-monospace, monospace;
 }
 
-/* --- Forçage global de la cascade --- */
+/* --- Forçage global de la cascade (#root ET modales portail sur document.body) --- */
 /* 1. Base : tout → Space Grotesk (corps) */
 #root,
-#root *:not(code):not(pre):not(kbd):not(samp) {
+#root *:not(code):not(pre):not(kbd):not(samp),
+.avm-modal-backdrop--portal,
+.avm-modal-backdrop--portal *:not(code):not(pre):not(kbd):not(samp) {
   font-family: var(--font-body);
 }
 
@@ -112,7 +120,20 @@
 #root nav,
 #root nav a,
 #root aside a,
-#root label {
+#root label,
+#root .avm-button,
+#root .avm-button > span,
+#root .avm-booster-cta,
+#root .avm-booster-cta > span,
+#root .avm-booster-btn-sec,
+.avm-modal-backdrop--portal button,
+.avm-modal-backdrop--portal [role="button"],
+.avm-modal-backdrop--portal .badge,
+.avm-modal-backdrop--portal .tab,
+.avm-modal-backdrop--portal [role="tab"],
+.avm-modal-backdrop--portal label,
+.avm-modal-backdrop--portal .avm-button,
+.avm-modal-backdrop--portal .avm-button > span {
   font-family: var(--font-ui);
   font-weight: 700;
 }
@@ -127,7 +148,13 @@
 #root .avm-hero-title,
 #root .avm-title,
 #root [class*="hero"] h1,
-#root [class*="hero"] h2 {
+#root [class*="hero"] h2,
+.avm-modal-backdrop--portal h1,
+.avm-modal-backdrop--portal h2,
+.avm-modal-backdrop--portal h3,
+.avm-modal-backdrop--portal h4,
+.avm-modal-backdrop--portal h5,
+.avm-modal-backdrop--portal h6 {
   font-family: var(--font-display);
   font-weight: 800;
   letter-spacing: -0.02em;

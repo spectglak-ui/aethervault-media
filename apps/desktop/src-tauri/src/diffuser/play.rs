@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::ffmpeg::{self, Encoder, FfmpegPaths, HwInfo};
-use super::plan::{self, AudioAction, ClientCaps, EncodeContext, Force, Plan, VideoAction};
+use super::plan::{self, ClientCaps, EncodeContext, Force, Plan, VideoAction};
 use super::probe::{self, MediaInfo};
 
 /// Une séance sans activité depuis ce délai est arrêtée (le navigateur a fermé la page).
@@ -201,6 +201,11 @@ impl PlayCtx {
         let version = ffmpeg::version(&paths).unwrap_or_else(|| "inconnue".into());
         let hw = ffmpeg::detect(&paths);
         let ctx = Arc::new(FfmpegCtx { paths, version, hw });
+        log::info!(
+            "[diffuser] ffmpeg détecté (version {}, encodeurs : {:?}).",
+            ctx.version,
+            ctx.hw.encoders
+        );
         guard.0 = Some(ctx.clone());
         Some(ctx)
     }
@@ -396,17 +401,18 @@ impl PlayCtx {
             plan.video, plan.audio, offset, encoder.ffmpeg_name()
         );
         let session = Arc::new(Session {
-            id: id.clone(),
+            id,
             dir,
             transcode,
             child: Mutex::new(Some(child)),
             last_access_ms: AtomicU64::new(self.epoch.elapsed().as_millis() as u64),
         });
-        self.sessions.lock().unwrap_or_else(|p| p.into_inner()).insert(id.clone(), session);
+        let session_id = session.id.clone();
+        self.sessions.lock().unwrap_or_else(|p| p.into_inner()).insert(session_id.clone(), session);
         Ok(PlayResponse {
             mode: "hls",
-            url: format!("/_diffuser/hls/{id}/index.m3u8"),
-            session: Some(id),
+            url: format!("/_diffuser/hls/{session_id}/index.m3u8"),
+            session: Some(session_id),
             offset,
             duration: info.duration,
             transcode,

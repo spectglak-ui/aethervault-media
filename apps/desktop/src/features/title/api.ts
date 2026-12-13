@@ -77,6 +77,45 @@ export interface TmdbSearchCandidate {
   poster_url: string | null;
 }
 
+export interface TmdbPosterOption {
+  file_path: string;
+  thumb_url: string;
+  full_url: string;
+  lang: string | null;
+  width: number | null;
+  height: number | null;
+  vote_average: number | null;
+}
+
+export interface TitlePosterCatalog {
+  has_tmdb_id: boolean;
+  has_api_key: boolean;
+  tmdb_id: number | null;
+  posters: TmdbPosterOption[];
+}
+
+export interface TmdbTrailerOption {
+  key: string;
+  name: string;
+  video_type: string;
+  official: boolean;
+  lang: string | null;
+}
+
+export interface TitleTrailerCatalog {
+  has_tmdb_id: boolean;
+  has_api_key: boolean;
+  selected_key: string | null;
+  tmdb_options: TmdbTrailerOption[];
+}
+
+export interface YoutubeTrailerSearchResult {
+  key: string;
+  title: string;
+  channel: string | null;
+  duration_seconds: number | null;
+}
+
 export const titleApi = {
   listByCategory: (categoryId: number) =>
     invoke<TitleSummary[]>("list_titles_by_category", { categoryId }),
@@ -129,4 +168,16 @@ export const titleApi = {
     invoke<TmdbSearchCandidate[]>("search_tmdb_matches", { kind, query }),
   rematchTmdb: (titleId: number, tmdbId: number) =>
     invoke<void>("rematch_title_tmdb", { titleId, tmdbId }),
+  /** Choix d'une affiche parmi les posters TMDB disponibles. */
+  listTmdbPosters: (titleId: number) =>
+    invoke<TitlePosterCatalog>("list_title_tmdb_posters", { titleId }),
+  setTmdbPoster: (titleId: number, filePath: string) =>
+    invoke<void>("set_title_tmdb_poster", { titleId, filePath }),
+  /** Choix de la bande-annonce YouTube (TMDB, recherche YouTube ou URL). */
+  listTrailerOptions: (titleId: number) =>
+    invoke<TitleTrailerCatalog>("list_title_trailer_options", { titleId }),
+  setCustomTrailer: (titleId: number, youtubeKeyOrUrl: string | null) =>
+    invoke<string | null>("set_title_trailer", { titleId, youtubeKeyOrUrl }),
+  searchYoutubeTrailers: (query: string) =>
+    invoke<YoutubeTrailerSearchResult[]>("player_search_trailers", { query }),
 };

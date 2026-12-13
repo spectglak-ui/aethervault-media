@@ -7,6 +7,7 @@ interface ModalProps {
   onClose: () => void;
   title: string;
   children: ReactNode;
+  size?: "sm" | "md" | "lg";
   /**
    * Rend la boîte dans `document.body` : le fond `position: fixed` est alors centré dans la
    * FENÊTRE quoi que fassent les styles de la page appelante. À activer quand une règle de la
@@ -23,7 +24,7 @@ interface ModalProps {
  * ici — un composant de mise en page réutilisable pour tout futur besoin de
  * dialogue modal.
  */
-export function Modal({ open, onClose, title, children, portal = false }: ModalProps) {
+export function Modal({ open, onClose, title, children, size = "sm", portal = false }: ModalProps) {
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -45,7 +46,11 @@ export function Modal({ open, onClose, title, children, portal = false }: ModalP
           onClick={onClose}
         >
           <motion.div
-            className="avm-modal-panel"
+            className={
+              size === "sm"
+                ? "avm-modal-panel"
+                : `avm-modal-panel avm-modal-panel--${size}`
+            }
             initial={{ opacity: 0, scale: 0.96, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 8 }}

@@ -2,13 +2,19 @@
 //! `domain::library`, `services::scanner`, `services::watcher` et
 //! `services::metadata` — aucune règle métier ni SQL direct ici.
 
-use crate::db::repositories::media_repository::{self, MediaFileRecord};
+use crate::db::repositories::{
+    category_repository, custom_image_repository,
+    media_repository::{self, MediaFileRecord},
+    title_repository,
+};
 use crate::domain::library::{self, FolderSummary, LibrarySummary};
 use crate::services::episode_thumbnails;
 use crate::services::metadata::MetadataService;
 use crate::services::playback_engine::MpvFunctions;
 use crate::services::{auto_scan, scanner, watcher};
 use crate::state::AppState;
+use serde::Serialize;
+use std::collections::HashSet;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
 
@@ -262,6 +268,134 @@ impl Drop for ScanReservation {
 /// d'arrière-plan avec le Metadata Service (Étape 4, doc §6.3), puis avec
 /// les vignettes d'épisodes : les nouveaux fichiers découverts sont
 /// aussitôt rattachés à un Titre/Épisode ET illustrés d'une miniature.
+#[derive(Debug, Clone, Serialize)]
+struct ScanDiscoveryCard {
+    id: i64,
+    category_id: i64,
+    kind: String,
+    name: String,
+    year: Option<i64>,
+    rating: Option<f64>,
+    poster: Option<String>,
+    banner: Option<String>,
+    description: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ScanDiscoveriesPayload {
+    library_id: i64,
+    library_name: String,
+    category_id: i64,
+    category_key: String,
+    category_name: String,
+    total_added_files: u64,
+    total_new_titles: usize,
+    cards: Vec<ScanDiscoveryCard>,
+}
+
+const MAX_DISCOVERY_CARDS: usize = 8;
+
+fn snapshot_library_title_ids(pool: &crate::db::DbPool, library_id: i64) -> HashSet<i64> {
+    let mut ids = HashSet::new();
+    let Ok(conn) = pool.get() else { return ids };
+    let sql = "SELECT DISTINCT COALESCE(mf.title_id, e.title_id)
+               FROM media_files mf
+               LEFT JOIN episodes e ON e.id = mf.episode_id
+               WHERE mf.library_id = ?1
+                 AND COALESCE(mf.title_id, e.title_id) IS NOT NULL";
+    if let Ok(mut stmt) = conn.prepare(sql) {
+        if let Ok(rows) = stmt.query_map([library_id], |row| row.get::<_, i64>(0)) {
+            for id in rows.flatten() {
+                ids.insert(id);
+            }
+        }
+    }
+    ids
+}
+
+fn emit_scan_discoveries(
+    app: &AppHandle,
+    pool: &crate::db::DbPool,
+    library_id: i64,
+    before_ids: &HashSet<i64>,
+    added_files: u64,
+) {
+    // Remarque : ne pas court-circuiter sur `added_files == 0` : quand
+    // l'application est ouverte, `services::watcher::apply_batch` insère
+    // déjà le fichier brut dans `media_files` avant le scan complet, ce qui
+    // fait passer `scanner::scan_library` par `updated` (et non `added`).
+    // La différence d'identifiants de titres avant/après `match_library_metadata`
+    // reste fiable dans les deux cas (0 nouveau titre = différence vide).
+    let after_ids = snapshot_library_title_ids(pool, library_id);
+    let new_ids: Vec<i64> = after_ids.difference(before_ids).copied().collect();
+    if new_ids.is_empty() {
+        return;
+    }
+    let Ok(conn) = pool.get() else { return };
+    let Ok(Some(lib)) = crate::db::repositories::library_repository::get(&conn, library_id) else {
+        return;
+    };
+    let Some(category_id) = lib.category_id else { return };
+    let Ok(Some(cat)) = category_repository::get(&conn, category_id) else {
+        return;
+    };
+    let mut cards: Vec<ScanDiscoveryCard> = Vec::with_capacity(new_ids.len());
+    for id in new_ids {
+        let Ok(Some(rec)) = title_repository::get(&conn, id) else {
+            continue;
+        };
+        let custom_poster = custom_image_repository::get(&conn, "title", id, "poster")
+            .ok()
+            .flatten();
+        let custom_banner = custom_image_repository::get(&conn, "title", id, "banner")
+            .ok()
+            .flatten();
+        cards.push(ScanDiscoveryCard {
+            id: rec.id,
+            category_id: rec.category_id,
+            kind: rec.kind,
+            name: rec.name,
+            year: rec.year,
+            rating: rec.rating,
+            poster: custom_poster.or(rec.poster_path),
+            banner: custom_banner.or(rec.banner_path),
+            description: rec.description,
+        });
+    }
+    if cards.is_empty() {
+        return;
+    }
+    // Priorise les titres avec affiche puis les mieux notés et les plus récents.
+    cards.sort_by(|a, b| {
+        b.poster
+            .is_some()
+            .cmp(&a.poster.is_some())
+            .then_with(|| {
+                b.rating
+                    .unwrap_or(0.0)
+                    .total_cmp(&a.rating.unwrap_or(0.0))
+            })
+            .then_with(|| b.id.cmp(&a.id))
+    });
+    let total_new_titles = cards.len();
+    cards.truncate(MAX_DISCOVERY_CARDS);
+    let payload = ScanDiscoveriesPayload {
+        library_id,
+        library_name: lib.name,
+        category_id,
+        category_key: cat.key,
+        category_name: cat.name,
+        total_added_files: added_files.max(total_new_titles as u64),
+        total_new_titles,
+        cards,
+    };
+    log::info!(
+        "[scan-booster] bibliothèque {library_id} ({}) : +{total_new_titles} nouveau(x) titre(s) émis.",
+        payload.category_key
+    );
+    let _ = app.emit("library:scan-discoveries", payload);
+}
+
 pub(crate) fn trigger_scan(
     app: AppHandle,
     pool: crate::db::DbPool,
@@ -277,9 +411,11 @@ pub(crate) fn trigger_scan(
         // de fichiers : un second scan de la MÊME bibliothèque pouvait
         // démarrer pendant que le premier générait encore ses vignettes.
         let _reservation = ScanReservation(scanning_libraries.clone(), library_id);
+        let before_title_ids = snapshot_library_title_ids(&pool, library_id);
         let result = scanner::scan_library(&pool, library_id, &app);
         match result {
             Ok(summary) => {
+                let added_files = summary.added;
                 let _ = app.emit("library:scan-complete", summary);
                 match_library_metadata(
                     &app,
@@ -289,6 +425,7 @@ pub(crate) fn trigger_scan(
                     data_dir,
                     mpv_functions,
                 );
+                emit_scan_discoveries(&app, &pool, library_id, &before_title_ids, added_files);
                 // Fin de TOUTE la chaîne : signal unique pour que le frontend
                 // masque sa barre de progression.
                 let _ = app.emit(

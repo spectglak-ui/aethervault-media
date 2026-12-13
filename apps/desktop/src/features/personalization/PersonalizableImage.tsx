@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ImageUp, RotateCcw } from "lucide-react";
+import { ImageUp, RotateCcw, Sparkles } from "lucide-react";
 import { IconButton } from "@aethervault/ui-kit";
 import { categoryApi } from "../category/api";
 import { useI18n } from "../../i18n";
@@ -25,6 +25,9 @@ interface PersonalizableImageProps {
    * architecture facilement extensible"). */
   onPick: (sourcePath: string) => Promise<void>;
   onReset: () => Promise<void>;
+  /** Optionnel : ouvre un sélecteur d'affiches TMDB directement depuis la carte. */
+  onPickTmdb?: () => void;
+  tmdbLabel?: string;
 }
 
 /**
@@ -46,6 +49,8 @@ export function PersonalizableImage({
   isCustom,
   onPick,
   onReset,
+  onPickTmdb,
+  tmdbLabel,
 }: PersonalizableImageProps) {
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
@@ -80,6 +85,15 @@ export function PersonalizableImage({
       )}
 
       <div className="avm-personalizable__actions">
+        {onPickTmdb && (
+          <IconButton
+            label={tmdbLabel ?? t("library.titleDetail.chooseTmdbPoster")}
+            onClick={onPickTmdb}
+            disabled={busy}
+          >
+            <Sparkles size={16} />
+          </IconButton>
+        )}
         <IconButton label={t("library.personalization.changeImage")} onClick={() => void handlePick()} disabled={busy}>
           <ImageUp size={16} />
         </IconButton>

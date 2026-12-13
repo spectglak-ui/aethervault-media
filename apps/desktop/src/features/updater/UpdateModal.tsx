@@ -3,9 +3,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Button, Modal } from "@aethervault/ui-kit";
-import { Download, ExternalLink, Sparkles } from "lucide-react";
+import { ArrowRight, Download, ExternalLink, Sparkles } from "lucide-react";
 import { useI18n } from "../../i18n";
 import { getWindowLabel } from "../../window/getWindowLabel";
+import "./updateModal.css";
 
 export interface UpdateAsset {
   name: string;
@@ -113,6 +114,7 @@ export function UpdateModal() {
       setInfo(detail);
       setError(null);
       setLaunchedPath(null);
+      setProgress(null);
       setOpen(true);
     };
     window.addEventListener(APP_UPDATE_OPEN_EVENT, onOpen);
@@ -185,70 +187,42 @@ export function UpdateModal() {
       open={open && info !== null}
       onClose={handleLater}
       title={t("updater.modalTitle")}
+      size="md"
       portal
     >
       {info && (
-        <div style={{ display: "grid", gap: 14 }}>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 12,
-              flexWrap: "wrap",
-              padding: "10px 12px",
-              borderRadius: 10,
-              border: "1px solid var(--color-border, #2a2e3d)",
-              background: "rgba(124, 92, 255, 0.1)",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <Sparkles size={20} style={{ color: "var(--color-accent, #7c5cff)", flexShrink: 0 }} />
+        <div className="avm-update">
+          <div className="avm-update__banner">
+            <div className="avm-update__hero">
+              <div className="avm-update__icon" aria-hidden="true">
+                <Sparkles size={20} />
+              </div>
               <div>
-                <div style={{ fontWeight: 700, fontSize: "1rem" }}>
+                <div className="avm-update__title">
                   {t("updater.appNameWithVersion", { version: info.latest_version })}
                 </div>
-                <div style={{ fontSize: "0.85rem", color: "var(--color-text-muted)" }}>
-                  {t("updater.currentVersion", { version: info.current_version })}
-                  {dateLabel ? ` · ${t("updater.publishedOn", { date: dateLabel })}` : ""}
+                <div className="avm-update__meta">
+                  {info.release_name && info.release_name !== info.tag_name
+                    ? `${info.release_name}${dateLabel ? ` · ${t("updater.publishedOn", { date: dateLabel })}` : ""}`
+                    : dateLabel
+                      ? t("updater.publishedOn", { date: dateLabel })
+                      : t("updater.currentVersion", { version: info.current_version })}
                 </div>
               </div>
             </div>
-            {info.release_name && info.release_name !== info.tag_name && (
-              <span style={{ fontSize: "0.85rem", color: "var(--color-text-muted)" }}>
-                {info.release_name}
-              </span>
-            )}
+            <div className="avm-update__versions">
+              <span>v{info.current_version}</span>
+              <ArrowRight size={13} />
+              <span>v{info.latest_version}</span>
+            </div>
           </div>
 
           {info.release_notes ? (
             <div>
-              <div
-                style={{
-                  fontSize: "0.85rem",
-                  fontWeight: 600,
-                  marginBottom: 6,
-                  color: "var(--color-text-muted)",
-                }}
-              >
+              <div className="avm-update__notes-label">
                 {t("updater.releaseNotesTitle")}
               </div>
-              <pre
-                style={{
-                  margin: 0,
-                  padding: "10px 12px",
-                  borderRadius: 10,
-                  border: "1px solid var(--color-border, #2a2e3d)",
-                  background: "rgba(0, 0, 0, 0.25)",
-                  maxHeight: 200,
-                  overflowY: "auto",
-                  whiteSpace: "pre-wrap",
-                  wordBreak: "break-word",
-                  fontFamily: "inherit",
-                  fontSize: "0.85rem",
-                  lineHeight: 1.45,
-                }}
-              >
+              <pre className="avm-update__notes">
                 {info.release_notes}
               </pre>
             </div>
@@ -259,15 +233,8 @@ export function UpdateModal() {
           )}
 
           {progress && (
-            <div style={{ display: "grid", gap: 6 }}>
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  fontSize: "0.85rem",
-                  color: "var(--color-text-muted)",
-                }}
-              >
+            <div className="avm-update__progress">
+              <div className="avm-update__progress-row">
                 <span>{t("updater.downloading")}</span>
                 <span>
                   {formatMb(progress.downloaded, locale)}
@@ -275,21 +242,10 @@ export function UpdateModal() {
                   {pct !== null ? ` (${pct}%)` : ""}
                 </span>
               </div>
-              <div
-                style={{
-                  height: 6,
-                  borderRadius: 999,
-                  background: "var(--color-border, #2a2e3d)",
-                  overflow: "hidden",
-                }}
-              >
+              <div className="avm-update__progress-track">
                 <div
-                  style={{
-                    width: `${pct ?? 35}%`,
-                    height: "100%",
-                    background: "var(--color-accent, #7c5cff)",
-                    transition: "width 0.15s ease",
-                  }}
+                  className="avm-update__progress-fill"
+                  style={{ width: `${pct ?? 35}%` }}
                 />
               </div>
             </div>
@@ -321,51 +277,46 @@ export function UpdateModal() {
             </p>
           )}
 
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <div className="avm-update__actions">
             {info.can_auto_install && info.asset && (
               <Button
                 variant="primary"
                 disabled={installing}
                 onClick={() => void handleInstall()}
               >
-                <Download size={16} style={{ marginRight: 6 }} />
-                {installing
-                  ? t("updater.downloadingBtn")
-                  : info.asset.size
-                    ? t("updater.installWithSize", { size: formatMb(info.asset.size, locale) })
-                    : t("updater.installNow")}
+                <Download size={16} />
+                <span>
+                  {installing
+                    ? t("updater.downloadingBtn")
+                    : info.asset.size
+                      ? t("updater.installWithSize", { size: formatMb(info.asset.size, locale) })
+                      : t("updater.installNow")}
+                </span>
               </Button>
             )}
 
-            <Button
-              variant={info.can_auto_install ? "secondary" : "primary"}
-              disabled={installing}
-              onClick={() => void openUrl(info.release_url)}
-            >
-              <ExternalLink size={15} style={{ marginRight: 6 }} />
-              {t("updater.downloadGithub")}
-            </Button>
+            <div className="avm-update__actions-secondary">
+              <Button
+                variant={info.can_auto_install ? "secondary" : "primary"}
+                disabled={installing}
+                onClick={() => void openUrl(info.release_url)}
+              >
+                <ExternalLink size={15} />
+                <span>{t("updater.downloadGithub")}</span>
+              </Button>
 
-            <Button
-              variant="secondary"
-              disabled={installing}
-              onClick={() => void openUrl(info.website_url)}
-            >
-              <ExternalLink size={15} style={{ marginRight: 6 }} />
-              {t("updater.officialSite")}
-            </Button>
+              <Button
+                variant="secondary"
+                disabled={installing}
+                onClick={() => void openUrl(info.website_url)}
+              >
+                <ExternalLink size={15} />
+                <span>{t("updater.officialSite")}</span>
+              </Button>
+            </div>
           </div>
 
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              gap: 8,
-              flexWrap: "wrap",
-              paddingTop: 8,
-              borderTop: "1px solid var(--color-border, #2a2e3d)",
-            }}
-          >
+          <div className="avm-update__footer">
             <Button variant="ghost" disabled={installing} onClick={handleIgnoreVersion}>
               {t("updater.ignoreVersion")}
             </Button>

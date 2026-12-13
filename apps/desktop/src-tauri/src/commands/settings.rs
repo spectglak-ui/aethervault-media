@@ -140,6 +140,331 @@ pub fn set_audio_cinema_level(state: tauri::State<AppState>, level: String) -> R
     }
 }
 
+// ---- Égaliseur audio 10 bandes + profils personnalisés ----------------
+
+const AUDIO_EQ_STATE_KEY: &str = "audio_eq_state";
+const AUDIO_EQ_PROFILES_KEY: &str = "audio_eq_custom_profiles";
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct EqualizerProfile {
+    pub id: String,
+    pub name: String,
+    pub builtin: bool,
+    pub config: crate::services::playback_engine::EqualizerFilterConfig,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct PersistedEqState {
+    active_profile_id: String,
+    config: crate::services::playback_engine::EqualizerFilterConfig,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct EqualizerStatePayload {
+    pub active_profile_id: String,
+    pub config: crate::services::playback_engine::EqualizerFilterConfig,
+    pub builtin_presets: Vec<EqualizerProfile>,
+    pub custom_profiles: Vec<EqualizerProfile>,
+}
+
+fn builtin_eq_presets() -> Vec<EqualizerProfile> {
+    use crate::services::playback_engine::EqualizerFilterConfig;
+    vec![
+        EqualizerProfile {
+            id: "off".to_string(),
+            name: "Désactivé".to_string(),
+            builtin: true,
+            config: EqualizerFilterConfig::default(),
+        },
+        EqualizerProfile {
+            id: "general".to_string(),
+            name: "Général".to_string(),
+            builtin: true,
+            config: EqualizerFilterConfig {
+                enabled: true,
+                bands: [0.0, 0.0, 1.0, 2.0, 0.0, -1.0, 0.0, -1.0, -2.0, 0.0],
+                clarity: 6,
+                ambience: 0,
+                surround: 0,
+                dynamic_boost: 5,
+                bass_boost: 5,
+            },
+        },
+        EqualizerProfile {
+            id: "music".to_string(),
+            name: "Musique".to_string(),
+            builtin: true,
+            config: EqualizerFilterConfig {
+                enabled: true,
+                bands: [3.0, 2.0, 0.5, -1.0, 0.0, 1.0, 2.5, 3.5, 3.0, 2.0],
+                clarity: 7,
+                ambience: 2,
+                surround: 3,
+                dynamic_boost: 4,
+                bass_boost: 6,
+            },
+        },
+        EqualizerProfile {
+            id: "cinema".to_string(),
+            name: "Cinéma".to_string(),
+            builtin: true,
+            config: EqualizerFilterConfig {
+                enabled: true,
+                bands: [4.0, 3.0, 1.0, 0.0, -0.5, 1.5, 2.0, 1.0, 0.0, 1.0],
+                clarity: 5,
+                ambience: 4,
+                surround: 6,
+                dynamic_boost: 6,
+                bass_boost: 7,
+            },
+        },
+        EqualizerProfile {
+            id: "voice".to_string(),
+            name: "Voix & Dialogues".to_string(),
+            builtin: true,
+            config: EqualizerFilterConfig {
+                enabled: true,
+                bands: [-2.0, -1.0, 0.0, 2.0, 3.5, 4.0, 3.0, 1.0, 0.0, -1.0],
+                clarity: 8,
+                ambience: 0,
+                surround: 0,
+                dynamic_boost: 7,
+                bass_boost: 0,
+            },
+        },
+        EqualizerProfile {
+            id: "bass".to_string(),
+            name: "Basses & Impact".to_string(),
+            builtin: true,
+            config: EqualizerFilterConfig {
+                enabled: true,
+                bands: [5.5, 4.5, 2.0, 0.0, -1.0, 0.0, 1.5, 2.5, 2.0, 1.0],
+                clarity: 5,
+                ambience: 1,
+                surround: 2,
+                dynamic_boost: 6,
+                bass_boost: 9,
+            },
+        },
+    ]
+}
+
+fn load_custom_eq_profiles(conn: &rusqlite::Connection) -> Vec<EqualizerProfile> {
+    let raw = crate::db::repositories::settings_repository::get(conn, AUDIO_EQ_PROFILES_KEY)
+        .ok()
+        .flatten();
+    let Some(json) = raw else {
+        return Vec::new();
+    };
+    let mut profiles: Vec<EqualizerProfile> = serde_json::from_str(&json).unwrap_or_default();
+    for p in &mut profiles {
+        p.builtin = false;
+        p.config = p.config.clone().sanitized();
+    }
+    profiles
+}
+
+fn save_custom_eq_profiles(
+    conn: &rusqlite::Connection,
+    profiles: &[EqualizerProfile],
+) -> Result<(), String> {
+    let json = serde_json::to_string(profiles).map_err(|e| e.to_string())?;
+    crate::db::repositories::settings_repository::set(conn, AUDIO_EQ_PROFILES_KEY, &json)
+        .map_err(|e| e.to_string())
+}
+
+pub fn read_audio_equalizer_config(
+    conn: &rusqlite::Connection,
+) -> crate::services::playback_engine::EqualizerFilterConfig {
+    read_audio_equalizer_state(conn).config
+}
+
+fn read_audio_equalizer_state(conn: &rusqlite::Connection) -> EqualizerStatePayload {
+    let builtin_presets = builtin_eq_presets();
+    let custom_profiles = load_custom_eq_profiles(conn);
+    let persisted = crate::db::repositories::settings_repository::get(conn, AUDIO_EQ_STATE_KEY)
+        .ok()
+        .flatten()
+        .and_then(|json| serde_json::from_str::<PersistedEqState>(&json).ok());
+    let (active_profile_id, config) = match persisted {
+        Some(st) => (st.active_profile_id, st.config.sanitized()),
+        None => (
+            "off".to_string(),
+            crate::services::playback_engine::EqualizerFilterConfig::default(),
+        ),
+    };
+    EqualizerStatePayload {
+        active_profile_id,
+        config,
+        builtin_presets,
+        custom_profiles,
+    }
+}
+
+fn push_eq_to_engine_and_emit(
+    app: &tauri::AppHandle,
+    state: &crate::state::AppState,
+    payload: &EqualizerStatePayload,
+) {
+    use tauri::Emitter;
+    if let Ok(engine) = state.playback_engine.handle() {
+        if let Err(err) = engine.set_equalizer(payload.config.clone()) {
+            log::warn!("[equalizer] filtre non appliqué : {err}");
+        }
+    }
+    let _ = app.emit("audio:equalizer-changed", payload);
+}
+
+#[tauri::command]
+pub fn get_audio_equalizer_state(
+    state: tauri::State<AppState>,
+) -> Result<EqualizerStatePayload, String> {
+    let conn = state.get_conn()?;
+    Ok(read_audio_equalizer_state(&conn))
+}
+
+#[tauri::command]
+pub fn apply_audio_equalizer(
+    app: tauri::AppHandle,
+    state: tauri::State<AppState>,
+    active_profile_id: String,
+    config: crate::services::playback_engine::EqualizerFilterConfig,
+) -> Result<EqualizerStatePayload, String> {
+    let clean = config.sanitized();
+    let persisted = PersistedEqState {
+        active_profile_id: if active_profile_id.trim().is_empty() {
+            "custom".to_string()
+        } else {
+            active_profile_id.trim().to_string()
+        },
+        config: clean,
+    };
+    let payload = {
+        let conn = state.get_conn()?;
+        let json = serde_json::to_string(&persisted).map_err(|e| e.to_string())?;
+        crate::db::repositories::settings_repository::set(&conn, AUDIO_EQ_STATE_KEY, &json)
+            .map_err(|e| e.to_string())?;
+        read_audio_equalizer_state(&conn)
+    };
+    push_eq_to_engine_and_emit(&app, &state, &payload);
+    Ok(payload)
+}
+
+#[tauri::command]
+pub fn select_audio_equalizer_profile(
+    app: tauri::AppHandle,
+    state: tauri::State<AppState>,
+    profile_id: String,
+) -> Result<EqualizerStatePayload, String> {
+    let payload = {
+        let conn = state.get_conn()?;
+        let builtins = builtin_eq_presets();
+        let customs = load_custom_eq_profiles(&conn);
+        let found = builtins
+            .into_iter()
+            .chain(customs)
+            .find(|p| p.id == profile_id)
+            .ok_or_else(|| format!("Profil d'égaliseur introuvable : {profile_id}"))?;
+        let persisted = PersistedEqState {
+            active_profile_id: found.id,
+            config: found.config.sanitized(),
+        };
+        let json = serde_json::to_string(&persisted).map_err(|e| e.to_string())?;
+        crate::db::repositories::settings_repository::set(&conn, AUDIO_EQ_STATE_KEY, &json)
+            .map_err(|e| e.to_string())?;
+        read_audio_equalizer_state(&conn)
+    };
+    push_eq_to_engine_and_emit(&app, &state, &payload);
+    Ok(payload)
+}
+
+#[tauri::command]
+pub fn save_audio_equalizer_profile(
+    app: tauri::AppHandle,
+    state: tauri::State<AppState>,
+    name: String,
+    config: crate::services::playback_engine::EqualizerFilterConfig,
+    overwrite_id: Option<String>,
+) -> Result<EqualizerStatePayload, String> {
+    let clean_name = name.trim().to_string();
+    if clean_name.is_empty() {
+        return Err("Le nom du profil est obligatoire.".to_string());
+    }
+    let clean_cfg = config.sanitized();
+    let payload = {
+        let conn = state.get_conn()?;
+        let mut customs = load_custom_eq_profiles(&conn);
+        let id = match overwrite_id.filter(|id| !id.trim().is_empty()) {
+            Some(existing_id) => {
+                if let Some(target) = customs.iter_mut().find(|p| p.id == existing_id) {
+                    target.name = clean_name;
+                    target.config = clean_cfg.clone();
+                } else {
+                    customs.push(EqualizerProfile {
+                        id: existing_id.clone(),
+                        name: clean_name,
+                        builtin: false,
+                        config: clean_cfg.clone(),
+                    });
+                }
+                existing_id
+            }
+            None => {
+                let new_id = format!("custom-{}", chrono::Utc::now().timestamp_millis());
+                customs.push(EqualizerProfile {
+                    id: new_id.clone(),
+                    name: clean_name,
+                    builtin: false,
+                    config: clean_cfg.clone(),
+                });
+                new_id
+            }
+        };
+        save_custom_eq_profiles(&conn, &customs)?;
+        let persisted = PersistedEqState {
+            active_profile_id: id,
+            config: clean_cfg,
+        };
+        let json = serde_json::to_string(&persisted).map_err(|e| e.to_string())?;
+        crate::db::repositories::settings_repository::set(&conn, AUDIO_EQ_STATE_KEY, &json)
+            .map_err(|e| e.to_string())?;
+        read_audio_equalizer_state(&conn)
+    };
+    push_eq_to_engine_and_emit(&app, &state, &payload);
+    Ok(payload)
+}
+
+#[tauri::command]
+pub fn delete_audio_equalizer_profile(
+    app: tauri::AppHandle,
+    state: tauri::State<AppState>,
+    profile_id: String,
+) -> Result<EqualizerStatePayload, String> {
+    let payload = {
+        let conn = state.get_conn()?;
+        let mut customs = load_custom_eq_profiles(&conn);
+        let before = customs.len();
+        customs.retain(|p| p.id != profile_id);
+        if customs.len() == before {
+            return Err("Profil personnalisé introuvable.".to_string());
+        }
+        save_custom_eq_profiles(&conn, &customs)?;
+        let current = read_audio_equalizer_state(&conn);
+        if current.active_profile_id == profile_id {
+            let persisted = PersistedEqState {
+                active_profile_id: "custom".to_string(),
+                config: current.config,
+            };
+            let json = serde_json::to_string(&persisted).map_err(|e| e.to_string())?;
+            crate::db::repositories::settings_repository::set(&conn, AUDIO_EQ_STATE_KEY, &json)
+                .map_err(|e| e.to_string())?;
+        }
+        read_audio_equalizer_state(&conn)
+    };
+    push_eq_to_engine_and_emit(&app, &state, &payload);
+    Ok(payload)
+}
+
 // ---- Accès rapide (FONCTIONNALITÉ) --------------------------------
 //
 // Un profil protégé par mot de passe peut, si ce réglage est activé,
@@ -408,6 +733,7 @@ pub fn get_title_trailer(
 ) -> Result<Vec<String>, String> {
     use rusqlite::OptionalExtension;
     let conn = state.get_conn()?;
+    let custom_key = crate::commands::title::get_custom_trailer_key(&conn, title_id);
     let (kind, tmdb_id): (String, Option<i64>) = conn
         .query_row(
             "SELECT kind, tmdb_id FROM titles WHERE id = ?1",
@@ -417,22 +743,28 @@ pub fn get_title_trailer(
         .optional()
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "Titre introuvable.".to_string())?;
-    log::info!("[trailer] title {title_id} kind={kind} tmdb_id={tmdb_id:?}");
+    log::info!("[trailer] title {title_id} kind={kind} tmdb_id={tmdb_id:?} custom={custom_key:?}");
+    let mut keys = Vec::new();
+    if let Some(ref custom) = custom_key {
+        keys.push(custom.clone());
+    }
     let Some(tmdb_id) = tmdb_id else {
-        log::info!("[trailer] pas de tmdb_id — liste vide");
-        return Ok(Vec::new());
+        return Ok(keys);
     };
     let settings = crate::services::metadata::tmdb::load_settings(&conn);
     if settings.api_key.is_empty() {
-        log::info!("[trailer] clé TMDB absente — liste vide");
-        return Ok(Vec::new());
+        return Ok(keys);
     }
     let client = crate::services::metadata::tmdb::TmdbClient {
         api_key: settings.api_key,
         lang: settings.language,
     };
-    let keys = client.fetch_trailer_keys(&kind, tmdb_id);
-    log::info!("[trailer] {} clé(s) YouTube reçue(s)", keys.len());
+    for key in client.fetch_trailer_keys(&kind, tmdb_id) {
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    log::info!("[trailer] {} clé(s) YouTube renvoyée(s)", keys.len());
     Ok(keys)
 }
 

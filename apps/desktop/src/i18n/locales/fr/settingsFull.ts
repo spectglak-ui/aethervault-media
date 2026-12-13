@@ -63,6 +63,12 @@ export const settingsFullFr = {
     description:
       "Quand un fichier vidéo apparaît dans le dossier d'une bibliothèque, le logiciel attend que sa copie soit terminée, puis lance l'analyse complète : reconnaissance du titre, affiche et informations, vignettes d'épisodes. Au démarrage, une analyse de rattrapage couvre les fichiers ajoutés pendant que le logiciel était fermé. Sur un disque réseau, les nouveaux fichiers ne sont pas toujours signalés : le bouton « Scanner » reste disponible.",
   },
+  scanBooster: {
+    title: "Bibliothèques — booster de découvertes",
+    label: "Ouvrir un booster de tickets foil après un scan avec nouveautés",
+    description:
+      "À la fin d'un scan détectant de nouveaux films, séries, animés ou documentaires, affiche un booster AetherVault Media à déchirer pour découvrir leurs affiches en tickets de cinéma.",
+  },
   prefetch: {
     title: "Lecture — préchargement",
     videoLabel: "Précharger la vidéo suivante (films, séries, AetherFy Vidéo)",
@@ -123,6 +129,40 @@ export const settingsFullFr = {
     description:
       "S'applique à toute lecture (fichiers, AetherFy, TV) ; effet immédiat sur le média en cours. La comparaison alterne toutes les {secs} s entre « sans effet » et vos réglages ; un léger saut sonore au changement est normal. L'ambiance cinéma simule une salle (graves, voix, réverbération) : elle se règle à l'oreille, et le niveau « Légère » est le plus prudent.",
     saveErr: "Impossible d'enregistrer ce réglage.",
+  },
+  equalizer: {
+    title: "Égaliseur audio 10 bandes & effets",
+    profileLabel: "Profil d'égaliseur",
+    unsavedLabel: "Réglage personnalisé (non enregistré)",
+    builtinGroup: "Profils intégrés",
+    customGroup: "Mes profils enregistrés",
+    presetOff: "Désactivé (plat)",
+    presetGeneral: "Général",
+    presetMusic: "Musique",
+    presetCinema: "Cinéma",
+    presetVoice: "Voix & Dialogues",
+    presetBass: "Basses & Impact",
+    statusOn: "Actif",
+    statusOff: "Désactivé",
+    resetFlat: "Remettre à plat",
+    updateProfile: "Mettre à jour",
+    deleteProfile: "Supprimer",
+    clarity: "Clarté",
+    ambience: "Ambiance",
+    surround: "Son surround",
+    dynamicBoost: "Boost dynamique",
+    bassBoost: "Amplification des basses",
+    savePlaceholder: "Nom du nouveau profil personnalisé…",
+    saveNewBtn: "Enregistrer le profil",
+    savedMsg: "Profil « {name} » enregistré.",
+    updatedMsg: "Profil « {name} » mis à jour.",
+    deletedMsg: "Profil personnalisé supprimé.",
+    description:
+      "Ajustez les 10 bandes de fréquences (62 Hz à 13 kHz) et les 5 effets audio en temps réel. Enregistrez vos profils personnalisés pour y accéder rapidement depuis le bouton égaliseur des lecteurs.",
+    quickBtn: "Profil d'égaliseur audio",
+    quickHeading: "Égaliseur audio",
+    customTag: "Perso",
+    openSettingsBtn: "Configurer l'égaliseur…",
   },
   experimental: {
     title: "Lecteur expérimental",

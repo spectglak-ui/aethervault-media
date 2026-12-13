@@ -26,6 +26,8 @@ import { notifyWatchStateChanged } from "../features/watchState/api";
 import { getWindowLabel } from "../window/getWindowLabel";
 import { applyNearMax } from "../window/nearMax";
 import { translate } from "../i18n";
+import { errorMessage, musicApi } from "../features/music/api";
+import { watchUrl } from "../features/vaulttube/api";
 
 export interface PlayerProgressValue {
   position: number;
@@ -96,18 +98,67 @@ export const FULLSCREEN_TARGET_ID = "avm-player-fullscreen-root";
 // le DERNIER loadAndBroadcast appelé atteint playerApi.load()/seek().
 let loadGeneration = 0;
 
+function mediaKey(media: PlayableMedia | null | undefined): string | null {
+  if (!media) return null;
+  return `${media.id}|${media.path}|${media.resolveTrack?.id ?? ""}|${media.title}`;
+}
+
+function emitLoadError(message: string): void {
+  void emit("player-state", {
+    ended: false,
+    playing: false,
+    buffering: false,
+    error: message,
+  } satisfies PlayerStateEvent);
+}
+
 /** 0.9.4 — VERROU ULTIME : point de passage UNIQUE de TOUS les
     chargements (loadAndBroadcast, branche loop/auto-next de
     handleEnded, replis). Un média TV (id négatif) hors de sa route
     watch est refusé ICI, quel que soit l'appelant. */
-function loadMedia(media: PlayableMedia): Promise<void> {
+async function loadMedia(
+  media: PlayableMedia,
+  generation?: number,
+  queueSnapshot?: { items: PlayableMedia[]; index: number; background?: boolean }
+): Promise<void> {
   if (media.id < 0 && !window.location.hash.includes("/tv/watch")) {
     console.warn("[AFY-DBG] loadMedia TV bloqué hors /tv/watch, hash =", window.location.hash);
-    return Promise.resolve();
+    return;
   }
-  return media.mode
-    ? playerApi.loadMode(media.path, media.mode).then(() => {})
-    : playerApi.load(media.path);
+  try {
+    let targetPath = media.path;
+    if (!targetPath && media.resolveTrack) {
+      const resolution = await musicApi.resolveTrack(media.resolveTrack);
+      if (generation !== undefined && generation !== loadGeneration) return;
+      targetPath = watchUrl("youtube", resolution.video_id);
+      media.path = targetPath;
+      media.youtubeId = resolution.video_id;
+      if (!media.thumbnail) {
+        media.thumbnail = `https://i.ytimg.com/vi/${resolution.video_id}/hqdefault.jpg`;
+      }
+      if (queueSnapshot) {
+        const nextItems = queueSnapshot.items.map((it, idx) =>
+          idx === queueSnapshot.index ? { ...media } : it
+        );
+        void emit("player-queue-changed", {
+          items: nextItems,
+          currentIndex: queueSnapshot.index,
+          background: queueSnapshot.background,
+        } as unknown as PlaybackQueueState);
+      }
+    }
+    if (!targetPath) {
+      throw new Error(translate("aetherfy.music.resolveTrackFailed"));
+    }
+    await (media.mode
+      ? playerApi.loadMode(targetPath, media.mode).then(() => {})
+      : playerApi.load(targetPath));
+  } catch (err) {
+    if (generation !== undefined && generation !== loadGeneration) return;
+    const msg = errorMessage(err, translate("aetherfy.music.resolveTrackFailed"));
+    console.error("[playback] Échec chargement média :", msg);
+    emitLoadError(msg);
+  }
 }
 
 /** Média en ligne (YouTube, Dailymotion, flux HLS…) : son `id` n'est PAS un
@@ -117,7 +168,7 @@ function loadMedia(media: PlayableMedia): Promise<void> {
     local lirait/écraserait la progression de CE fichier, et ferait sauter la
     lecture à une position sans rapport (re-buffering à l'ouverture). */
 function isOnlineMedia(media: PlayableMedia): boolean {
-  return /^https?:\/\//i.test(media.path);
+  return /^https?:\/\//i.test(media.path) || Boolean(media.resolveTrack);
 }
 
 /** Vidéo AetherFy lue « en place » (sans `mode`) : sa surface vidéo est hébergée
@@ -144,13 +195,14 @@ function loadAndBroadcast(items: PlayableMedia[], index: number, background = fa
     items,
     currentIndex: index,
     background,
+    loadSeq: generation,
   } as unknown as PlaybackQueueState);
 
   // 0.9.1 : médias TV (ids négatifs) absents de la base → pas de
   // recherche de progression, chargement direct. Idem pour tout média en
   // ligne (AetherFy) : voir isOnlineMedia.
   if (media.id < 0 || isOnlineMedia(media)) {
-    void loadMedia(media);
+    void loadMedia(media, generation, { items, index, background });
     return;
   }
 
@@ -161,7 +213,7 @@ function loadAndBroadcast(items: PlayableMedia[], index: number, background = fa
   getProgress(media.id)
     .then((progress) => {
       if (generation !== loadGeneration) return;
-      void loadMedia(media).then(() => {
+      void loadMedia(media, generation).then(() => {
         if (generation !== loadGeneration) return;
         if (progress && progress.position_seconds > MIN_RESUMABLE_SECONDS) {
           void playerApi.seek(progress.position_seconds);
@@ -170,7 +222,7 @@ function loadAndBroadcast(items: PlayableMedia[], index: number, background = fa
     })
     .catch(() => {
       if (generation !== loadGeneration) return;
-      void loadMedia(media);
+      void loadMedia(media, generation);
     });
 }
 
@@ -268,7 +320,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   positionRef.current = position;
   const durationRef = useRef(0);
   durationRef.current = duration;
-  const endedHandledRef = useRef<number | null>(null);
+  const endedHandledRef = useRef<string | null>(null);
+  const consecutiveErrorCountRef = useRef(0);
   // 0.7.9 : dernier média dont le passage à « En cours » a déjà été signalé à l'interface.
   const watchStartedNotifiedRef = useRef<number | null>(null);
 
@@ -301,13 +354,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const handleEnded = () => {
     if (isPipWindow) return;
     const media = currentMediaRef.current;
-    if (!media || endedHandledRef.current === media.id) return;
+    const mKey = mediaKey(media);
+    if (!media || !mKey || endedHandledRef.current === mKey) return;
     // 0.9.4 — un média TV hors de sa route watch est MORT : ni boucle,
     // ni auto-next (ce chemin rechargeait le flux après le stop).
     if (media.id < 0 && !window.location.hash.includes("/tv/watch")) {
       return;
     }
-    endedHandledRef.current = media.id;
+    endedHandledRef.current = mKey;
 
     // 0.7.9 : fin de lecture → on fige la progression sur la durée pour que le
     // statut « Vu » soit posé à coup sûr (la dernière sauvegarde périodique peut
@@ -332,10 +386,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
 
     if (loopRef.current) {
+      if (consecutiveErrorCountRef.current > 0) return;
       setPosition(0);
       endedHandledRef.current = null;
-      void loadMedia(media);
+      void loadMedia(media, loadGeneration);
     } else if (autoNextRef.current) {
+      if (consecutiveErrorCountRef.current >= 2) {
+        return;
+      }
       const { items, currentIndex } = queueRef.current;
       if (currentIndex !== null && items.length > 0) {
         let nextIndex: number | null = null;
@@ -423,14 +481,21 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
       if (duration_seconds !== undefined && duration_seconds !== null) {
         setDuration(duration_seconds);
+        if (duration_seconds > 0) {
+          consecutiveErrorCountRef.current = 0;
+        }
       }
       if (playing !== undefined && playing !== null) {
         setIsPlaying(playing);
       }
       if (error) {
+        consecutiveErrorCountRef.current += 1;
         setLastError(`Lecture impossible : ${error}`);
       }
       if (ended) {
+        if (!error) {
+          consecutiveErrorCountRef.current = 0;
+        }
         handleEnded();
       } else if (
         !userPausedRef.current &&
@@ -444,9 +509,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
     });
 
-        let lastMediaId: number | null = null;
+    let lastMediaKey: string | null = null;
+    let lastLoadSeq: number | undefined = undefined;
     const unlistenQueue = listen<PlaybackQueueState>("player-queue-changed", (event) => {
-      const state = event.payload as PlaybackQueueState & { background?: boolean };
+      const state = event.payload as PlaybackQueueState & {
+        background?: boolean;
+        loadSeq?: number;
+      };
       const rawMedia =
         state.currentIndex !== null ? state.items[state.currentIndex] ?? null : null;
       // 0.9.8 — la fenêtre PiP (label "player") IGNORE les médias TV :
@@ -456,12 +525,23 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       // hashchange/TV-POLL tueraient la lecture légitime toutes les 500 ms.
       const state2 =
         isPipWindow && rawMedia !== null && rawMedia.id < 0
-          ? ({ ...EMPTY_QUEUE } as PlaybackQueueState & { background?: boolean })
+          ? ({ ...EMPTY_QUEUE } as PlaybackQueueState & { background?: boolean; loadSeq?: number })
           : state;
       const media =
         state2.currentIndex !== null ? state2.items[state2.currentIndex] ?? null : null;
-      const mediaChanged = (media?.id ?? null) !== lastMediaId;
-      lastMediaId = media?.id ?? null;
+      const nextKey = mediaKey(media);
+      const isNewLoad = state2.loadSeq !== undefined && state2.loadSeq !== lastLoadSeq;
+      const isPathFillOnly =
+        !isNewLoad &&
+        media !== null &&
+        lastMediaKey !== null &&
+        nextKey !== lastMediaKey &&
+        media.resolveTrack !== undefined;
+      const mediaChanged = !isPathFillOnly && (nextKey !== lastMediaKey || isNewLoad);
+      lastMediaKey = nextKey;
+      if (state2.loadSeq !== undefined) {
+        lastLoadSeq = state2.loadSeq;
+      }
       setQueue(state2);
       if (mediaChanged) {
         setIsPlaying(media !== null);
@@ -472,6 +552,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         endedHandledRef.current = null;
         userPausedRef.current = false;
         scrubberRef.current?.reset();
+        setLastError(null);
         const onAetherFyWatch = window.location.hash.includes("/aetherfy/watch");
         if (media?.mode && !state2.background && !onAetherFyWatch) {
           setImmersiveOpen(true);
@@ -482,7 +563,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           friendsApi.clearActivity().catch(() => {});
         }
       }
-      setLastError(null);
     });
 
     const unlistenSettings = listen<PlayerSettingsChangedPayload>(
@@ -583,15 +663,41 @@ useEffect(() => {
   const prefetchedRef = useRef<string | null>(null);
   useEffect(() => {
     if (isPipWindow || !currentMedia) return;
-    const target = prefetchTarget(queue.items, queue.currentIndex, loadPrefetchSettings(), shuffleEnabled);
-    if (!target) return;
-    const key = `${target.audio ? "audio" : "video"}|${target.path}`;
-    if (prefetchedRef.current === key) return;
-    const timer = window.setTimeout(() => {
-      prefetchedRef.current = key;
-      void playerApi.prefetch(target.path, target.audio).catch(() => {});
-    }, 4000);
-    return () => window.clearTimeout(timer);
+    const settings = loadPrefetchSettings();
+    const target = prefetchTarget(queue.items, queue.currentIndex, settings, shuffleEnabled);
+    if (target) {
+      const key = `${target.audio ? "audio" : "video"}|${target.path}`;
+      if (prefetchedRef.current === key) return;
+      const timer = window.setTimeout(() => {
+        prefetchedRef.current = key;
+        void playerApi.prefetch(target.path, target.audio).catch(() => {});
+      }, 4000);
+      return () => window.clearTimeout(timer);
+    }
+    // Piste suivante issue du catalogue MusicBrainz sans URL résolue : pré-résolution puis préchargement.
+    if (!shuffleEnabled && queue.currentIndex !== null && settings.music) {
+      const next = queue.items[queue.currentIndex + 1];
+      if (next && !next.path && next.resolveTrack) {
+        const key = `resolve|${next.resolveTrack.id}|${next.resolveTrack.title}`;
+        if (prefetchedRef.current === key) return;
+        const timer = window.setTimeout(() => {
+          prefetchedRef.current = key;
+          void musicApi
+            .resolveTrack(next.resolveTrack!)
+            .then((res) => {
+              const url = watchUrl("youtube", res.video_id);
+              next.path = url;
+              next.youtubeId = res.video_id;
+              if (!next.thumbnail) {
+                next.thumbnail = `https://i.ytimg.com/vi/${res.video_id}/hqdefault.jpg`;
+              }
+              return playerApi.prefetch(url, true);
+            })
+            .catch(() => {});
+        }, 3000);
+        return () => window.clearTimeout(timer);
+      }
+    }
   }, [isPipWindow, currentMedia?.id, currentMedia?.path, queue.items, queue.currentIndex, shuffleEnabled]);
 
   const coreValue = useMemo<PlayerCoreContextValue>(
@@ -614,18 +720,24 @@ useEffect(() => {
       loopEnabled,
       autoNextEnabled,
       shuffleEnabled,
-      play: (media) => loadAndBroadcast([media], 0),
+      play: (media) => {
+        consecutiveErrorCountRef.current = 0;
+        loadAndBroadcast([media], 0);
+      },
       playQueue: (items, startIndex) => {
         if (items.length === 0) return;
+        consecutiveErrorCountRef.current = 0;
         const clampedIndex = Math.min(Math.max(startIndex, 0), items.length - 1);
         loadAndBroadcast(items, clampedIndex);
       },
       playQueueBackground: (items, startIndex) => {
         if (items.length === 0) return;
+        consecutiveErrorCountRef.current = 0;
         const clampedIndex = Math.min(Math.max(startIndex, 0), items.length - 1);
         loadAndBroadcast(items, clampedIndex, true);
       },
       playNext: () => {
+        consecutiveErrorCountRef.current = 0;
         const { items, currentIndex } = queueRef.current;
         if (currentIndex === null || items.length === 0) return;
         if (shuffleRef.current && items.length > 1) {
@@ -640,6 +752,7 @@ useEffect(() => {
         loadAndBroadcast(items, currentIndex + 1, true);
       },
       playPrevious: () => {
+        consecutiveErrorCountRef.current = 0;
         const { items, currentIndex } = queueRef.current;
         if (currentIndex === null) return;
         if (
@@ -762,12 +875,13 @@ useEffect(() => {
       },
       stop: () => {
         const media = currentMediaRef.current;
+        const mKey = mediaKey(media);
         // 0.9.1 : médias TV absents de la base → pas d'historique.
         if (
           media &&
           media.id >= 0 &&
           !isOnlineMedia(media) &&
-          endedHandledRef.current !== media.id &&
+          endedHandledRef.current !== mKey &&
           durationRef.current > 0 &&
           positionRef.current >= 30
         ) {
@@ -783,7 +897,7 @@ useEffect(() => {
           media.id >= 0 &&
           !isOnlineMedia(media) &&
           !media.isPrivate &&
-          endedHandledRef.current !== media.id &&
+          endedHandledRef.current !== mKey &&
           durationRef.current > 0
         ) {
           playerApi

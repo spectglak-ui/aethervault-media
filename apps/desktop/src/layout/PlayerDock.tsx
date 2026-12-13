@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronUp, Heart, Music, Pause, Play, SkipBack, SkipForward } from "lucide-react";
+import { ChevronUp, Heart, Music, Pause, Play, SkipBack, SkipForward, X } from "lucide-react";
 import { usePlayerCore, usePlayerProgress, FULLSCREEN_TARGET_ID, isAetherFyInlineVideo } from "../player/PlayerContext";
 import { PlayerSurface } from "../player/PlayerSurface";
 import { PlayerControls } from "../player/PlayerControls";
@@ -63,6 +63,8 @@ function AudioMiniBar() {
     duration,
     hasNext,
     hasPrevious,
+    lastError,
+    dismissError,
     togglePlay,
     playNext,
     playPrevious,
@@ -105,6 +107,48 @@ function AudioMiniBar() {
       }}
     >
       <MiniBarProgressLine />
+      {lastError && (
+        <div
+          role="alert"
+          style={{
+            position: "absolute",
+            left: 16,
+            right: 16,
+            bottom: "calc(100% + 8px)",
+            padding: "8px 12px",
+            borderRadius: 10,
+            background: "rgba(38, 14, 18, 0.94)",
+            border: "1px solid rgba(255, 79, 94, 0.45)",
+            color: "#ff8a93",
+            fontSize: 12,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 10,
+            boxShadow: "0 8px 24px rgba(0,0,0,.45)",
+          }}
+        >
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {lastError}
+          </span>
+          <button
+            type="button"
+            onClick={dismissError}
+            aria-label={t("socialTv.playerExtra.dismissErrorAria")}
+            style={{
+              background: "transparent",
+              border: "none",
+              color: "#ff8a93",
+              cursor: "pointer",
+              display: "inline-flex",
+              padding: 2,
+              flexShrink: 0,
+            }}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
       <button
         type="button"
         onClick={openImmersive}

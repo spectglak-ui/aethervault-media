@@ -1,9 +1,8 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { Outlet, useLocation } from "react-router-dom";
-import { AnimatePresence, motion } from "framer-motion";
 import { useCoverTint } from "./coverTint";
 import { AetherFyTopbar } from "./AetherFyTopbar";
-import { AVM_EASE, AvmRevealStage } from "../../components/motionTransitions";
+import { AvmRevealStage } from "../../components/motionTransitions";
 import "./aetherfyVideo.css";
 
 interface AetherFyTintContextValue {
@@ -33,22 +32,12 @@ export function AetherFyShell({ children }: { children?: ReactNode }) {
       <div className="avm-vh" style={{ ["--vh-cover-rgb" as string]: coverRgb || "255, 46, 99" }}>
         <AetherFyTopbar />
         {children ?? (
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div
-              key={location.pathname}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0, transition: { duration: 0.1, ease: AVM_EASE } }}
-              transition={{ duration: 0.14, ease: AVM_EASE }}
-            >
-              <AvmRevealStage
-                revealKey={location.pathname}
-                sweep={!location.pathname.startsWith("/aetherfy/watch")}
-              >
-                <Outlet />
-              </AvmRevealStage>
-            </motion.div>
-          </AnimatePresence>
+          <AvmRevealStage
+            revealKey={location.pathname}
+            sweep={!location.pathname.startsWith("/aetherfy/watch")}
+          >
+            <Outlet />
+          </AvmRevealStage>
         )}
       </div>
     </AetherFyTintContext.Provider>

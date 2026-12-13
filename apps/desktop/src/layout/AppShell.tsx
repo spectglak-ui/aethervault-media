@@ -14,6 +14,7 @@ import { VideoWatchLayout } from "../player/VideoWatchLayout";
 import { RemoteBridge } from "../features/remote/RemoteBridge";
 import { DiffuserBridge } from "../features/diffuser/DiffuserBridge";
 import { UpdateModal } from "../features/updater/UpdateModal";
+import { ScanDiscoveryBooster } from "../components/ScanDiscoveryBooster";
 import { AvmRevealStage, routeGroupKey } from "../components/motionTransitions";
 import "./layout.css";
 
@@ -59,6 +60,8 @@ export function AppShell() {
       <DiffuserBridge />
       {/* 0.8.x — Vérification des mises à jour GitHub Releases. */}
       <UpdateModal />
+      {/* Booster foil & tickets de cinéma en fin de scan avec nouveautés. */}
+      <ScanDiscoveryBooster />
       <Sidebar
         collapsed={collapsed}
         canToggle={!isForced}
@@ -68,12 +71,12 @@ export function AppShell() {
         <TopBar />
         <div className="avm-shell__content">
           {/* Slot de route : remonté uniquement au changement de COQUILLE
-              (entrée/sortie d'/aetherfy). La révélation, elle, rejoue à chaque
-              pathname grâce à revealKey — y compris en navigation interne
-              AetherFy, sans démonter le TopBar. */}
+              (entrée/sortie d'/aetherfy). La révélation externe utilise aussi
+              shellRouteKey afin que l'en-tête AetherFy et ses pilules glissantes
+              restent nets pendant la navigation interne (/aetherfy/*). */}
           <div key={shellRouteKey} className="avm-route-slot">
             <AvmRevealStage
-              revealKey={location.pathname}
+              revealKey={shellRouteKey}
               sweep={!location.pathname.includes("/watch")}
             >
               <Outlet />

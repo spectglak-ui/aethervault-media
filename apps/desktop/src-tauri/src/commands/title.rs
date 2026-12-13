@@ -379,3 +379,225 @@ pub fn list_person_titles(
     }
     Ok(summaries)
 }
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TitlePosterCatalog {
+    pub has_tmdb_id: bool,
+    pub has_api_key: bool,
+    pub tmdb_id: Option<i64>,
+    pub posters: Vec<crate::services::metadata::tmdb::TmdbPosterOption>,
+}
+
+fn load_title_kind_tmdb(
+    conn: &rusqlite::Connection,
+    title_id: i64,
+) -> Result<(String, Option<i64>), String> {
+    use rusqlite::OptionalExtension;
+    conn.query_row(
+        "SELECT kind, tmdb_id FROM titles WHERE id = ?1",
+        rusqlite::params![title_id],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?)),
+    )
+    .optional()
+    .map_err(|e| e.to_string())?
+    .ok_or_else(|| "Titre introuvable.".to_string())
+}
+
+/// Liste les affiches disponibles sur TMDB pour un Titre (Film, Série, Anime, Documentaire).
+#[tauri::command]
+pub fn list_title_tmdb_posters(
+    state: tauri::State<AppState>,
+    title_id: i64,
+) -> Result<TitlePosterCatalog, String> {
+    let conn = state.get_conn()?;
+    let (kind, tmdb_id) = load_title_kind_tmdb(&conn, title_id)?;
+    let settings = crate::services::metadata::tmdb::load_settings(&conn);
+    drop(conn);
+    let has_api_key = !settings.api_key.is_empty();
+    let Some(tmdb) = tmdb_id else {
+        return Ok(TitlePosterCatalog {
+            has_tmdb_id: false,
+            has_api_key,
+            tmdb_id: None,
+            posters: Vec::new(),
+        });
+    };
+    if !has_api_key {
+        return Ok(TitlePosterCatalog {
+            has_tmdb_id: true,
+            has_api_key: false,
+            tmdb_id: Some(tmdb),
+            posters: Vec::new(),
+        });
+    }
+    let client = crate::services::metadata::tmdb::TmdbClient {
+        api_key: settings.api_key,
+        lang: settings.language,
+    };
+    let posters = client.fetch_poster_options(&kind, tmdb);
+    Ok(TitlePosterCatalog {
+        has_tmdb_id: true,
+        has_api_key: true,
+        tmdb_id: Some(tmdb),
+        posters,
+    })
+}
+
+fn validate_tmdb_file_path(file_path: &str) -> Result<(&str, &str), String> {
+    let trimmed = file_path.trim();
+    if !trimmed.starts_with('/')
+        || trimmed.len() < 5
+        || trimmed.len() > 128
+        || trimmed.contains("..")
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'_' | b'-'))
+    {
+        return Err("Chemin d'affiche TMDB invalide.".to_string());
+    }
+    let ext = std::path::Path::new(trimmed)
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| matches!(e.to_ascii_lowercase().as_str(), "jpg" | "jpeg" | "png" | "webp"))
+        .unwrap_or("jpg");
+    Ok((trimmed, ext))
+}
+
+fn short_path_hash(s: &str) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in s.bytes() {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+/// Télécharge l'affiche TMDB choisie dans `{data_dir}/images/titles/` et
+/// l'enregistre comme affiche personnalisée du Titre (rafraîchissement instantané).
+#[tauri::command]
+pub fn set_title_tmdb_poster(
+    state: tauri::State<AppState>,
+    title_id: i64,
+    file_path: String,
+) -> Result<(), String> {
+    let (clean_path, ext) = validate_tmdb_file_path(&file_path)?;
+    {
+        let conn = state.get_conn()?;
+        let _ = load_title_kind_tmdb(&conn, title_id)?;
+    }
+    let url = format!("https://image.tmdb.org/t/p/w780{clean_path}");
+    let suffix = format!("{:08x}", short_path_hash(clean_path) & 0xffff_ffff);
+    let dest = std::path::Path::new(&state.data_dir)
+        .join("images")
+        .join("titles")
+        .join(format!("{title_id}-poster-{suffix}.{ext}"));
+    crate::services::metadata::tmdb::download_image_overwrite(&url, &dest)?;
+    let dest_str = dest.to_string_lossy().to_string();
+    title::set_custom_poster(&state.db_pool, title_id, Some(&dest_str))
+}
+
+fn trailer_override_setting_key(title_id: i64) -> String {
+    format!("title_trailer_custom:{title_id}")
+}
+
+pub fn get_custom_trailer_key(conn: &rusqlite::Connection, title_id: i64) -> Option<String> {
+    crate::db::repositories::settings_repository::get(conn, &trailer_override_setting_key(title_id))
+        .ok()
+        .flatten()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+pub fn extract_youtube_video_id(input: &str) -> Result<String, String> {
+    let raw = input.trim();
+    let is_valid_id = |s: &str| {
+        s.len() == 11
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    };
+    if is_valid_id(raw) {
+        return Ok(raw.to_string());
+    }
+    // Extrait l'identifiant d'une URL youtu.be/ID, youtube.com/watch?v=ID, /embed/ID, /shorts/ID.
+    if let Some(after_v) = raw.split("v=").nth(1) {
+        let candidate = after_v.split(&['&', '#', '/', '?'][..]).next().unwrap_or("");
+        if is_valid_id(candidate) {
+            return Ok(candidate.to_string());
+        }
+    }
+    for marker in ["youtu.be/", "/embed/", "/shorts/", "/live/"] {
+        if let Some(after) = raw.split(marker).nth(1) {
+            let candidate = after.split(&['?', '&', '#', '/'][..]).next().unwrap_or("");
+            if is_valid_id(candidate) {
+                return Ok(candidate.to_string());
+            }
+        }
+    }
+    Err("Identifiant ou lien YouTube invalide (attendu : lien YouTube ou code vidéo de 11 caractères).".to_string())
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TitleTrailerCatalog {
+    pub has_tmdb_id: bool,
+    pub has_api_key: bool,
+    pub selected_key: Option<String>,
+    pub tmdb_options: Vec<crate::services::metadata::tmdb::TmdbTrailerOption>,
+}
+
+/// Liste le choix actuel et les bandes-annonces YouTube TMDB disponibles pour ce Titre.
+#[tauri::command]
+pub fn list_title_trailer_options(
+    state: tauri::State<AppState>,
+    title_id: i64,
+) -> Result<TitleTrailerCatalog, String> {
+    let conn = state.get_conn()?;
+    let (kind, tmdb_id) = load_title_kind_tmdb(&conn, title_id)?;
+    let selected_key = get_custom_trailer_key(&conn, title_id);
+    let settings = crate::services::metadata::tmdb::load_settings(&conn);
+    drop(conn);
+    let has_api_key = !settings.api_key.is_empty();
+    let tmdb_options = match (tmdb_id, has_api_key) {
+        (Some(id), true) => {
+            let client = crate::services::metadata::tmdb::TmdbClient {
+                api_key: settings.api_key,
+                lang: settings.language,
+            };
+            client.fetch_trailer_options(&kind, id)
+        }
+        _ => Vec::new(),
+    };
+    Ok(TitleTrailerCatalog {
+        has_tmdb_id: tmdb_id.is_some(),
+        has_api_key,
+        selected_key,
+        tmdb_options,
+    })
+}
+
+/// Définit ou réinitialise (`None`) la bande-annonce YouTube choisie pour un Titre.
+#[tauri::command]
+pub fn set_title_trailer(
+    state: tauri::State<AppState>,
+    title_id: i64,
+    youtube_key_or_url: Option<String>,
+) -> Result<Option<String>, String> {
+    let conn = state.get_conn()?;
+    let _ = load_title_kind_tmdb(&conn, title_id)?;
+    let key = trailer_override_setting_key(title_id);
+    match youtube_key_or_url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            let id = extract_youtube_video_id(&raw)?;
+            crate::db::repositories::settings_repository::set(&conn, &key, &id)
+                .map_err(|e| e.to_string())?;
+            Ok(Some(id))
+        }
+        None => {
+            conn.execute(
+                "DELETE FROM app_settings WHERE key = ?1",
+                rusqlite::params![key],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(None)
+        }
+    }
+}

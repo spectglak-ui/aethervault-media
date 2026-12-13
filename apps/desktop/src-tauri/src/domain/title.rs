@@ -223,17 +223,34 @@ pub fn list_episodes(pool: &DbPool, season_id: i64) -> Result<Vec<EpisodeSummary
 }
 
 /// `path` à `None` efface la personnalisation (retour à l'affiche
-/// automatique, si elle existe).
+/// automatique, si elle existe). Supprime l'éventuelle ancienne image
+/// personnalisée du disque si son chemin a changé.
 pub fn set_custom_poster(pool: &DbPool, title_id: i64, path: Option<&str>) -> Result<(), String> {
     let conn = pool.get().map_err(|e| e.to_string())?;
+    let previous = custom_image_repository::get(&conn, ENTITY_TYPE, title_id, POSTER_PURPOSE)
+        .map_err(|e| e.to_string())?;
     custom_image_repository::set(&conn, ENTITY_TYPE, title_id, POSTER_PURPOSE, path)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if let Some(old) = previous {
+        if path != Some(old.as_str()) {
+            image_store::remove_image(&old);
+        }
+    }
+    Ok(())
 }
 
 pub fn set_custom_banner(pool: &DbPool, title_id: i64, path: Option<&str>) -> Result<(), String> {
     let conn = pool.get().map_err(|e| e.to_string())?;
+    let previous = custom_image_repository::get(&conn, ENTITY_TYPE, title_id, BANNER_PURPOSE)
+        .map_err(|e| e.to_string())?;
     custom_image_repository::set(&conn, ENTITY_TYPE, title_id, BANNER_PURPOSE, path)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if let Some(old) = previous {
+        if path != Some(old.as_str()) {
+            image_store::remove_image(&old);
+        }
+    }
+    Ok(())
 }
 
 /// Suppression manuelle d'un Titre depuis sa carte (grille de Catégorie,

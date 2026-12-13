@@ -1,13 +1,14 @@
 //! AetherFy Musique (0.7.9) — recherche de catalogue et résolution de lecture.
 //!
-//! Les requêtes réseau (MusicBrainz, YouTube via yt-dlp) bloquent : elles
-//! s'exécutent hors du fil principal pour ne jamais figer l'interface.
+//! MusicBrainz et les opérations yt-dlp bloquantes s'exécutent hors du fil
+//! principal. La recherche YouTube Music InnerTube utilise le client Tokio asynchrone.
 
 use crate::services::music::lyrics::{self, MusicLyrics};
 use crate::services::music::models::{MusicAlbum, MusicAlbumDetail, MusicSearchResponse};
 use crate::services::music::musicbrainz;
 use crate::services::music::resolver::{self, Candidate, ResolveRequest, Resolution};
 use crate::services::music::web;
+use crate::services::youtube_music;
 use crate::services::vaulttube::models::SearchResult;
 use crate::services::vaulttube::{VaultTubeRepository, VaultTubeSync};
 use crate::state::AppState;
@@ -80,7 +81,10 @@ pub async fn music_search_audiobooks(
     .await
 }
 
-/// Retrouve la vidéo YouTube à jouer pour un titre (voir `services::music::resolver`).
+/// Retrouve la vidéo YouTube à jouer pour un titre.
+///
+/// Ordre des fournisseurs : YouTube Music InnerTube (natif Rust), seconde requête
+/// ciblée si le classement est faible, puis yt-dlp uniquement comme secours.
 #[tauri::command]
 pub async fn music_resolve_track(
     state: tauri::State<'_, AppState>,
@@ -92,25 +96,118 @@ pub async fn music_resolve_track(
     if artist.trim().is_empty() || title.trim().is_empty() {
         return Err("Titre ou artiste manquant.".to_string());
     }
+
     let pool = state.db_pool.clone();
+    let request = ResolveRequest {
+        mbid,
+        artist,
+        title,
+        duration_ms,
+    };
+
+    // Le cache SQLite est consulté avant tout accès réseau : les titres déjà
+    // résolus ne déclenchent aucune requête YouTube Music ni yt-dlp.
+    let cache_pool = pool.clone();
+    let cache_request = request.clone();
+    if let Some(hit) = blocking(move || {
+        let conn = cache_pool.get().map_err(|error| error.to_string())?;
+        resolver::cached_resolution(&conn, &cache_request)
+    })
+    .await?
+    {
+        return Ok(hit);
+    }
+
+    let (first_query, second_query) = resolver::search_queries(&request);
+
+    let mut candidate_sets: Vec<Vec<Candidate>> = Vec::new();
+    let mut last_error: Option<String> = None;
+
+    match youtube_music::search_songs(&first_query).await {
+        Ok(candidates) => candidate_sets.push(candidates),
+        Err(error) => {
+            log::warn!("[aetherfy/music] InnerTube recherche initiale : {error}");
+            last_error = Some(error);
+        }
+    }
+
+    // La requête ciblée n'est faite que si les premiers résultats ne donnent
+    // pas un candidat suffisamment proche du titre/durée demandé.
+    if resolver::best_confidence(&request, &candidate_sets) < resolver::GOOD_ENOUGH {
+        match youtube_music::search_songs(&second_query).await {
+            Ok(candidates) => candidate_sets.push(candidates),
+            Err(error) => {
+                log::warn!("[aetherfy/music] InnerTube recherche audio : {error}");
+                last_error = Some(error);
+            }
+        }
+    }
+
+    // yt-dlp reste disponible pour les cas où InnerTube ne renvoie rien ou
+    // où les candidats ne sont pas assez fiables. Il n'est plus le chemin normal.
+    if resolver::best_confidence(&request, &candidate_sets) < resolver::GOOD_ENOUGH {
+        let fallback_pool = pool.clone();
+        let fallback_request = request.clone();
+        let fallback_queries = vec![first_query, second_query];
+        let fallback = blocking(move || {
+            let sync = VaultTubeSync::new(VaultTubeRepository::new(fallback_pool));
+            let mut sets = Vec::new();
+            let mut fallback_error = None;
+
+            for query in fallback_queries {
+                match sync.search(&query, Some("youtube")) {
+                    Ok(results) => {
+                        let candidates: Vec<Candidate> = results
+                            .into_iter()
+                            .filter(|result| result.kind == "video")
+                            .map(|result| Candidate {
+                                video_id: result.id,
+                                title: result.title,
+                                channel: result.channel.unwrap_or_default(),
+                                duration_s: result.duration_seconds,
+                            })
+                            .collect();
+
+                        let good_enough = resolver::best_confidence(
+                            &fallback_request,
+                            std::slice::from_ref(&candidates),
+                        ) >= resolver::GOOD_ENOUGH;
+                        sets.push(candidates);
+                        if good_enough {
+                            break;
+                        }
+                    }
+                    Err(error) => fallback_error = Some(error),
+                }
+            }
+            Ok::<_, String>((sets, fallback_error))
+        })
+        .await;
+
+        match fallback {
+            Ok((fallback_sets, fallback_error)) => {
+                candidate_sets.extend(fallback_sets);
+                if last_error.is_none() {
+                    last_error = fallback_error;
+                }
+            }
+            Err(error) => {
+                log::warn!("[aetherfy/music] fallback yt-dlp : {error}");
+                if last_error.is_none() {
+                    last_error = Some(error);
+                }
+            }
+        }
+    }
+
     blocking(move || {
-        let conn = pool.get().map_err(|e| e.to_string())?;
-        let request = ResolveRequest { mbid, artist, title, duration_ms };
-        let search_pool = pool.clone();
-        let search = move |query: &str| -> Result<Vec<Candidate>, String> {
-            let results = VaultTubeSync::new(VaultTubeRepository::new(search_pool.clone())).search(query, Some("youtube"))?;
-            Ok(results
-                .into_iter()
-                .filter(|r| r.kind == "video")
-                .map(|r| Candidate {
-                    video_id: r.id,
-                    title: r.title,
-                    channel: r.channel.unwrap_or_default(),
-                    duration_s: r.duration_seconds,
-                })
-                .collect())
-        };
-        resolver::resolve(&conn, &request, &search)
+        let conn = pool.get().map_err(|error| error.to_string())?;
+        resolver::resolve_with_candidate_sets(
+            &conn,
+            &request,
+            &candidate_sets,
+            last_error,
+        )
     })
     .await
 }

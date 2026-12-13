@@ -4,15 +4,41 @@
    sur les modales/popovers `position: fixed`), et désactivation auto sous Diffuser TV ou
    `prefers-reduced-motion: reduce`. */
 
-@keyframes avm-surface-reveal {
+@keyframes avm-surface-reveal-a {
   0% {
     opacity: 0;
-    transform: translateY(10px) scale(0.993);
-    filter: blur(5px);
+    transform: translateY(14px) scale(0.986);
+    filter: blur(10px) saturate(1.15);
   }
-  65% {
+  58% {
+    opacity: 0.96;
+    filter: blur(2.5px) saturate(1.06);
+  }
+  88% {
     opacity: 1;
-    filter: blur(0px);
+    filter: blur(0px) saturate(1);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+
+/* Clone strict pour relancer l'animation sur changement de route sans flash 2 frames. */
+@keyframes avm-surface-reveal-b {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.986);
+    filter: blur(10px) saturate(1.15);
+  }
+  58% {
+    opacity: 0.96;
+    filter: blur(2.5px) saturate(1.06);
+  }
+  88% {
+    opacity: 1;
+    filter: blur(0px) saturate(1);
   }
   100% {
     opacity: 1;
@@ -24,8 +50,8 @@
 @keyframes avm-panel-reveal {
   0% {
     opacity: 0;
-    transform: translateY(8px) scale(0.994);
-    filter: blur(4px);
+    transform: translateY(12px) scale(0.988);
+    filter: blur(8px) saturate(1.15);
   }
   100% {
     opacity: 1;
@@ -34,31 +60,68 @@
   }
 }
 
+/* Révélation individuelle de chaque tuile, affiche, carte et bouton :
+   défloutage progressif + lueur chromatique transitoire vers verre sombre net. */
 @keyframes avm-item-rise {
   0% {
     opacity: 0;
-    transform: translateY(12px) scale(0.985);
+    transform: translateY(18px) scale(0.96);
+    filter: blur(10px) saturate(1.28);
+    box-shadow:
+      0 0 0 1px rgba(34, 211, 238, 0.48),
+      0 0 24px rgba(124, 92, 255, 0.34),
+      0 0 36px rgba(236, 72, 153, 0.22);
+  }
+  48% {
+    opacity: 0.94;
+    filter: blur(3px) saturate(1.12);
+    box-shadow:
+      0 0 0 1px rgba(124, 92, 255, 0.3),
+      0 0 16px rgba(34, 211, 238, 0.2);
+  }
+  82% {
+    opacity: 1;
+    filter: blur(0.4px) saturate(1.03);
   }
   100% {
     opacity: 1;
     transform: none;
+    filter: none;
+  }
+}
+
+/* Balayage Bayer pixel-dither propre à chaque carte / tuile / affiche. */
+@keyframes avm-card-dither {
+  0% {
+    opacity: 0.96;
+    background-position: -145% 0;
+  }
+  38% {
+    opacity: 0.92;
+  }
+  84% {
+    opacity: 0.38;
+  }
+  100% {
+    opacity: 0;
+    background-position: 195% 0;
   }
 }
 
 @keyframes avm-dither-sweep {
   0% {
     opacity: 0;
-    transform: translate3d(-24%, 0, 0);
+    transform: translate3d(-90%, 0, 0);
   }
-  22% {
-    opacity: 0.9;
+  14% {
+    opacity: 1;
   }
-  75% {
-    opacity: 0.45;
+  78% {
+    opacity: 0.92;
   }
   100% {
     opacity: 0;
-    transform: translate3d(105%, 0, 0);
+    transform: translate3d(170%, 0, 0);
   }
 }
 
@@ -66,8 +129,11 @@
   0% {
     opacity: 0;
   }
-  20% {
+  10% {
     opacity: 1;
+  }
+  82% {
+    opacity: 0.95;
   }
   100% {
     opacity: 0;
@@ -79,6 +145,10 @@
    bloqué à 0 après une course exit/enter ; il n'existe plus. */
 .avm-route-slot {
   min-width: 0;
+}
+
+.avm-shell__content > .avm-route-slot > .avm-reveal-stage {
+  min-height: 48vh;
 }
 
 /* Surface de page / sous-vue : apparition fluide + balayage chromatique dithered one-shot */
@@ -93,109 +163,304 @@
   filter: none;
 }
 
-.avm-reveal-stage--animate {
+.avm-reveal-stage--a {
   /* `backwards` (et non `both`) : après l'animation, retour aux valeurs de repos
-     ci-dessus ; aucun état masqué persistant n'est conservé par le fill-mode. */
-  animation: avm-surface-reveal 360ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+     ci-dessus ; aucun état masqué persistant n'est conservé par le fill-mode.
+     `z-index: 3` maintient l'animation au-dessus du fond vidéo animé (`z-index: 1`)
+     pendant la révélation sans laisser de contexte d'empilement au repos. */
+  z-index: 3;
+  animation: avm-surface-reveal-a 680ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.avm-reveal-stage--b {
+  z-index: 3;
+  animation: avm-surface-reveal-b 680ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 .avm-dither-sweep {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  z-index: 2;
+  z-index: 20;
   overflow: hidden;
   border-radius: inherit;
   opacity: 0;
-  animation: avm-dither-edge 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: avm-dither-edge 880ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .avm-dither-sweep::before {
   content: "";
   position: absolute;
-  inset: -12% 0;
+  inset: -6% 0;
   width: 62%;
   background:
     linear-gradient(
-      90deg,
+      105deg,
       transparent 0%,
-      rgba(34, 211, 238, 0.14) 24%,
-      rgba(124, 92, 255, 0.22) 52%,
-      rgba(236, 72, 153, 0.14) 76%,
+      rgba(245, 158, 11, 0.45) 14%,
+      rgba(236, 72, 153, 0.68) 32%,
+      rgba(124, 92, 255, 0.78) 52%,
+      rgba(34, 211, 238, 0.72) 72%,
+      rgba(52, 211, 153, 0.38) 88%,
       transparent 100%
     );
-  /* Trame pixel-dither 8x8 type Bayer (évoque la vague chromatique pixelisée) */
-  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8'%3E%3Crect x='0' y='0' width='2' height='2' fill='%23fff' fill-opacity='0.95'/%3E%3Crect x='4' y='0' width='2' height='2' fill='%23fff' fill-opacity='0.45'/%3E%3Crect x='2' y='2' width='2' height='2' fill='%23fff' fill-opacity='0.75'/%3E%3Crect x='6' y='2' width='2' height='2' fill='%23fff' fill-opacity='0.25'/%3E%3Crect x='0' y='4' width='2' height='2' fill='%23fff' fill-opacity='0.55'/%3E%3Crect x='4' y='4' width='2' height='2' fill='%23fff' fill-opacity='0.9'/%3E%3Crect x='2' y='6' width='2' height='2' fill='%23fff' fill-opacity='0.3'/%3E%3Crect x='6' y='6' width='2' height='2' fill='%23fff' fill-opacity='0.7'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8'%3E%3Crect x='0' y='0' width='2' height='2' fill='%23fff' fill-opacity='0.95'/%3E%3Crect x='4' y='0' width='2' height='2' fill='%23fff' fill-opacity='0.45'/%3E%3Crect x='2' y='2' width='2' height='2' fill='%23fff' fill-opacity='0.75'/%3E%3Crect x='6' y='2' width='2' height='2' fill='%23fff' fill-opacity='0.25'/%3E%3Crect x='0' y='4' width='2' height='2' fill='%23fff' fill-opacity='0.55'/%3E%3Crect x='4' y='4' width='2' height='2' fill='%23fff' fill-opacity='0.9'/%3E%3Crect x='2' y='6' width='2' height='2' fill='%23fff' fill-opacity='0.3'/%3E%3Crect x='6' y='6' width='2' height='2' fill='%23fff' fill-opacity='0.7'/%3E%3C/svg%3E");
-  -webkit-mask-size: 6px 6px;
-  mask-size: 6px 6px;
+  /* Trame pixel-dither Bayer 8x8 nette (vague chromatique inspirée du motif vidéo) */
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Crect x='0' y='0' width='2' height='2' fill='%23fff' fill-opacity='1'/%3E%3Crect x='4' y='0' width='2' height='2' fill='%23fff' fill-opacity='0.65'/%3E%3Crect x='2' y='2' width='2' height='2' fill='%23fff' fill-opacity='0.9'/%3E%3Crect x='6' y='2' width='2' height='2' fill='%23fff' fill-opacity='0.45'/%3E%3Crect x='0' y='4' width='2' height='2' fill='%23fff' fill-opacity='0.75'/%3E%3Crect x='4' y='4' width='2' height='2' fill='%23fff' fill-opacity='1'/%3E%3Crect x='2' y='6' width='2' height='2' fill='%23fff' fill-opacity='0.5'/%3E%3Crect x='6' y='6' width='2' height='2' fill='%23fff' fill-opacity='0.85'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Crect x='0' y='0' width='2' height='2' fill='%23fff' fill-opacity='1'/%3E%3Crect x='4' y='0' width='2' height='2' fill='%23fff' fill-opacity='0.65'/%3E%3Crect x='2' y='2' width='2' height='2' fill='%23fff' fill-opacity='0.9'/%3E%3Crect x='6' y='2' width='2' height='2' fill='%23fff' fill-opacity='0.45'/%3E%3Crect x='0' y='4' width='2' height='2' fill='%23fff' fill-opacity='0.75'/%3E%3Crect x='4' y='4' width='2' height='2' fill='%23fff' fill-opacity='1'/%3E%3Crect x='2' y='6' width='2' height='2' fill='%23fff' fill-opacity='0.5'/%3E%3Crect x='6' y='6' width='2' height='2' fill='%23fff' fill-opacity='0.85'/%3E%3C/svg%3E");
+  -webkit-mask-size: 8px 8px;
+  mask-size: 8px 8px;
   mix-blend-mode: screen;
   will-change: transform, opacity;
-  animation: avm-dither-sweep 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: avm-dither-sweep 860ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* Panneau interne (onglets Paramètres, vues Musique/Épisodes) */
 .avm-panel-enter {
   /* `backwards` : même garantie que ci-dessus, aucun état masqué persistant. */
-  animation: avm-panel-reveal 300ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: avm-panel-reveal 540ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
-/* Échelonnement fluide des cartes et lignes (plafonné aux 12 premiers éléments visibles) */
-.avm-stagger-group > *,
-.avm-vh-grid > *,
-.avm-media-grid > *,
-.avm-home-row__scroll > * {
-  animation: avm-item-rise 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+/* Échelonnement fluide + défloutage sur CHAQUE tuile, affiche, carte, panneau et bouton
+   (`#root .avm-reveal-stage` assure la priorité sur d'anciens `avm-hx-rise` / `avm-hxp-rise`). */
+#root .avm-reveal-stage .avm-home-hero,
+#root .avm-reveal-stage .avm-hx-welcome,
+#root .avm-reveal-stage .avm-hxp-header,
+#root .avm-reveal-stage .avm-home-hero__actions > *,
+#root .avm-reveal-stage .avm-hxp-header__actions > *,
+#root .avm-reveal-stage .avm-title-page__wallpaper-actions > *,
+#root .avm-reveal-stage .avm-view-switch,
+#root .avm-reveal-stage .avm-hx-universes > .avm-hx-portal,
+#root .avm-reveal-stage .avm-hx-providers > *,
+#root .avm-reveal-stage .avm-hx-stats > *,
+#root .avm-reveal-stage .avm-home-row__scroll > *,
+#root .avm-reveal-stage .avm-category-grid > *,
+#root .avm-reveal-stage .avm-media-grid > *,
+#root .avm-reveal-stage .avm-media-list > *,
+#root .avm-reveal-stage .avm-libraries-grid > *,
+#root .avm-reveal-stage .avm-profile-list > *,
+#root .avm-reveal-stage .avm-stats-grid > *,
+#root .avm-reveal-stage .avm-pv-grid > *,
+#root .avm-reveal-stage .avm-photo-grid > *,
+#root .avm-reveal-stage .avm-vh-grid > *,
+#root .avm-reveal-stage .avm-mh-mixes > *,
+#root .avm-reveal-stage .avm-mh-recent-grid > *,
+#root .avm-reveal-stage .avm-mh-playlists > *,
+#root .avm-reveal-stage .avm-mh-subs > *,
+#root .avm-reveal-stage .afy-gate__portals > .afy-gate__portal,
+#root .avm-reveal-stage .avm-stagger-group > * {
+  animation: avm-item-rise 740ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
-.avm-stagger-group > *:nth-child(1),
-.avm-vh-grid > *:nth-child(1),
-.avm-media-grid > *:nth-child(1),
-.avm-home-row__scroll > *:nth-child(1) { animation-delay: 15ms; }
-.avm-stagger-group > *:nth-child(2),
-.avm-vh-grid > *:nth-child(2),
-.avm-media-grid > *:nth-child(2),
-.avm-home-row__scroll > *:nth-child(2) { animation-delay: 35ms; }
-.avm-stagger-group > *:nth-child(3),
-.avm-vh-grid > *:nth-child(3),
-.avm-media-grid > *:nth-child(3),
-.avm-home-row__scroll > *:nth-child(3) { animation-delay: 55ms; }
-.avm-stagger-group > *:nth-child(4),
-.avm-vh-grid > *:nth-child(4),
-.avm-media-grid > *:nth-child(4),
-.avm-home-row__scroll > *:nth-child(4) { animation-delay: 75ms; }
-.avm-stagger-group > *:nth-child(5),
-.avm-vh-grid > *:nth-child(5),
-.avm-media-grid > *:nth-child(5),
-.avm-home-row__scroll > *:nth-child(5) { animation-delay: 95ms; }
-.avm-stagger-group > *:nth-child(6),
-.avm-vh-grid > *:nth-child(6),
-.avm-media-grid > *:nth-child(6),
-.avm-home-row__scroll > *:nth-child(6) { animation-delay: 115ms; }
-.avm-stagger-group > *:nth-child(7),
-.avm-vh-grid > *:nth-child(7),
-.avm-media-grid > *:nth-child(7),
-.avm-home-row__scroll > *:nth-child(7) { animation-delay: 135ms; }
-.avm-stagger-group > *:nth-child(8),
-.avm-vh-grid > *:nth-child(8),
-.avm-media-grid > *:nth-child(8),
-.avm-home-row__scroll > *:nth-child(8) { animation-delay: 155ms; }
-.avm-stagger-group > *:nth-child(9),
-.avm-vh-grid > *:nth-child(9),
-.avm-media-grid > *:nth-child(9),
-.avm-home-row__scroll > *:nth-child(9) { animation-delay: 175ms; }
-.avm-stagger-group > *:nth-child(10),
-.avm-vh-grid > *:nth-child(10),
-.avm-media-grid > *:nth-child(10),
-.avm-home-row__scroll > *:nth-child(10) { animation-delay: 195ms; }
-.avm-stagger-group > *:nth-child(11),
-.avm-vh-grid > *:nth-child(11),
-.avm-media-grid > *:nth-child(11),
-.avm-home-row__scroll > *:nth-child(11) { animation-delay: 210ms; }
-.avm-stagger-group > *:nth-child(n + 12),
-.avm-vh-grid > *:nth-child(n + 12),
-.avm-media-grid > *:nth-child(n + 12),
-.avm-home-row__scroll > *:nth-child(n + 12) { animation-delay: 225ms; }
+/* Délais échelonnés (55 ms par élément jusqu'au 12e visible) */
+#root .avm-reveal-stage .avm-hx-universes > *:nth-child(1),
+#root .avm-reveal-stage .avm-hx-providers > *:nth-child(1),
+#root .avm-reveal-stage .avm-hx-stats > *:nth-child(1),
+#root .avm-reveal-stage .avm-home-row__scroll > *:nth-child(1),
+#root .avm-reveal-stage .avm-category-grid > *:nth-child(1),
+#root .avm-reveal-stage .avm-media-grid > *:nth-child(1),
+#root .avm-reveal-stage .avm-media-list > *:nth-child(1),
+#root .avm-reveal-stage .avm-libraries-grid > *:nth-child(1),
+#root .avm-reveal-stage .avm-profile-list > *:nth-child(1),
+#root .avm-reveal-stage .avm-stats-grid > *:nth-child(1),
+#root .avm-reveal-stage .avm-pv-grid > *:nth-child(1),
+#root .avm-reveal-stage .avm-photo-grid > *:nth-child(1),
+#root .avm-reveal-stage .avm-vh-grid > *:nth-child(1),
+#root .avm-reveal-stage .avm-mh-mixes > *:nth-child(1),
+#root .avm-reveal-stage .avm-mh-recent-grid > *:nth-child(1),
+#root .avm-reveal-stage .avm-mh-playlists > *:nth-child(1),
+#root .avm-reveal-stage .avm-mh-subs > *:nth-child(1),
+#root .avm-reveal-stage .afy-gate__portals > *:nth-child(1),
+#root .avm-reveal-stage .avm-home-hero__actions > *:nth-child(1),
+#root .avm-reveal-stage .avm-hxp-header__actions > *:nth-child(1),
+#root .avm-reveal-stage .avm-title-page__wallpaper-actions > *:nth-child(1),
+#root .avm-reveal-stage .avm-stagger-group > *:nth-child(1) { animation-delay: 25ms; }
+
+#root .avm-reveal-stage .avm-hx-universes > *:nth-child(2),
+#root .avm-reveal-stage .avm-hx-providers > *:nth-child(2),
+#root .avm-reveal-stage .avm-hx-stats > *:nth-child(2),
+#root .avm-reveal-stage .avm-home-row__scroll > *:nth-child(2),
+#root .avm-reveal-stage .avm-category-grid > *:nth-child(2),
+#root .avm-reveal-stage .avm-media-grid > *:nth-child(2),
+#root .avm-reveal-stage .avm-media-list > *:nth-child(2),
+#root .avm-reveal-stage .avm-libraries-grid > *:nth-child(2),
+#root .avm-reveal-stage .avm-profile-list > *:nth-child(2),
+#root .avm-reveal-stage .avm-stats-grid > *:nth-child(2),
+#root .avm-reveal-stage .avm-pv-grid > *:nth-child(2),
+#root .avm-reveal-stage .avm-photo-grid > *:nth-child(2),
+#root .avm-reveal-stage .avm-vh-grid > *:nth-child(2),
+#root .avm-reveal-stage .avm-mh-mixes > *:nth-child(2),
+#root .avm-reveal-stage .avm-mh-recent-grid > *:nth-child(2),
+#root .avm-reveal-stage .avm-mh-playlists > *:nth-child(2),
+#root .avm-reveal-stage .avm-mh-subs > *:nth-child(2),
+#root .avm-reveal-stage .afy-gate__portals > *:nth-child(2),
+#root .avm-reveal-stage .avm-home-hero__actions > *:nth-child(2),
+#root .avm-reveal-stage .avm-hxp-header__actions > *:nth-child(2),
+#root .avm-reveal-stage .avm-title-page__wallpaper-actions > *:nth-child(2),
+#root .avm-reveal-stage .avm-stagger-group > *:nth-child(2) { animation-delay: 80ms; }
+
+#root .avm-reveal-stage .avm-hx-universes > *:nth-child(3),
+#root .avm-reveal-stage .avm-hx-providers > *:nth-child(3),
+#root .avm-reveal-stage .avm-hx-stats > *:nth-child(3),
+#root .avm-reveal-stage .avm-home-row__scroll > *:nth-child(3),
+#root .avm-reveal-stage .avm-category-grid > *:nth-child(3),
+#root .avm-reveal-stage .avm-media-grid > *:nth-child(3),
+#root .avm-reveal-stage .avm-media-list > *:nth-child(3),
+#root .avm-reveal-stage .avm-libraries-grid > *:nth-child(3),
+#root .avm-reveal-stage .avm-profile-list > *:nth-child(3),
+#root .avm-reveal-stage .avm-stats-grid > *:nth-child(3),
+#root .avm-reveal-stage .avm-pv-grid > *:nth-child(3),
+#root .avm-reveal-stage .avm-photo-grid > *:nth-child(3),
+#root .avm-reveal-stage .avm-vh-grid > *:nth-child(3),
+#root .avm-reveal-stage .avm-mh-mixes > *:nth-child(3),
+#root .avm-reveal-stage .avm-mh-recent-grid > *:nth-child(3),
+#root .avm-reveal-stage .avm-mh-playlists > *:nth-child(3),
+#root .avm-reveal-stage .avm-mh-subs > *:nth-child(3),
+#root .avm-reveal-stage .avm-home-hero__actions > *:nth-child(3),
+#root .avm-reveal-stage .avm-hxp-header__actions > *:nth-child(3),
+#root .avm-reveal-stage .avm-title-page__wallpaper-actions > *:nth-child(3),
+#root .avm-reveal-stage .avm-stagger-group > *:nth-child(3) { animation-delay: 135ms; }
+
+#root .avm-reveal-stage .avm-hx-universes > *:nth-child(4),
+#root .avm-reveal-stage .avm-hx-providers > *:nth-child(4),
+#root .avm-reveal-stage .avm-home-row__scroll > *:nth-child(4),
+#root .avm-reveal-stage .avm-category-grid > *:nth-child(4),
+#root .avm-reveal-stage .avm-media-grid > *:nth-child(4),
+#root .avm-reveal-stage .avm-media-list > *:nth-child(4),
+#root .avm-reveal-stage .avm-libraries-grid > *:nth-child(4),
+#root .avm-reveal-stage .avm-profile-list > *:nth-child(4),
+#root .avm-reveal-stage .avm-stats-grid > *:nth-child(4),
+#root .avm-reveal-stage .avm-pv-grid > *:nth-child(4),
+#root .avm-reveal-stage .avm-photo-grid > *:nth-child(4),
+#root .avm-reveal-stage .avm-vh-grid > *:nth-child(4),
+#root .avm-reveal-stage .avm-mh-mixes > *:nth-child(4),
+#root .avm-reveal-stage .avm-mh-recent-grid > *:nth-child(4),
+#root .avm-reveal-stage .avm-mh-playlists > *:nth-child(4),
+#root .avm-reveal-stage .avm-mh-subs > *:nth-child(4),
+#root .avm-reveal-stage .avm-hxp-header__actions > *:nth-child(4),
+#root .avm-reveal-stage .avm-title-page__wallpaper-actions > *:nth-child(4),
+#root .avm-reveal-stage .avm-stagger-group > *:nth-child(4) { animation-delay: 190ms; }
+
+#root .avm-reveal-stage .avm-hx-universes > *:nth-child(5),
+#root .avm-reveal-stage .avm-hx-providers > *:nth-child(5),
+#root .avm-reveal-stage .avm-home-row__scroll > *:nth-child(5),
+#root .avm-reveal-stage .avm-category-grid > *:nth-child(5),
+#root .avm-reveal-stage .avm-media-grid > *:nth-child(5),
+#root .avm-reveal-stage .avm-media-list > *:nth-child(5),
+#root .avm-reveal-stage .avm-libraries-grid > *:nth-child(5),
+#root .avm-reveal-stage .avm-profile-list > *:nth-child(5),
+#root .avm-reveal-stage .avm-stats-grid > *:nth-child(5),
+#root .avm-reveal-stage .avm-pv-grid > *:nth-child(5),
+#root .avm-reveal-stage .avm-photo-grid > *:nth-child(5),
+#root .avm-reveal-stage .avm-vh-grid > *:nth-child(5),
+#root .avm-reveal-stage .avm-mh-recent-grid > *:nth-child(5),
+#root .avm-reveal-stage .avm-mh-playlists > *:nth-child(5),
+#root .avm-reveal-stage .avm-mh-subs > *:nth-child(5),
+#root .avm-reveal-stage .avm-title-page__wallpaper-actions > *:nth-child(5),
+#root .avm-reveal-stage .avm-stagger-group > *:nth-child(5) { animation-delay: 245ms; }
+
+#root .avm-reveal-stage .avm-hx-universes > *:nth-child(6),
+#root .avm-reveal-stage .avm-home-row__scroll > *:nth-child(6),
+#root .avm-reveal-stage .avm-category-grid > *:nth-child(6),
+#root .avm-reveal-stage .avm-media-grid > *:nth-child(6),
+#root .avm-reveal-stage .avm-media-list > *:nth-child(6),
+#root .avm-reveal-stage .avm-libraries-grid > *:nth-child(6),
+#root .avm-reveal-stage .avm-stats-grid > *:nth-child(6),
+#root .avm-reveal-stage .avm-pv-grid > *:nth-child(6),
+#root .avm-reveal-stage .avm-photo-grid > *:nth-child(6),
+#root .avm-reveal-stage .avm-vh-grid > *:nth-child(6),
+#root .avm-reveal-stage .avm-mh-recent-grid > *:nth-child(6),
+#root .avm-reveal-stage .avm-mh-playlists > *:nth-child(6),
+#root .avm-reveal-stage .avm-mh-subs > *:nth-child(6),
+#root .avm-reveal-stage .avm-title-page__wallpaper-actions > *:nth-child(6),
+#root .avm-reveal-stage .avm-stagger-group > *:nth-child(6) { animation-delay: 300ms; }
+
+#root .avm-reveal-stage .avm-hx-universes > *:nth-child(7),
+#root .avm-reveal-stage .avm-home-row__scroll > *:nth-child(7),
+#root .avm-reveal-stage .avm-category-grid > *:nth-child(7),
+#root .avm-reveal-stage .avm-media-grid > *:nth-child(7),
+#root .avm-reveal-stage .avm-media-list > *:nth-child(7),
+#root .avm-reveal-stage .avm-pv-grid > *:nth-child(7),
+#root .avm-reveal-stage .avm-photo-grid > *:nth-child(7),
+#root .avm-reveal-stage .avm-vh-grid > *:nth-child(7),
+#root .avm-reveal-stage .avm-mh-recent-grid > *:nth-child(7),
+#root .avm-reveal-stage .avm-stagger-group > *:nth-child(7) { animation-delay: 355ms; }
+
+#root .avm-reveal-stage .avm-hx-universes > *:nth-child(8),
+#root .avm-reveal-stage .avm-home-row__scroll > *:nth-child(8),
+#root .avm-reveal-stage .avm-category-grid > *:nth-child(8),
+#root .avm-reveal-stage .avm-media-grid > *:nth-child(8),
+#root .avm-reveal-stage .avm-media-list > *:nth-child(8),
+#root .avm-reveal-stage .avm-pv-grid > *:nth-child(8),
+#root .avm-reveal-stage .avm-photo-grid > *:nth-child(8),
+#root .avm-reveal-stage .avm-vh-grid > *:nth-child(8),
+#root .avm-reveal-stage .avm-mh-recent-grid > *:nth-child(8),
+#root .avm-reveal-stage .avm-stagger-group > *:nth-child(8) { animation-delay: 410ms; }
+
+#root .avm-reveal-stage .avm-home-row__scroll > *:nth-child(9),
+#root .avm-reveal-stage .avm-category-grid > *:nth-child(9),
+#root .avm-reveal-stage .avm-media-grid > *:nth-child(9),
+#root .avm-reveal-stage .avm-vh-grid > *:nth-child(9),
+#root .avm-reveal-stage .avm-stagger-group > *:nth-child(9) { animation-delay: 465ms; }
+
+#root .avm-reveal-stage .avm-home-row__scroll > *:nth-child(10),
+#root .avm-reveal-stage .avm-category-grid > *:nth-child(10),
+#root .avm-reveal-stage .avm-media-grid > *:nth-child(10),
+#root .avm-reveal-stage .avm-vh-grid > *:nth-child(10),
+#root .avm-reveal-stage .avm-stagger-group > *:nth-child(10) { animation-delay: 520ms; }
+
+#root .avm-reveal-stage .avm-home-row__scroll > *:nth-child(11),
+#root .avm-reveal-stage .avm-category-grid > *:nth-child(11),
+#root .avm-reveal-stage .avm-media-grid > *:nth-child(11),
+#root .avm-reveal-stage .avm-vh-grid > *:nth-child(11),
+#root .avm-reveal-stage .avm-stagger-group > *:nth-child(11) { animation-delay: 575ms; }
+
+#root .avm-reveal-stage .avm-home-row__scroll > *:nth-child(n + 12),
+#root .avm-reveal-stage .avm-category-grid > *:nth-child(n + 12),
+#root .avm-reveal-stage .avm-media-grid > *:nth-child(n + 12),
+#root .avm-reveal-stage .avm-vh-grid > *:nth-child(n + 12),
+#root .avm-reveal-stage .avm-stagger-group > *:nth-child(n + 12) { animation-delay: 620ms; }
+
+/* Onde pixel-dither chromatique individuelle sur chaque tuile, affiche et carte */
+#root .avm-reveal-stage .avm-episode-card {
+  position: relative;
+}
+
+#root .avm-reveal-stage .avm-hx-universes > .avm-hx-portal:not(.avm-hx-portal--tv)::after,
+#root .avm-reveal-stage .avm-home-row__scroll > .avm-home-poster::after,
+#root .avm-reveal-stage .avm-category-grid > .avm-card::after,
+#root .avm-reveal-stage .avm-media-grid > .avm-episode-card::after,
+#root .avm-reveal-stage .avm-vh-grid > .avm-vh-card::after,
+#root .avm-reveal-stage .avm-mh-mixes > .avm-mh-mix::after,
+#root .avm-reveal-stage .avm-mh-recent-grid > *::after,
+#root .avm-reveal-stage .afy-gate__portals > .afy-gate__portal::after,
+#root .avm-reveal-stage .avm-stagger-group > .avm-settings-card-slot > .avm-settings-section::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 6;
+  opacity: 0;
+  background-image:
+    linear-gradient(
+      112deg,
+      transparent 0%,
+      rgba(245, 158, 11, 0.58) 18%,
+      rgba(236, 72, 153, 0.78) 38%,
+      rgba(124, 92, 255, 0.85) 56%,
+      rgba(34, 211, 238, 0.78) 76%,
+      transparent 100%
+    );
+  background-size: 165% 100%;
+  background-repeat: no-repeat;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Crect x='0' y='0' width='2' height='2' fill='%23fff' fill-opacity='1'/%3E%3Crect x='4' y='0' width='2' height='2' fill='%23fff' fill-opacity='0.65'/%3E%3Crect x='2' y='2' width='2' height='2' fill='%23fff' fill-opacity='0.9'/%3E%3Crect x='6' y='2' width='2' height='2' fill='%23fff' fill-opacity='0.45'/%3E%3Crect x='0' y='4' width='2' height='2' fill='%23fff' fill-opacity='0.75'/%3E%3Crect x='4' y='4' width='2' height='2' fill='%23fff' fill-opacity='1'/%3E%3Crect x='2' y='6' width='2' height='2' fill='%23fff' fill-opacity='0.5'/%3E%3Crect x='6' y='6' width='2' height='2' fill='%23fff' fill-opacity='0.85'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Crect x='0' y='0' width='2' height='2' fill='%23fff' fill-opacity='1'/%3E%3Crect x='4' y='0' width='2' height='2' fill='%23fff' fill-opacity='0.65'/%3E%3Crect x='2' y='2' width='2' height='2' fill='%23fff' fill-opacity='0.9'/%3E%3Crect x='6' y='2' width='2' height='2' fill='%23fff' fill-opacity='0.45'/%3E%3Crect x='0' y='4' width='2' height='2' fill='%23fff' fill-opacity='0.75'/%3E%3Crect x='4' y='4' width='2' height='2' fill='%23fff' fill-opacity='1'/%3E%3Crect x='2' y='6' width='2' height='2' fill='%23fff' fill-opacity='0.5'/%3E%3Crect x='6' y='6' width='2' height='2' fill='%23fff' fill-opacity='0.85'/%3E%3C/svg%3E");
+  -webkit-mask-size: 7px 7px;
+  mask-size: 7px 7px;
+  mix-blend-mode: screen;
+  animation: avm-card-dither 780ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: inherit;
+}
 
 /* Pilules actives animées par Framer Motion (`layoutId`) */
 .avm-motion-tab {
@@ -271,14 +536,13 @@
 
 /* Accessibilité + Smart TV Diffuser : zéro surcharge GPU/animation inutile */
 @media (prefers-reduced-motion: reduce) {
-  .avm-reveal-stage--animate,
+  .avm-reveal-stage--a,
+  .avm-reveal-stage--b,
   .avm-dither-sweep,
   .avm-dither-sweep::before,
   .avm-panel-enter,
-  .avm-stagger-group > *,
-  .avm-vh-grid > *,
-  .avm-media-grid > *,
-  .avm-home-row__scroll > * {
+  #root .avm-reveal-stage * ,
+  #root .avm-reveal-stage *::after {
     animation: none !important;
   }
   .avm-dither-sweep {
@@ -286,14 +550,13 @@
   }
 }
 
-[data-diffuser="1"] .avm-reveal-stage--animate,
+[data-diffuser="1"] .avm-reveal-stage--a,
+[data-diffuser="1"] .avm-reveal-stage--b,
 [data-diffuser="1"] .avm-dither-sweep,
 [data-diffuser="1"] .avm-dither-sweep::before,
 [data-diffuser="1"] .avm-panel-enter,
-[data-diffuser="1"] .avm-stagger-group > *,
-[data-diffuser="1"] .avm-vh-grid > *,
-[data-diffuser="1"] .avm-media-grid > *,
-[data-diffuser="1"] .avm-home-row__scroll > * {
+[data-diffuser="1"] #root .avm-reveal-stage *,
+[data-diffuser="1"] #root .avm-reveal-stage *::after {
   animation: none !important;
 }
 

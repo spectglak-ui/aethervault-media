@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { AnimatePresence, motion } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
-import { AVM_EASE, AvmActivePill, AvmRevealStage } from "../components/motionTransitions";
+import { AvmActivePill, AvmRevealStage } from "../components/motionTransitions";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { AppStatus, VaultStatus } from "@aethervault/shared-types";
@@ -50,6 +49,7 @@ import { useActiveProfile } from "../profile/ActiveProfileContext";
 import { privacyApi } from "../features/privacy/api";
 import "./pages.css";
 import { autoScanApi, metadataApi } from "../features/settings/api";
+import { isScanBoosterEnabled, setScanBoosterEnabled } from "../features/library/scanBooster";
 import { playerApi, type CinemaLevel, type SpatialLevel } from "../features/player/api";
 import { usePlayer } from "../player/PlayerContext";
 import {
@@ -58,6 +58,7 @@ import {
   TRANSPARENT_THEME_VARS,
 } from "../theme/persistedCustomTheme";
 import { RenderQualitySection } from "./RenderQualitySection";
+import { EqualizerSettingsSection } from "../features/playerSettings/EqualizerSettingsSection";
 import { readCategoryBackdropHidden, CATEGORY_BACKDROP_EVENT } from "../hooks/useCategoryBackdropHidden";
 import {
   loadPrefetchSettings,
@@ -678,6 +679,32 @@ function AutoScanSettingsSection() {
         {t("settingsFull.autoScan.description")}
       </p>
       {error && <p style={{ color: "var(--color-danger, #e5484d)" }}>{error}</p>}
+    </section>
+  );
+}
+
+/** Active ou désactive le booster de découvertes affiché en fin de scan avec nouveautés. */
+function ScanBoosterSettingsSection() {
+  const { t } = useI18n();
+  const [enabled, setEnabled] = useState<boolean>(() => isScanBoosterEnabled());
+  const toggle = (next: boolean) => {
+    setScanBoosterEnabled(next);
+    setEnabled(next);
+  };
+  return (
+    <section className="avm-settings-section">
+      <h2>{t("settingsFull.scanBooster.title")}</h2>
+      <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(e) => toggle(e.target.checked)}
+        />
+        {t("settingsFull.scanBooster.label")}
+      </label>
+      <p className="avm-settings-muted">
+        {t("settingsFull.scanBooster.description")}
+      </p>
     </section>
   );
 }
@@ -1910,6 +1937,12 @@ export function SettingsPage() {
         render: () => <AudioSection />,
       },
       {
+        id: "equalizer",
+        category: "playback",
+        keywords: `${t("settingsFull.equalizer.title")} egaliseur eq profil basse clarte surround`,
+        render: () => <EqualizerSettingsSection />,
+      },
+      {
         id: "uiSounds",
         category: "playback",
         keywords: `${t("settingsFull.uiSounds.title")} sons interface clic volume`,
@@ -1926,6 +1959,12 @@ export function SettingsPage() {
         category: "libraries",
         keywords: `${t("settingsFull.autoScan.title")} scan dossier bibliotheque auto`,
         render: () => <AutoScanSettingsSection />,
+      },
+      {
+        id: "scanBooster",
+        category: "libraries",
+        keywords: `${t("settingsFull.scanBooster.title")} booster carte ticket foil scan decouverte`,
+        render: () => <ScanBoosterSettingsSection />,
       },
       {
         id: "tmdb",
@@ -2036,47 +2075,37 @@ export function SettingsPage() {
         </aside>
 
         <div className="avm-settings-content">
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div
-              key={isSearching ? "settings-search" : `settings-${activeTab}`}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0, transition: { duration: 0.09, ease: AVM_EASE } }}
-              transition={{ duration: 0.14, ease: AVM_EASE }}
-            >
-              <AvmRevealStage
-                revealKey={isSearching ? "settings-search" : `settings-${activeTab}`}
-                className="avm-settings-content"
-                sweep={!isSearching}
-              >
-                {!isSearching && (
-                  <header className="avm-settings-cat-head">
-                    <div className="avm-settings-cat-head__ico">
-                      <ActiveIcon size={20} />
-                    </div>
-                    <div>
-                      <h2>{t(activeCategory.titleKey)}</h2>
-                      <p>{t(activeCategory.descKey)}</p>
-                    </div>
-                  </header>
-                )}
+          <AvmRevealStage
+            revealKey={isSearching ? "settings-search" : `settings-${activeTab}`}
+            className="avm-settings-content"
+            sweep={!isSearching}
+          >
+            {!isSearching && (
+              <header className="avm-settings-cat-head">
+                <div className="avm-settings-cat-head__ico">
+                  <ActiveIcon size={20} />
+                </div>
+                <div>
+                  <h2>{t(activeCategory.titleKey)}</h2>
+                  <p>{t(activeCategory.descKey)}</p>
+                </div>
+              </header>
+            )}
 
-                {visibleItems.length === 0 ? (
-                  <div className="avm-settings-empty">
-                    <p>{t("settingsFull.nav.noSearchMatch")}</p>
+            {visibleItems.length === 0 ? (
+              <div className="avm-settings-empty">
+                <p>{t("settingsFull.nav.noSearchMatch")}</p>
+              </div>
+            ) : (
+              <div className="avm-settings-cards avm-stagger-group">
+                {visibleItems.map((item) => (
+                  <div key={item.id} className="avm-settings-card-slot">
+                    {item.render()}
                   </div>
-                ) : (
-                  <div className="avm-settings-cards avm-stagger-group">
-                    {visibleItems.map((item) => (
-                      <div key={item.id} className="avm-settings-card-slot">
-                        {item.render()}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </AvmRevealStage>
-            </motion.div>
-          </AnimatePresence>
+                ))}
+              </div>
+            )}
+          </AvmRevealStage>
         </div>
       </div>
     </div>

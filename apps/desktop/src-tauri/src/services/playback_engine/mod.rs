@@ -336,28 +336,130 @@ impl CinemaLevel {
     }
 }
 
-/// Valeur de la propriété mpv `af` pour une combinaison spatialisation +
-/// cinéma (chaîne vide = aucun filtre). Ordre : spatialisation, puis
-/// couleur/salle du cinéma, puis un limiteur de crêtes SANS normalisation de
-/// volume (`level=disabled`) dès que la chaîne peut dépasser 0 dBFS
-/// (élargissement moyen/fort, ou n'importe quel niveau de cinéma).
-fn build_audio_filter(spatial: SpatialLevel, cinema: CinemaLevel) -> String {
-    let mut parts: Vec<&str> = Vec::new();
+/// Fréquences des 10 bandes de l'égaliseur graphique (Hz).
+pub const EQ_BAND_FREQUENCIES: [u32; 10] = [62, 115, 250, 450, 630, 1250, 2700, 5300, 7500, 13000];
+
+/// Paramètres de l'égaliseur 10 bandes + effets DSP complémentaires.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct EqualizerFilterConfig {
+    pub enabled: bool,
+    pub bands: [f32; 10],
+    pub clarity: u8,
+    pub ambience: u8,
+    pub surround: u8,
+    pub dynamic_boost: u8,
+    pub bass_boost: u8,
+}
+
+impl Default for EqualizerFilterConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            bands: [0.0; 10],
+            clarity: 0,
+            ambience: 0,
+            surround: 0,
+            dynamic_boost: 0,
+            bass_boost: 0,
+        }
+    }
+}
+
+impl EqualizerFilterConfig {
+    pub fn sanitized(mut self) -> Self {
+        for g in &mut self.bands {
+            *g = if g.is_finite() { g.clamp(-12.0, 12.0) } else { 0.0 };
+        }
+        self.clarity = self.clarity.min(10);
+        self.ambience = self.ambience.min(10);
+        self.surround = self.surround.min(10);
+        self.dynamic_boost = self.dynamic_boost.min(10);
+        self.bass_boost = self.bass_boost.min(10);
+        self
+    }
+
+    pub fn is_active(&self) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        self.bands.iter().any(|g| g.abs() >= 0.05)
+            || self.clarity > 0
+            || self.ambience > 0
+            || self.surround > 0
+            || self.dynamic_boost > 0
+            || self.bass_boost > 0
+    }
+
+    fn append_parts(&self, out: &mut Vec<String>, spatial: SpatialLevel) {
+        if !self.is_active() {
+            return;
+        }
+        if self.bass_boost > 0 {
+            let g = f32::from(self.bass_boost) * 0.7;
+            out.push(format!("bass=g={g:.1}:f=85:w=0.65"));
+        }
+        for (idx, freq) in EQ_BAND_FREQUENCIES.iter().enumerate() {
+            let g = self.bands[idx];
+            if g.abs() >= 0.05 {
+                out.push(format!("equalizer=f={freq}:t=q:w=1.41:g={g:.1}"));
+            }
+        }
+        if self.clarity > 0 {
+            let g_mid = f32::from(self.clarity) * 0.55;
+            let g_air = f32::from(self.clarity) * 0.45;
+            out.push(format!("equalizer=f=3200:t=q:w=1.2:g={g_mid:.1}"));
+            out.push(format!("equalizer=f=9500:t=q:w=1.2:g={g_air:.1}"));
+        }
+        if self.surround > 0 && matches!(spatial, SpatialLevel::Off | SpatialLevel::Light) {
+            let m = 1.0 + f32::from(self.surround) * 0.09;
+            out.push(format!("extrastereo=m={m:.2}"));
+        }
+        if self.ambience > 0 {
+            let d1 = f32::from(self.ambience) * 0.028;
+            let d2 = f32::from(self.ambience) * 0.018;
+            out.push(format!(
+                "aecho=in_gain=1:out_gain=0.94:delays=24|48:decays={d1:.2}|{d2:.2}"
+            ));
+        }
+        if self.dynamic_boost > 0 {
+            let makeup = f32::from(self.dynamic_boost) * 0.45;
+            out.push(format!(
+                "acompressor=threshold=-20dB:ratio=2.2:attack=15:release=180:makeup={makeup:.1}dB"
+            ));
+        }
+    }
+}
+
+/// Valeur de la propriété mpv `af` pour spatialisation + cinéma + égaliseur.
+fn build_audio_filter_with_eq(
+    spatial: SpatialLevel,
+    cinema: CinemaLevel,
+    eq: &EqualizerFilterConfig,
+) -> String {
+    let mut parts: Vec<String> = Vec::new();
     if spatial != SpatialLevel::Off {
-        parts.push(spatial.graph());
+        parts.push(spatial.graph().to_string());
     }
     if cinema != CinemaLevel::Off {
-        parts.push(cinema.graph());
+        parts.push(cinema.graph().to_string());
     }
+    let eq_active = eq.is_active();
+    eq.append_parts(&mut parts, spatial);
     if parts.is_empty() {
         return String::new();
     }
     let needs_limiter = matches!(spatial, SpatialLevel::Medium | SpatialLevel::Strong)
-        || cinema != CinemaLevel::Off;
+        || cinema != CinemaLevel::Off
+        || eq_active;
     if needs_limiter {
-        parts.push("alimiter=limit=0.97:level=disabled");
+        parts.push("alimiter=limit=0.97:level=disabled".to_string());
     }
     format!("lavfi=[{}]", parts.join(","))
+}
+
+#[cfg(test)]
+fn build_audio_filter(spatial: SpatialLevel, cinema: CinemaLevel) -> String {
+    build_audio_filter_with_eq(spatial, cinema, &EqualizerFilterConfig::default())
 }
 
 pub struct PlaybackEngineHandle {
@@ -367,6 +469,8 @@ pub struct PlaybackEngineHandle {
     /// 0.5.0 : dernière source chargée (vidéo, audio séparé éventuel).
     /// `Arc` : le rechargement correctif de `attach_surface` la relit APRÈS son délai.
     last_source: Arc<Mutex<Option<(String, Option<String>)>>>,
+    /// En-têtes HTTP du flux audio direct, conservés pour le rechargement de surface.
+    last_source_headers: Arc<Mutex<Vec<String>>>,
     /// Incrémenté à CHAQUE chargement de média (fichier local, flux, audio seul) : permet à
     /// `attach_surface` de savoir qu'un chargement plus récent a eu lieu pendant son délai.
     load_epoch: Arc<AtomicU64>,
@@ -406,6 +510,11 @@ pub struct PlaybackEngineHandle {
     /// chaîne mpv (`SPATIAL_UNKNOWN` si inconnue) : évite de reconstruire la
     /// chaîne audio à chaque morceau.
     audio_applied: AtomicU8,
+    /// Configuration de l'égaliseur graphique 10 bandes + effets DSP,
+    /// ré-appliquée avec la spatialisation/cinéma à chaque chargement.
+    equalizer: Mutex<EqualizerFilterConfig>,
+    equalizer_rev: AtomicU64,
+    audio_applied_eq_rev: AtomicU64,
 }
 
 pub enum PlaybackEngineState {
@@ -550,6 +659,29 @@ impl PlaybackEngineHandle {
         let _ = set_option(&functions, mpv, "sws-allow-zimg", "yes");
         let _ = set_option(&functions, mpv, "osd-level", "0");
         let _ = set_option(&functions, mpv, "video-osd", "no");
+        // Diagnostic temporaire : journal mpv détaillé activé uniquement si
+        // AVM_MPV_LOG_FILE est défini dans l'environnement du processus.
+        // Le fichier peut contenir des URL de flux temporaires : ne pas le
+        // publier sans en retirer les paramètres de signature / jetons.
+        if let Ok(log_path) = std::env::var("AVM_MPV_LOG_FILE") {
+            match set_option(&functions, mpv, "log-file", &log_path) {
+                Ok(()) => match set_option(&functions, mpv, "msg-level", "all=debug") {
+                    Ok(()) => log::info!(
+                        "[playback] journal MPV détaillé activé : {}",
+                        log_path
+                    ),
+                    Err(err) => log::warn!(
+                        "[playback] impossible de régler msg-level MPV : {}",
+                        err
+                    ),
+                },
+                Err(err) => log::warn!(
+                    "[playback] impossible d'activer le fichier journal MPV : {}",
+                    err
+                ),
+            }
+        }
+
         let rc = unsafe { (functions.initialize)(mpv.0) };
         if rc < 0 {
             return Err(error_string(&functions, rc));
@@ -567,6 +699,7 @@ impl PlaybackEngineHandle {
             mpv,
             surface: Mutex::new(None),
             last_source: Arc::new(Mutex::new(None)),
+            last_source_headers: Arc::new(Mutex::new(Vec::new())),
             load_epoch: Arc::new(AtomicU64::new(0)),
             request_epoch: Arc::new(AtomicU64::new(0)),
             stream_cache: Arc::new(StreamCache::new(PREFETCH_TTL, PREFETCH_MAX_ENTRIES)),
@@ -579,6 +712,9 @@ impl PlaybackEngineHandle {
             spatial_level: AtomicU8::new(SpatialLevel::Off.as_u8()),
             cinema_level: AtomicU8::new(CinemaLevel::Off.as_u8()),
             audio_applied: AtomicU8::new(SPATIAL_UNKNOWN),
+            equalizer: Mutex::new(EqualizerFilterConfig::default()),
+            equalizer_rev: AtomicU64::new(0),
+            audio_applied_eq_rev: AtomicU64::new(0),
         });
         std::thread::spawn(move || run_event_thread(functions, mpv, app_handle, gate));
         spawn_pot_prewarm(handle.clone());
@@ -602,7 +738,7 @@ impl PlaybackEngineHandle {
         // armée pour les flux réseau) — évite qu'une session audio
         // précédente ne « fuie » vers une session vidéo.
         self.audio_session.store(false, Ordering::Relaxed);
-        self.load_inner(path, req_epoch)
+        self.load_inner(path, req_epoch, false)
     }
 
     /// 0.6.1 : chargement avec mode explicite ("audio" | "video").
@@ -610,41 +746,63 @@ impl PlaybackEngineHandle {
     /// lecture immédiate de chaque piste suivante d'une playlist.
     pub fn load_with_mode(&self, path: &str, mode: Option<&str>) -> Result<(), String> {
         let req_epoch = self.request_epoch.fetch_add(1, Ordering::SeqCst) + 1;
-        self.audio_session
-            .store(mode == Some("audio"), Ordering::Relaxed);
-        self.load_inner(path, req_epoch)
+        let audio_only = mode == Some("audio");
+        self.audio_session.store(audio_only, Ordering::Relaxed);
+        self.load_inner(path, req_epoch, audio_only)
     }
 
-    fn load_inner(&self, path: &str, req_epoch: u64) -> Result<(), String> {
+    fn load_inner(&self, path: &str, req_epoch: u64, audio_only: bool) -> Result<(), String> {
         if path.starts_with("http://") || path.starts_with("https://") {
             let pref = *self
                 .preferred_quality
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
-            return self.load_url_quality_inner_with_epoch(path, pref, req_epoch);
+            return self.load_url_quality_inner_with_epoch(path, pref, req_epoch, audio_only);
         }
-        self.load_direct(path)
+        self.load_direct(path, audio_only)
     }
 
-    fn load_direct(&self, path: &str) -> Result<(), String> {
+    fn load_direct(&self, path: &str, audio_only: bool) -> Result<(), String> {
         // Spatialisation : chaîne audio dans l'état voulu AVANT le loadfile.
         self.apply_audio_filter();
         self.load_epoch.fetch_add(1, Ordering::SeqCst);
         *self.last_source.lock().unwrap_or_else(|p| p.into_inner()) =
             Some((path.to_string(), None));
+        self.last_source_headers.lock().unwrap_or_else(|p| p.into_inner()).clear();
         // 0.6.0 (visualiseur) : pour un fichier local, l'origine = le chemin lui-même.
         *self.audio_origin.lock().unwrap_or_else(|p| p.into_inner()) =
             Some(path.to_string());
         if path.starts_with("http://") || path.starts_with("https://") {
-            // 0.5.3 : flux réseau → start gate (pause jusqu'à 30 % de buffer).
-            self.gate.arm();
-            self.command(&["set", "pause", "yes"])?;
-            self.command(&["loadfile", path, "replace"])?;
-            Ok(())
+            // 0.5.3 : flux réseau → start gate (pause jusqu'à 30 % de buffer),
+            // sauf en mode audio.
+            if audio_only {
+                self.gate.disarm();
+                if self
+                    .command(&["loadfile", path, "replace", "0", "ytdl=no,vid=no"])
+                    .is_err()
+                {
+                    self.command(&["loadfile", path, "replace"])?;
+                }
+                self.set_paused(false)
+            } else {
+                self.gate.arm();
+                self.command(&["set", "pause", "yes"])?;
+                self.command(&["loadfile", path, "replace"])?;
+                Ok(())
+            }
         } else {
             // Fichier local : lecture immédiate, pas de gate.
             self.gate.disarm();
-            self.command(&["loadfile", path, "replace"])?;
+            if audio_only {
+                if self
+                    .command(&["loadfile", path, "replace", "0", "vid=no"])
+                    .is_err()
+                {
+                    self.command(&["loadfile", path, "replace"])?;
+                }
+            } else {
+                self.command(&["loadfile", path, "replace"])?;
+            }
             self.set_paused(false)
         }
     }
@@ -689,10 +847,10 @@ impl PlaybackEngineHandle {
         let t0 = Instant::now();
         let pot = self.pot_extractor_args();
         let result = match kind {
-            PrefetchKind::Audio => extract_audio_url(&ytdlp, target, &pot)
-                .map(|a| ResolvedStream { video: a, audio: None }),
+            PrefetchKind::Audio => extract_verified_audio_url(&ytdlp, target, &pot)
+                .map(|a| ResolvedStream { video: a.url, audio: None, http_headers: a.http_headers }),
             PrefetchKind::Video => match cobalt_extract(target, None) {
-                Some(c) => Ok(ResolvedStream { video: c, audio: None }),
+                Some(c) => Ok(ResolvedStream { video: c, audio: None, http_headers: Vec::new() }),
                 None => resolve_video_auto(&ytdlp, target, &pot, prefer_avc()),
             },
         };
@@ -712,7 +870,8 @@ impl PlaybackEngineHandle {
     /// 3. yt-dlp cascade tv/android/ios (fallback) — 720p H.264
     pub fn load_url_quality(&self, url: &str, height: Option<i64>) -> Result<(), String> {
         let req_epoch = self.request_epoch.fetch_add(1, Ordering::SeqCst) + 1;
-        self.load_url_quality_inner_with_epoch(url, height, req_epoch)
+        let audio_only = self.audio_session.load(Ordering::Relaxed);
+        self.load_url_quality_inner_with_epoch(url, height, req_epoch, audio_only)
     }
 
     fn load_url_quality_inner_with_epoch(
@@ -720,9 +879,10 @@ impl PlaybackEngineHandle {
         url: &str,
         height: Option<i64>,
         req_epoch: u64,
+        audio_only: bool,
     ) -> Result<(), String> {
         let t0 = Instant::now();
-        let res = self.load_url_quality_inner(url, height, req_epoch);
+        let res = self.load_url_quality_inner(url, height, req_epoch, audio_only);
         log::info!(
             "[playback] load_url_quality terminé en {} ms (ok={}, thread={:?})",
             t0.elapsed().as_millis(),
@@ -741,6 +901,7 @@ impl PlaybackEngineHandle {
         url: &str,
         height: Option<i64>,
         req_epoch: u64,
+        audio_only: bool,
     ) -> Result<(), String> {
         // 0.9.2 — flux direct (HLS/HTTP) : mpv lit l'URL telle quelle,
         // sans Cobalt ni yt-dlp (démarrage immédiat, aucun échec d'extraction).
@@ -751,10 +912,10 @@ impl PlaybackEngineHandle {
             log::info!("[playback] flux direct détecté : {url} (lecture immédiate, pas d'extraction)");
             *self.audio_origin.lock().unwrap_or_else(|p| p.into_inner()) =
                 Some(url.to_string());
-            return self.load_split(url, None);
+            return self.load_split(url, None, audio_only);
         }
         log::info!(
-            "[playback] extraction des flux : {url} (qualité : {:?})",
+            "[playback] extraction des flux : {url} (qualité : {:?}, audio_only={audio_only})",
             height
         );
         // 0.6.0 (visualiseur) : mémorise l'URL d'origine AVANT toute
@@ -763,23 +924,23 @@ impl PlaybackEngineHandle {
         *self.audio_origin.lock().unwrap_or_else(|p| p.into_inner()) =
             Some(url.to_string());
         // Musique (session audio) : flux audio seul, jamais la cascade vidéo (qualités 1080p/720p).
-        if self.audio_session.load(Ordering::Relaxed) {
+        if audio_only {
             // Préchargé pendant la piste précédente : démarrage sans extraction.
             if let Some(ready) = self.stream_cache.get(PrefetchKind::Audio, url) {
                 if self.is_request_stale(req_epoch) {
                     return Ok(());
                 }
                 log::info!("[playback] piste préchargée utilisée : extraction évitée");
-                return self.load_split(&ready.video, None);
+                return self.load_audio_stream(&ready.video, &ready.http_headers);
             }
             let ytdlp = locate_ytdlp().ok_or_else(|| "yt-dlp introuvable".to_string())?;
             log::info!("[playback] extraction AUDIO seul : {url}");
-            let audio = extract_audio_url(&ytdlp, url, &self.pot_extractor_args())?;
+            let audio = extract_verified_audio_url(&ytdlp, url, &self.pot_extractor_args())?;
             if self.is_request_stale(req_epoch) {
                 log::info!("[playback] piste audio obsolète ignorée après extraction");
                 return Ok(());
             }
-            return self.load_split(&audio, None);
+            return self.load_audio_stream(&audio.url, &audio.http_headers);
         }
         // Vidéo en qualité automatique : flux préchargé pendant la vidéo précédente (Cobalt ou
         // yt-dlp, selon ce qui a répondu à ce moment-là).
@@ -789,7 +950,7 @@ impl PlaybackEngineHandle {
                     return Ok(());
                 }
                 log::info!("[playback] vidéo préchargée utilisée : extraction évitée");
-                return self.load_split(&ready.video, ready.audio.as_deref());
+                return self.load_split(&ready.video, ready.audio.as_deref(), false);
             }
         }
         // 1. Cobalt d'abord (si dispo, le plus rapide).
@@ -798,7 +959,7 @@ impl PlaybackEngineHandle {
                 return Ok(());
             }
             log::info!("[playback] lecture via Cobalt (qualité {:?})", height);
-            return self.load_split(&cobalt_url, None);
+            return self.load_split(&cobalt_url, None, false);
         }
         log::info!("[playback] Cobalt indisponible — bascule yt-dlp");
         let ytdlp = locate_ytdlp().ok_or_else(|| "yt-dlp introuvable".to_string())?;
@@ -821,7 +982,7 @@ impl PlaybackEngineHandle {
                         }
                         let (video, audio) = urls_from_json(&json);
                         log::info!("[playback] {h}p exacte via web+POT");
-                        self.load_split(&video, audio.as_deref())?;
+                        self.load_split(&video, audio.as_deref(), false)?;
                         if resume > 1.0 {
                             let _ = self.command(&["seek", &format!("{resume:.3}"), "absolute"]);
                         }
@@ -847,7 +1008,7 @@ impl PlaybackEngineHandle {
                         }
                         let (video, audio) = urls_from_json(&json);
                         log::info!("[playback] {h}p exacte via client {:?}", extra);
-                        self.load_split(&video, audio.as_deref())?;
+                        self.load_split(&video, audio.as_deref(), false)?;
                         if resume > 1.0 {
                             let _ = self.command(&["seek", &format!("{resume:.3}"), "absolute"]);
                         }
@@ -862,49 +1023,76 @@ impl PlaybackEngineHandle {
         if self.is_request_stale(req_epoch) {
             return Ok(());
         }
-        self.load_split(&stream.video, stream.audio.as_deref())
+        self.load_split(&stream.video, stream.audio.as_deref(), false)
+    }
+
+    /// Charge un flux audio YouTube déjà résolu. Les en-têtes renvoyés par yt-dlp
+    /// doivent accompagner l’URL signée Googlevideo, sinon le CDN peut répondre 403.
+    fn load_audio_stream(&self, url: &str, headers: &[String]) -> Result<(), String> {
+        self.apply_audio_filter();
+        self.load_epoch.fetch_add(1, Ordering::SeqCst);
+        *self.last_source.lock().unwrap_or_else(|p| p.into_inner()) =
+            Some((url.to_string(), None));
+        *self.last_source_headers.lock().unwrap_or_else(|p| p.into_inner()) = headers.to_vec();
+        self.gate.disarm();
+        let opts = mpv_direct_stream_options(headers, Some("vid=no"));
+        if self
+            .command(&["loadfile", url, "replace", "0", &opts])
+            .is_err()
+        {
+            log::warn!("[playback] loadfile audio avec options complètes refusé — repli allégé");
+            if self
+                .command(&["loadfile", url, "replace", "0", "ytdl=no,vid=no"])
+                .is_err()
+            {
+                self.command(&["loadfile", url, "replace"])?;
+            }
+        }
+        self.set_paused(false)
     }
 
     /// Charge un flux vidéo (+ piste audio séparée éventuelle).
     /// 0.5.3 : arme la start gate (pause jusqu'à 30 % de buffer) —
     /// 0.6.1 : SAUF en session audio explicite (lecture immédiate).
-    fn load_split(&self, video: &str, audio: Option<&str>) -> Result<(), String> {
+    fn load_split(&self, video: &str, audio: Option<&str>, audio_only: bool) -> Result<(), String> {
         // Spatialisation : chaîne audio dans l'état voulu AVANT le loadfile
         // (couvre AetherFy, TV/HLS, changement de qualité…).
         self.apply_audio_filter();
         self.load_epoch.fetch_add(1, Ordering::SeqCst);
         *self.last_source.lock().unwrap_or_else(|p| p.into_inner()) =
             Some((video.to_string(), audio.map(|s| s.to_string())));
+        self.last_source_headers.lock().unwrap_or_else(|p| p.into_inner()).clear();
         // 0.6.0 (visualiseur) : on NE touche PLUS à `audio_origin` ici.
         log::info!(
             "[playback] flux : vidéo {} | audio {}",
             describe_stream_url(video),
             audio.map(describe_stream_url).unwrap_or_else(|| "(intégré)".into())
         );
-        if self.audio_session.load(Ordering::Relaxed) {
+        if audio_only {
             // 0.6.1 : flux audio → pas de gate, démarrage immédiat.
             self.gate.disarm();
         } else {
             self.gate.arm();
             self.command(&["set", "pause", "yes"])?;
         }
+        let base_opts = if audio_only { "ytdl=no,vid=no" } else { "ytdl=no" };
         match audio {
             Some(a) => {
                 // Syntaxe mpv « %longueur%valeur » : sans elle, une virgule dans
                 // l'URL coupe la valeur et loadfile échoue (« invalid parameter »,
                 // vérifié sur mpv 0.37) → repli silencieux en vidéo SANS son.
-                let opts = format!("audio-file=%{}%{}", a.len(), a);
+                let opts = format!("{base_opts},audio-file=%{}%{}", a.len(), a);
                 if self
                     .command(&["loadfile", video, "replace", "0", &opts])
                     .is_err()
                 {
                     log::warn!("[playback] options loadfile non supportées — vidéo seule");
-                    self.command(&["loadfile", video, "replace"])?;
+                    self.command(&["loadfile", video, "replace", "0", base_opts])?;
                 }
             }
-            None => self.command(&["loadfile", video, "replace"])?,
+            None => self.command(&["loadfile", video, "replace", "0", base_opts])?,
         }
-        if self.audio_session.load(Ordering::Relaxed) {
+        if audio_only {
             self.set_paused(false)?;
         }
         Ok(())
@@ -918,36 +1106,11 @@ impl PlaybackEngineHandle {
         self.audio_session.store(true, Ordering::Relaxed);
         let ytdlp = locate_ytdlp().ok_or_else(|| "yt-dlp introuvable".to_string())?;
         log::info!("[playback] extraction AUDIO seul : {url}");
-        // opus d'abord (meilleur rendu à bitrate égal), puis meilleure
-        // piste audio disponible, puis repli flux fusionné.
-        let sel = "ba[acodec^=opus]/ba/bestaudio/b";
-        let mut cmd = std::process::Command::new(&ytdlp);
-        cmd.args(["-f", sel, "-g", "--no-warnings"]);
-        cmd.arg(url);
-        #[cfg(windows)]
-        cmd.creation_flags(0x08000000);
-        let output = cmd.output().map_err(|e| e.to_string())?;
-        if !output.status.success() {
-            return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
-        }
-        let audio_url = String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .map(str::trim)
-            .find(|l| !l.is_empty())
-            .map(str::to_string)
-            .ok_or_else(|| "aucun flux audio extrait".to_string())?;
-        // 0.6.0 (visualiseur) : mémorise le flux audio extrait ET l'URL
-        // d'origine — le visualiseur Symphonia ré-ouvrira ce flux précis.
-        self.load_epoch.fetch_add(1, Ordering::SeqCst);
-        *self.last_source.lock().unwrap_or_else(|p| p.into_inner()) =
-            Some((audio_url.clone(), None));
+        let audio = extract_verified_audio_url(&ytdlp, url, &self.pot_extractor_args())?;
+        self.load_audio_stream(&audio.url, &audio.http_headers)?;
         *self.audio_origin.lock().unwrap_or_else(|p| p.into_inner()) =
             Some(url.to_string());
-        // Flux audio = petit débit → démarrage immédiat, pas de gate.
-        self.gate.disarm();
-        self.apply_audio_filter();
-        self.command(&["loadfile", &audio_url, "replace"])?;
-        self.set_paused(false)
+        Ok(())
     }
 
     /// 0.5.2 : liste les résolutions disponibles, en profitant du POT si dispo.
@@ -1115,7 +1278,7 @@ impl PlaybackEngineHandle {
         };
         vec![
             "--extractor-args".to_string(),
-            format!("youtube:player-client=web,default;po_token=web.gvs+{token};po_token=web.player+{token};visitor_data={visitor}"),
+            format!("youtube:player_client=web,default;po_token=web.gvs+{token};po_token=web.player+{token};visitor_data={visitor}"),
         ]
     }
 
@@ -1268,17 +1431,39 @@ impl PlaybackEngineHandle {
         self.try_apply_audio_filter()
     }
 
+    /// Égaliseur 10 bandes + effets : met à jour la configuration et l'applique
+    /// immédiatement au média en cours (ainsi qu'aux suivants).
+    pub fn set_equalizer(&self, config: EqualizerFilterConfig) -> Result<(), String> {
+        let clean = config.sanitized();
+        {
+            let mut guard = self.equalizer.lock().unwrap_or_else(|p| p.into_inner());
+            *guard = clean;
+        }
+        self.equalizer_rev.fetch_add(1, Ordering::Relaxed);
+        self.try_apply_audio_filter()
+    }
+
     /// Place la chaîne `af` de mpv dans l'état voulu si elle ne l'y est pas déjà.
     fn try_apply_audio_filter(&self) -> Result<(), String> {
         let spatial = self.spatial_level.load(Ordering::Relaxed);
         let cinema = self.cinema_level.load(Ordering::Relaxed);
+        let eq_rev = self.equalizer_rev.load(Ordering::Relaxed);
         let wanted = spatial * 4 + cinema;
-        if self.audio_applied.load(Ordering::Relaxed) == wanted {
+        if self.audio_applied.load(Ordering::Relaxed) == wanted
+            && self.audio_applied_eq_rev.load(Ordering::Relaxed) == eq_rev
+        {
             return Ok(());
         }
-        let filter = build_audio_filter(SpatialLevel::from_u8(spatial), CinemaLevel::from_u8(cinema));
+        let eq = self
+            .equalizer
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let filter =
+            build_audio_filter_with_eq(SpatialLevel::from_u8(spatial), CinemaLevel::from_u8(cinema), &eq);
         self.command(&["set", "af", &filter])?;
         self.audio_applied.store(wanted, Ordering::Relaxed);
+        self.audio_applied_eq_rev.store(eq_rev, Ordering::Relaxed);
         Ok(())
     }
 
@@ -1421,6 +1606,7 @@ impl PlaybackEngineHandle {
         // HLS TV) : ni skip « flux direct » (0.9.12 → plus aucun son),
         // ni wake seek (0.9.10 → image toujours noire).
         let last_source = self.last_source.clone();
+        let last_source_headers = self.last_source_headers.clone();
         let load_epoch = self.load_epoch.clone();
         let load_epoch_at_attach = load_epoch.load(Ordering::SeqCst);
         let functions_for_reload = self.functions.clone();
@@ -1479,7 +1665,8 @@ impl PlaybackEngineHandle {
             // juste après `loadfile` échoue (« error running command », fichier
             // pas encore ouvert — vérifié sur mpv 0.37) et la lecture repartait
             // de 0:00, tampon vide, à chaque attache de surface (PiP, plein écran…).
-            let mut opts: Vec<String> = Vec::new();
+            let headers = last_source_headers.lock().unwrap_or_else(|p| p.into_inner()).clone();
+            let mut opts: Vec<String> = vec![mpv_direct_stream_options(&headers, None)];
             if let Some(a) = &audio {
                 opts.push(format!("audio-file=%{}%{}", a.len(), a));
             }
@@ -1975,6 +2162,13 @@ const PREFETCH_MAX_ENTRIES: usize = 6;
 struct ResolvedStream {
     video: String,
     audio: Option<String>,
+    http_headers: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct ResolvedAudio {
+    url: String,
+    http_headers: Vec<String>,
 }
 
 /// Vidéo (AetherFy Vidéo : flux vidéo + audio) et Musique (audio seul) sont préchargées
@@ -2079,7 +2273,7 @@ fn resolve_video_auto(
     if !pot_args.is_empty() {
         if let Some((video, audio)) = ytdlp_urls_owned(ytdlp, url, format_sel, pot_args) {
             log::info!("[playback] auto : flux via web+POT (haute résolution débloquée)");
-            return Ok(ResolvedStream { video, audio });
+            return Ok(ResolvedStream { video, audio, http_headers: Vec::new() });
         }
     }
     // 3b. Cascade classique
@@ -2101,7 +2295,7 @@ fn resolve_video_auto(
                 }
                 if h >= 720 {
                     log::info!("[playback] auto : {}p via client {:?}", h, extra);
-                    return Ok(ResolvedStream { video: urls.0, audio: urls.1 });
+                    return Ok(ResolvedStream { video: urls.0, audio: urls.1, http_headers: Vec::new() });
                 }
                 if fallback.is_none() {
                     fallback = Some(urls);
@@ -2115,7 +2309,7 @@ fn resolve_video_auto(
     }
     if let Some((video, audio)) = fallback {
         log::info!("[playback] auto : repli basse résolution");
-        return Ok(ResolvedStream { video, audio });
+        return Ok(ResolvedStream { video, audio, http_headers: Vec::new() });
     }
     Err(format!("yt-dlp en échec : {last_err}"))
 }
@@ -2218,9 +2412,120 @@ fn client_label(extra: &[&str]) -> String {
 /// une piste musicale sans format vidéo correspondant.
 const AUDIO_ONLY_FORMAT: &str = "ba[acodec^=opus]/ba/bestaudio/b";
 
-/// URL du flux audio d'une piste. Essaie web + PO token (si disponible), web, puis les clients
-/// tv, android et ios ; en cas d'échec général, l'erreur reprend la VRAIE raison de yt-dlp.
-fn extract_audio_url(ytdlp: &Path, url: &str, pot_args: &[String]) -> Result<String, String> {
+static WEB_AUDIO_403_UNTIL: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+
+fn web_audio_in_403_cooldown() -> bool {
+    let lock = WEB_AUDIO_403_UNTIL.get_or_init(|| Mutex::new(None));
+    let guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+    guard.is_some_and(|until| Instant::now() < until)
+}
+
+fn mark_web_audio_403_cooldown() {
+    let lock = WEB_AUDIO_403_UNTIL.get_or_init(|| Mutex::new(None));
+    *lock.lock().unwrap_or_else(|p| p.into_inner()) =
+        Some(Instant::now() + Duration::from_secs(10 * 60));
+}
+
+/// Vérifie rapidement qu'une URL Googlevideo/CDN renvoyée par yt-dlp est réellement
+/// lisible (ex. YouTube renvoie parfois un format `251` qui répond `HTTP 403` à `curl`/`mpv`).
+fn check_stream_url_reachable(url: &str, headers: &[String]) -> Result<(), String> {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Ok(());
+    }
+    let mut req = ureq::get(url)
+        .timeout(Duration::from_secs(4))
+        .set("Range", "bytes=0-0");
+    for entry in headers {
+        if let Some((name, val)) = split_header_entry(entry) {
+            if name.eq_ignore_ascii_case("user-agent")
+                || name.eq_ignore_ascii_case("referer")
+                || name.eq_ignore_ascii_case("origin")
+            {
+                req = req.set(name, val);
+            }
+        }
+    }
+    match req.call() {
+        Ok(_) => Ok(()),
+        Err(ureq::Error::Status(code, _)) => Err(format!("flux refusé (HTTP {code})")),
+        Err(ureq::Error::Transport(t)) => Err(format!("flux inaccessible ({t})")),
+    }
+}
+
+/// Extraction audio avec vérification HTTP réelle et clients de secours (`tv_simply`,
+/// `web_embedded`…) : évite de confier à `libmpv` une URL `251` en HTTP 403.
+fn extract_verified_audio_url(
+    ytdlp: &Path,
+    url: &str,
+    pot_args: &[String],
+) -> Result<ResolvedAudio, String> {
+    let pot: Vec<&str> = pot_args.iter().map(String::as_str).collect();
+    let skip_web = web_audio_in_403_cooldown();
+    let mut attempts: Vec<(&str, Vec<&str>, bool)> = Vec::new();
+    if !skip_web {
+        if !pot.is_empty() {
+            attempts.push(("web + PO token", pot.clone(), true));
+        }
+        attempts.push(("web", vec![], true));
+    }
+    attempts.push(("tv_simply", vec!["--extractor-args", "youtube:player_client=tv_simply"], false));
+    attempts.push(("web_embedded", vec!["--extractor-args", "youtube:player_client=web_embedded"], false));
+    attempts.push(("tv", vec!["--extractor-args", "youtube:player_client=tv"], false));
+    attempts.push(("android", vec!["--extractor-args", "youtube:player_client=android"], false));
+    attempts.push(("ios", vec!["--extractor-args", "youtube:player_client=ios"], false));
+    if skip_web && !pot.is_empty() {
+        attempts.push(("web + PO token", pot, true));
+    }
+
+    let mut reasons: Vec<String> = Vec::new();
+    for (name, extra, is_web) in &attempts {
+        match ytdlp_json_reason(ytdlp, url, AUDIO_ONLY_FORMAT, extra) {
+            Ok(json) => {
+                let audio = audio_from_json(&json);
+                if audio.url.is_empty() {
+                    log::warn!("[playback] audio seul : {name} n'a renvoyé aucune URL audio exploitable");
+                    reasons.push("aucune URL audio dans la réponse".to_string());
+                    continue;
+                }
+                if let Err(why) = check_stream_url_reachable(&audio.url, &audio.http_headers) {
+                    log::warn!("[playback] audio seul : flux {name} rejeté ({why}) — client suivant");
+                    if *is_web && why.contains("HTTP 403") {
+                        mark_web_audio_403_cooldown();
+                    }
+                    reasons.push(format!("{name} : {why}"));
+                    continue;
+                }
+                log::info!(
+                    "[playback] audio seul : flux vérifié via {name} ({} en-têtes HTTP)",
+                    audio.http_headers.len()
+                );
+                return Ok(audio);
+            }
+            Err(why) => {
+                log::warn!("[playback] audio seul : {name} en échec : {why}");
+                reasons.push(why);
+            }
+        }
+    }
+    if let Some(cobalt_url) = cobalt_extract(url, None) {
+        log::info!("[playback] audio seul : repli Cobalt utilisé");
+        return Ok(ResolvedAudio {
+            url: cobalt_url,
+            http_headers: Vec::new(),
+        });
+    }
+    let mut unique: Vec<String> = Vec::new();
+    for r in reasons {
+        if !unique.contains(&r) {
+            unique.push(r);
+        }
+    }
+    Err(format!("yt-dlp en échec : {}", unique.join(" | ")))
+}
+
+/// URL du flux audio d'une piste (cascade unitaire sans sonde HTTP externe).
+#[allow(dead_code)]
+fn extract_audio_url(ytdlp: &Path, url: &str, pot_args: &[String]) -> Result<ResolvedAudio, String> {
     let pot: Vec<&str> = pot_args.iter().map(String::as_str).collect();
     let mut attempts: Vec<(&str, Vec<&str>)> = Vec::new();
     if !pot.is_empty() {
@@ -2235,12 +2540,12 @@ fn extract_audio_url(ytdlp: &Path, url: &str, pot_args: &[String]) -> Result<Str
     for (name, extra) in &attempts {
         match ytdlp_json_reason(ytdlp, url, AUDIO_ONLY_FORMAT, extra) {
             Ok(json) => {
-                let (audio, _) = urls_from_json(&json);
-                if !audio.is_empty() {
-                    log::info!("[playback] audio seul : flux obtenu via {name}");
+                let audio = audio_from_json(&json);
+                if !audio.url.is_empty() {
+                    log::info!("[playback] audio seul : flux obtenu via {name} ({} en-têtes HTTP)", audio.http_headers.len());
                     return Ok(audio);
                 }
-                log::warn!("[playback] audio seul : {name} n'a renvoyé aucune URL");
+                log::warn!("[playback] audio seul : {name} n'a renvoyé aucune URL audio exploitable");
                 reasons.push("aucune URL audio dans la réponse".to_string());
             }
             Err(why) => {
@@ -2248,6 +2553,13 @@ fn extract_audio_url(ytdlp: &Path, url: &str, pot_args: &[String]) -> Result<Str
                 reasons.push(why);
             }
         }
+    }
+    if let Some(cobalt_url) = cobalt_extract(url, None) {
+        log::info!("[playback] audio seul : repli Cobalt utilisé");
+        return Ok(ResolvedAudio {
+            url: cobalt_url,
+            http_headers: Vec::new(),
+        });
     }
     let mut unique: Vec<String> = Vec::new();
     for r in reasons {
@@ -2339,6 +2651,119 @@ fn urls_from_json(json: &serde_json::Value) -> (String, Option<String>) {
             .to_string(),
         None,
     )
+}
+
+/// Récupère les en-têtes associés AU FORMAT audio choisi par yt-dlp.
+/// Les champs sensibles ne sont jamais journalisés.
+fn is_usable_audio_format(item: &serde_json::Value, url: &str) -> bool {
+    if url.is_empty() {
+        return false;
+    }
+    let ext = item.get("ext").and_then(|v| v.as_str()).unwrap_or("");
+    let protocol = item.get("protocol").and_then(|v| v.as_str()).unwrap_or("");
+    let acodec = item.get("acodec").and_then(|v| v.as_str()).unwrap_or("");
+    let vcodec = item.get("vcodec").and_then(|v| v.as_str()).unwrap_or("none");
+    if ext.eq_ignore_ascii_case("mhtml") || protocol.eq_ignore_ascii_case("mhtml") {
+        return false;
+    }
+    if url.contains("storyboard") || url.contains("i.ytimg.com/sb/") {
+        return false;
+    }
+    if acodec.eq_ignore_ascii_case("none") && !vcodec.eq_ignore_ascii_case("none") {
+        return false;
+    }
+    true
+}
+
+fn audio_from_json(json: &serde_json::Value) -> ResolvedAudio {
+    let mut url = String::new();
+    let mut headers = serde_json::Value::Null;
+    if let Some(downloads) = json.get("requested_downloads").and_then(|v| v.as_array()) {
+        if let Some(item) = downloads
+            .iter()
+            .find(|v| {
+                v.get("vcodec").and_then(|x| x.as_str()).unwrap_or("none") == "none"
+                    && is_usable_audio_format(v, v.get("url").and_then(|u| u.as_str()).unwrap_or(""))
+            })
+            .or_else(|| {
+                downloads.iter().find(|v| {
+                    is_usable_audio_format(v, v.get("url").and_then(|u| u.as_str()).unwrap_or(""))
+                })
+            })
+        {
+            url = item.get("url").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+            headers = item.get("http_headers").cloned().unwrap_or_else(|| {
+                json.get("http_headers").cloned().unwrap_or(serde_json::Value::Null)
+            });
+        }
+    }
+    if url.is_empty() {
+        let candidate = json.get("url").and_then(|v| v.as_str()).unwrap_or_default();
+        if is_usable_audio_format(json, candidate) {
+            url = candidate.to_string();
+            headers = json.get("http_headers").cloned().unwrap_or(serde_json::Value::Null);
+        }
+    }
+    let mut safe = Vec::new();
+    if let Some(map) = headers.as_object() {
+        for (name, value) in map {
+            let allowed = matches!(
+                name.to_ascii_lowercase().as_str(),
+                "user-agent" | "referer" | "origin" | "accept" | "accept-language"
+            );
+            if allowed {
+                if let Some(value) = value.as_str() {
+                    let trimmed = value.trim();
+                    if !trimmed.is_empty() {
+                        safe.push(format!("{name}: {trimmed}"));
+                    }
+                }
+            }
+        }
+    }
+    ResolvedAudio { url, http_headers: safe }
+}
+
+/// Sépare un en-tête `"Nom: Valeur"` (ou `"Nom=Valeur"`) en `(nom, valeur)`.
+fn split_header_entry(entry: &str) -> Option<(&str, &str)> {
+    if let Some((k, v)) = entry.split_once(':') {
+        return Some((k.trim(), v.trim()));
+    }
+    if let Some((k, v)) = entry.split_once('=') {
+        return Some((k.trim(), v.trim()));
+    }
+    None
+}
+
+/// Options mpv appliquées uniquement à ce fichier : pas de second passage ytdl_hook
+/// sur une URL googlevideo déjà résolue.
+/// - `User-Agent` et `Referer` passent par les options dédiées `user-agent` / `referrer`
+///   (insensibles aux virgules dans la valeur).
+/// - Les autres en-têtes sans virgule passent via `http-header-fields` au format RFC `"Nom: Valeur"`.
+fn mpv_direct_stream_options(headers: &[String], extra: Option<&str>) -> String {
+    let mut options = vec!["ytdl=no".to_string()];
+    let mut field_headers = Vec::new();
+    for entry in headers {
+        let Some((name, val)) = split_header_entry(entry) else { continue };
+        if val.is_empty() {
+            continue;
+        }
+        if name.eq_ignore_ascii_case("user-agent") {
+            options.push(format!("user-agent=%{}%{}", val.len(), val));
+        } else if name.eq_ignore_ascii_case("referer") {
+            options.push(format!("referrer=%{}%{}", val.len(), val));
+        } else if !val.contains(',') {
+            field_headers.push(format!("{name}: {val}"));
+        }
+    }
+    if !field_headers.is_empty() {
+        let joined = field_headers.join(",");
+        options.push(format!("http-header-fields=%{}%{}", joined.len(), joined));
+    }
+    if let Some(extra) = extra {
+        options.push(extra.to_string());
+    }
+    options.join(",")
 }
 
 /// 0.5.2 : résolution du sidecar PO Token (multiplateforme).
@@ -2519,6 +2944,15 @@ fn run_event_thread(
                     }
                     _ => None,
                 };
+                // Logue le motif détaillé renvoyé par libmpv. Le simple
+                // `reason=4` indique une erreur, mais ne permet pas de savoir
+                // si elle vient du réseau, du format ou de l'ouverture du flux.
+                if let Some(detail) = error.as_deref() {
+                    let error_code = end_file.map(|ef| ef.error).unwrap_or_default();
+                    log::error!(
+                        "[playback] MPV_END_FILE_ERROR code={error_code} reason={reason:?} détail={detail}"
+                    );
+                }
                 // `playing: Some(false)` UNIQUEMENT pour une vraie fin (EOF /
                 // erreur). Un END_FILE de raison STOP/REDIRECT est émis par
                 // mpv à chaque `loadfile … replace` (morceau suivant, changement
@@ -2543,26 +2977,71 @@ fn run_event_thread(
 
 /// 0.5.1 : id YouTube d'une bande-annonce via recherche LOCALE (yt-dlp) —
 /// repli quand TMDB est injoignable (box/FAI filtrant, IPv6 cassé, pas de VPN).
-fn find_trailer_ytdlp(title: &str) -> Option<String> {
-    let ytdlp = locate_ytdlp()?;
-    let query = format!("ytsearch1:{title} official trailer");
-    let mut cmd = std::process::Command::new(&ytdlp);
-    cmd.args(["-J", "--flat-playlist", "--no-warnings", &query]);
-    #[cfg(windows)]
-    cmd.creation_flags(0x08000000);
-    let output = cmd.output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let json: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
-    let first = json.get("entries")?.as_array()?.first()?;
-    if let Some(id) = first.get("id").and_then(|v| v.as_str()) {
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct YoutubeTrailerSearchResult {
+    pub key: String,
+    pub title: String,
+    pub channel: Option<String>,
+    pub duration_seconds: Option<i64>,
+}
+
+fn extract_entry_id(entry: &serde_json::Value) -> Option<String> {
+    if let Some(id) = entry.get("id").and_then(|v| v.as_str()) {
         return Some(id.to_string());
     }
-    first
+    entry
         .get("url")
         .and_then(|v| v.as_str())
         .and_then(|u| u.split("v=").last().map(|s| s.to_string()))
+}
+
+fn search_trailers_ytdlp(query: &str, limit: usize) -> Vec<YoutubeTrailerSearchResult> {
+    let Some(ytdlp) = locate_ytdlp() else { return Vec::new() };
+    let search_arg = format!("ytsearch{}:{query}", limit.clamp(1, 10));
+    let mut cmd = std::process::Command::new(&ytdlp);
+    cmd.args(["-J", "--flat-playlist", "--no-warnings", &search_arg]);
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
+    let Ok(output) = cmd.output() else { return Vec::new() };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    let Ok(json) = serde_json::from_slice::<serde_json::Value>(&output.stdout) else {
+        return Vec::new();
+    };
+    let Some(entries) = json.get("entries").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let key = extract_entry_id(entry)?;
+            let title = entry
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("YouTube")
+                .to_string();
+            let channel = entry
+                .get("uploader")
+                .or_else(|| entry.get("channel"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let duration_seconds = entry.get("duration").and_then(|v| v.as_f64()).map(|d| d.round() as i64);
+            Some(YoutubeTrailerSearchResult {
+                key,
+                title,
+                channel,
+                duration_seconds,
+            })
+        })
+        .collect()
+}
+
+fn find_trailer_ytdlp(title: &str) -> Option<String> {
+    search_trailers_ytdlp(&format!("{title} official trailer"), 1)
+        .into_iter()
+        .next()
+        .map(|r| r.key)
 }
 
 // ====================== Commandes Tauri ======================
@@ -2576,6 +3055,16 @@ pub fn player_find_trailer(
 ) -> Result<Option<String>, String> {
     let _ = state;
     Ok(find_trailer_ytdlp(&title))
+}
+
+/// Recherche plusieurs bandes-annonces YouTube via yt-dlp pour le sélecteur manuel.
+#[tauri::command(async)]
+pub fn player_search_trailers(query: String) -> Result<Vec<YoutubeTrailerSearchResult>, String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(search_trailers_ytdlp(trimmed, 6))
 }
 
 /// ⚠️ Commande de repli PiP (canal Tauri muet dans les fenêtres
@@ -2683,7 +3172,10 @@ pub async fn player_prefetch(
 
 #[cfg(test)]
 mod tests {
-    use super::{build_audio_filter, CinemaLevel, SpatialLevel};
+    use super::{
+        build_audio_filter, build_audio_filter_with_eq, CinemaLevel, EqualizerFilterConfig,
+        SpatialLevel,
+    };
 
     const ALL: [SpatialLevel; 4] = [
         SpatialLevel::Off,
@@ -2743,6 +3235,25 @@ mod tests {
         // Un seul limiteur, une seule enveloppe lavfi.
         assert_eq!(both.matches("alimiter=").count(), 1);
         assert_eq!(both.matches("lavfi=[").count(), 1);
+    }
+
+    #[test]
+    fn equalizer_builds_clean_lavfi_chain() {
+        let mut eq = EqualizerFilterConfig {
+            enabled: true,
+            bands: [3.0, 1.5, 0.0, 0.0, -1.0, 0.0, 2.0, 0.0, 0.0, 1.0],
+            clarity: 6,
+            ambience: 3,
+            surround: 4,
+            dynamic_boost: 5,
+            bass_boost: 4,
+        };
+        let f = build_audio_filter_with_eq(SpatialLevel::Off, CinemaLevel::Off, &eq);
+        assert!(f.starts_with("lavfi=[") && f.ends_with(']'), "{f}");
+        assert!(f.contains("bass=g=2.8") && f.contains("equalizer=f=62:") && f.contains("acompressor="));
+        assert_eq!(f.matches("alimiter=").count(), 1);
+        eq.enabled = false;
+        assert_eq!(build_audio_filter_with_eq(SpatialLevel::Off, CinemaLevel::Off, &eq), "");
     }
 }
 
@@ -2825,10 +3336,61 @@ mod ytdlp_tests {
         const AUDIO: &str = r#"{"url":"https://rr1.example/audio.webm","vcodec":"none","acodec":"opus"}"#;
 
         #[test]
+        fn audio_from_json_conserve_les_entetes_non_sensibles_du_format_audio() {
+            let json = serde_json::json!({
+                "url": "https://rr1.example/audio.webm",
+                "http_headers": {
+                    "User-Agent": "yt-dlp-test",
+                    "Referer": "https://www.youtube.com/",
+                    "Origin": "https://www.youtube.com",
+                    "Cookie": "secret=do-not-forward"
+                }
+            });
+            let audio = audio_from_json(&json);
+            assert_eq!(audio.url, "https://rr1.example/audio.webm");
+            assert!(audio.http_headers.iter().any(|h| h == "User-Agent: yt-dlp-test"));
+            assert!(audio.http_headers.iter().any(|h| h == "Referer: https://www.youtube.com/"));
+            assert!(audio.http_headers.iter().any(|h| h == "Origin: https://www.youtube.com"));
+            assert!(!audio.http_headers.iter().any(|h| h.to_ascii_lowercase().starts_with("cookie")));
+        }
+
+        #[test]
+        fn audio_from_json_ignore_les_storyboards_mhtml() {
+            let json = serde_json::json!({
+                "url": "https://i.ytimg.com/sb/abc/storyboard3_L2/M0.jpg",
+                "ext": "mhtml",
+                "protocol": "mhtml",
+                "acodec": "none",
+                "vcodec": "images"
+            });
+            let audio = audio_from_json(&json);
+            assert!(audio.url.is_empty());
+        }
+
+        #[test]
+        fn options_mpvs_desactivent_ytdl_et_incluent_les_entetes() {
+            let opts = mpv_direct_stream_options(
+                &[
+                    "User-Agent: yt-dlp-test".to_string(),
+                    "Referer: https://www.youtube.com/".to_string(),
+                    "Origin: https://www.youtube.com".to_string(),
+                    "Accept: text/html,application/xhtml+xml".to_string(),
+                ],
+                Some("vid=no"),
+            );
+            assert!(opts.starts_with("ytdl=no,"));
+            assert!(opts.contains("user-agent=%11%yt-dlp-test"));
+            assert!(opts.contains("referrer=%24%https://www.youtube.com/"));
+            assert!(opts.contains("http-header-fields=%31%Origin: https://www.youtube.com"));
+            assert!(!opts.contains("Accept:"), "les valeurs à virgules ne cassent pas http-header-fields");
+            assert!(opts.ends_with(",vid=no"));
+        }
+
+        #[test]
         fn la_cascade_passe_au_client_suivant_et_demande_de_l_audio_seul() {
             let faux = Faux::new("cascade", "player_client=tv", AUDIO);
             let url = extract_audio_url(&faux.script, "https://www.youtube.com/watch?v=abc", &[]).unwrap();
-            assert_eq!(url, "https://rr1.example/audio.webm");
+            assert_eq!(url.url, "https://rr1.example/audio.webm");
             let appels = faux.appels();
             assert_eq!(appels.len(), 2, "web puis tv : {appels:?}");
             assert!(appels[0].contains("-f ba[acodec^=opus]/ba/bestaudio/b"), "{}", appels[0]);
@@ -2928,7 +3490,7 @@ mod prefetch_tests {
     use super::*;
 
     fn stream(v: &str) -> ResolvedStream {
-        ResolvedStream { video: v.to_string(), audio: None }
+        ResolvedStream { video: v.to_string(), audio: None, http_headers: Vec::new() }
     }
 
     #[test]
@@ -2957,7 +3519,7 @@ mod prefetch_tests {
     fn video_et_musique_sont_prechargees_separement() {
         let cache = StreamCache::new(Duration::from_secs(60), 4);
         cache.begin(PrefetchKind::Video, "u");
-        cache.finish(PrefetchKind::Video, "u", Some(ResolvedStream { video: "v.mp4".into(), audio: Some("a.m4a".into()) }));
+        cache.finish(PrefetchKind::Video, "u", Some(ResolvedStream { video: "v.mp4".into(), audio: Some("a.m4a".into()), http_headers: Vec::new() }));
         // La même adresse n'est PAS prête côté Musique : autre extraction (audio seul).
         assert_eq!(cache.get(PrefetchKind::Audio, "u"), None);
         assert!(cache.begin(PrefetchKind::Audio, "u"));
@@ -3061,7 +3623,7 @@ mod prefetch_tests {
         fn la_voie_po_token_est_prioritaire_et_evite_la_cascade() {
             let faux = Faux::new("pot", &[Arm::Ok("po_token", "https://pot/v.mp4\nhttps://pot/a.m4a")]);
             let r = resolve_video_auto(&faux.script, "https://youtu.be/x", &pot(), false).unwrap();
-            assert_eq!(r, ResolvedStream { video: "https://pot/v.mp4".into(), audio: Some("https://pot/a.m4a".into()) });
+            assert_eq!(r, ResolvedStream { video: "https://pot/v.mp4".into(), audio: Some("https://pot/a.m4a".into()), http_headers: Vec::new() });
             assert_eq!(faux.appels().len(), 1, "un seul appel : {:?}", faux.appels());
         }
 
@@ -3083,7 +3645,7 @@ mod prefetch_tests {
         fn repli_basse_resolution_quand_aucun_client_ne_depasse_480p() {
             let faux = Faux::new("repli", &[Arm::Ok("-J", BAS)]);
             let r = resolve_video_auto(&faux.script, "https://youtu.be/x", &[], false).unwrap();
-            assert_eq!(r, ResolvedStream { video: "https://low/480.mp4".into(), audio: None });
+            assert_eq!(r, ResolvedStream { video: "https://low/480.mp4".into(), audio: None, http_headers: Vec::new() });
             assert_eq!(faux.appels().len(), 4, "les 4 clients sont essayés avant le repli");
         }
 

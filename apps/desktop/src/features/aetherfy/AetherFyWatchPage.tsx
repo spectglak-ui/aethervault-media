@@ -33,6 +33,7 @@ import type { VaultTubeVideo, VaultTubeSubscription, Comment } from "../vaulttub
 import { vaultTubeApi, watchUrl } from "../vaulttube/api";
 import { addSubscriptionInMode } from "../vaulttube/followMode";
 import { usePlayerCore, usePlayerProgress } from "../../player/PlayerContext";
+import { EqualizerQuickMenu } from "../../features/playerSettings/EqualizerQuickMenu";
 import { PlayerSurface } from "../../player/PlayerSurface";
 import { VaultTubePlaylistPicker, type PickableVideo } from "../../components/VaultTubePlaylistPicker";
 import { AetherFyPlaylistPanel } from "./AetherFyPlaylistPanel";
@@ -333,6 +334,7 @@ const AetherFyPlayerControls = memo(function AetherFyPlayerControls({
           )}
         </span>
         <span style={{ flex: 1 }} />
+        <EqualizerQuickMenu variant="afy" />
         <AetherFyQualitySelector url={videoUrl} />
         <button
           type="button"

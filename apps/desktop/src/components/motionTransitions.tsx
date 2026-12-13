@@ -1,5 +1,5 @@
 import { motion, type Variants } from "framer-motion";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 /** Ressort nerveux et soyeux pour les indicateurs glissants (`layoutId`) et popovers. */
 export const AVM_SPRING = {
@@ -68,11 +68,10 @@ export function AvmActivePill({
  *    activement en cours. Au repos, la surface est toujours visible : si une
  *    animation est annulée, interrompue ou ne démarre pas (onglet masqué,
  *    reduced-motion, course de rendu), le contenu ne peut PAS rester invisible.
- *  - Le restart se fait par retrait/réapplication de la classe après un reflow,
- *    SANS démonter les enfants : le TopBar AetherFy, les lecteurs et l'état des
- *    pages survivent aux navigations internes (l'ancien `key={revealKey}` sur la
- *    racine provoquait des remontages inutiles, et ne rejouait rien quand la clé
- *    de groupe restait identique).
+ *  - Le restart alterne deux keyframes identiques (`--a` / `--b`) dans
+ *    `useLayoutEffect` (avant peinture du navigateur), SANS démonter les enfants
+ *    et SANS flash de 2 frames entre deux routes : le TopBar AetherFy, les
+ *    lecteurs et l'état des pages survivent aux navigations internes.
  *  - Le balayage est un élément feuille remonté via `sweepNonce` : son animation
  *    repart à chaque révélation, y compris à l'intérieur de `/aetherfy/*`.
  */
@@ -87,50 +86,41 @@ export function AvmRevealStage({
   sweep?: boolean;
   children: ReactNode;
 }) {
-  const stageRef = useRef<HTMLDivElement | null>(null);
   const lastKeyRef = useRef<string | null>(null);
-  const [animating, setAnimating] = useState(true);
+  const [animPhase, setAnimPhase] = useState<"a" | "b" | null>("a");
   const [showSweep, setShowSweep] = useState(sweep);
   const [sweepNonce, setSweepNonce] = useState(0);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const isFirst = lastKeyRef.current === null;
     const keyChanged = !isFirst && lastKeyRef.current !== revealKey;
     lastKeyRef.current = revealKey;
 
-    let raf1 = 0;
-    let raf2 = 0;
     if (keyChanged) {
-      // 1) on retire la classe : le contenu redevient immédiatement visible ;
-      // 2) après un reflow forcé, on la réapplique : l'animation CSS repart de 0.
-      setAnimating(false);
-      raf1 = requestAnimationFrame(() => {
-        void stageRef.current?.getBoundingClientRect();
-        raf2 = requestAnimationFrame(() => setAnimating(true));
-      });
+      setAnimPhase((prev) => (prev === "a" ? "b" : "a"));
     }
+
+    const settleTimer = window.setTimeout(() => setAnimPhase(null), 720);
 
     setShowSweep(sweep);
     if (sweep && (isFirst || keyChanged)) {
       setSweepNonce((n) => n + 1);
     }
     const timer = sweep
-      ? window.setTimeout(() => setShowSweep(false), 560)
+      ? window.setTimeout(() => setShowSweep(false), 920)
       : undefined;
 
     return () => {
-      cancelAnimationFrame(raf1);
-      cancelAnimationFrame(raf2);
+      window.clearTimeout(settleTimer);
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [revealKey, sweep]);
 
   return (
     <div
-      ref={stageRef}
       className={[
         "avm-reveal-stage",
-        animating ? "avm-reveal-stage--animate" : "",
+        animPhase ? `avm-reveal-stage--${animPhase}` : "",
         className,
       ]
         .filter(Boolean)
