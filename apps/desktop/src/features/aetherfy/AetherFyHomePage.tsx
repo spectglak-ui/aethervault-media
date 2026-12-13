@@ -520,7 +520,7 @@ export function AetherFyHomePage() {
 
       {/* ── Grille filtrée (puces) ───────────────────────────────────────── */}
       {chip !== "all" && (
-        <section className="avm-vh-panel">
+        <section key={`chip-${chip}`} className="avm-vh-panel avm-panel-enter">
           <header className="avm-vh-head">
             <h2>{activeChip ? t(activeChip.labelKey) : t("aetherfy.home.videosFallback")}</h2>
             <span className="avm-vh-head-sub">

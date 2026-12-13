@@ -211,6 +211,8 @@ export const libraryEn = {
     emptyTitle: "No episodes",
     emptyDesc: "This season has no episodes yet.",
     available: "Available",
+    viewList: "List",
+    viewGrid: "Grid",
   },
   person: {
     notFoundTitle: "Person not found",

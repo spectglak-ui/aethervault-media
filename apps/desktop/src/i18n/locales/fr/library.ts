@@ -208,6 +208,8 @@ export const libraryFr = {
     emptyTitle: "Aucun épisode",
     emptyDesc: "Cette saison ne contient aucun épisode pour l'instant.",
     available: "Disponible",
+    viewList: "Liste",
+    viewGrid: "Grille",
   },
   person: {
     notFoundTitle: "Personne introuvable",

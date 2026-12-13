@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
-import { Eye, EyeOff, Play, ScanLine } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
+import { Eye, EyeOff, Film, LayoutGrid, LayoutList, Play, ScanLine } from "lucide-react";
+import { AVM_EASE, AvmActivePill } from "../components/motionTransitions";
 import { Button, EmptyState, PageHeader } from "@aethervault/ui-kit";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -47,6 +49,21 @@ export function SeasonEpisodesPage() {
   );
   const titleIdRef = useRef<string | null>(null);
   titleIdRef.current = titleId ?? null;
+  const [viewMode, setViewMode] = useState<"list" | "grid">(() => {
+    try {
+      return localStorage.getItem("avm-episode-view-mode") === "grid" ? "grid" : "list";
+    } catch {
+      return "list";
+    }
+  });
+  const selectViewMode = (mode: "list" | "grid") => {
+    setViewMode(mode);
+    try {
+      localStorage.setItem("avm-episode-view-mode", mode);
+    } catch {
+      /* best-effort */
+    }
+  };
 
   useEffect(() => {
     let u1: (() => void) | undefined;
@@ -222,12 +239,38 @@ export function SeasonEpisodesPage() {
       <PageHeader
         title={title ? `${title.name}${seasonLabel ? ` — ${seasonLabel}` : ""}` : t("library.season.episodesFallback")}
       />
-      <div style={{ display: "flex", gap: 10, alignItems: "center", margin: "0 0 12px" }}>
-        <Button variant="secondary" onClick={handleDetect} disabled={detecting}>
-          <ScanLine size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
-          {detecting ? t("library.season.detecting") : t("library.season.detectCredits")}
-        </Button>
-        {detectStatus && <span className="avm-settings-muted">{detectStatus}</span>}
+      <div className="avm-episode-toolbar">
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <Button variant="secondary" onClick={handleDetect} disabled={detecting}>
+            <ScanLine size={14} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
+            {detecting ? t("library.season.detecting") : t("library.season.detectCredits")}
+          </Button>
+          {detectStatus && <span className="avm-settings-muted">{detectStatus}</span>}
+        </div>
+        <div className="avm-view-switch" role="group" aria-label={t("library.season.episodesFallback")}>
+          <button
+            type="button"
+            className={`avm-view-switch__btn avm-motion-tab${viewMode === "list" ? " is-active" : ""}`}
+            onClick={() => selectViewMode("list")}
+            aria-pressed={viewMode === "list"}
+            title={t("library.season.viewList")}
+          >
+            {viewMode === "list" && <AvmActivePill layoutId="avm-ep-view-pill" variant="switch" />}
+            <LayoutList size={15} />
+            <span>{t("library.season.viewList")}</span>
+          </button>
+          <button
+            type="button"
+            className={`avm-view-switch__btn avm-motion-tab${viewMode === "grid" ? " is-active" : ""}`}
+            onClick={() => selectViewMode("grid")}
+            aria-pressed={viewMode === "grid"}
+            title={t("library.season.viewGrid")}
+          >
+            {viewMode === "grid" && <AvmActivePill layoutId="avm-ep-view-pill" variant="switch" />}
+            <LayoutGrid size={15} />
+            <span>{t("library.season.viewGrid")}</span>
+          </button>
+        </div>
       </div>
       {detecting && detectProgress && detectProgress.total > 0 && (
         <div
@@ -261,32 +304,57 @@ export function SeasonEpisodesPage() {
         />
       )}
       {episodes !== null && episodes.length > 0 && (
-        <ul className="avm-media-list">
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={viewMode}
+            className="avm-panel-enter"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0, transition: { duration: 0.1, ease: AVM_EASE } }}
+            transition={{ duration: 0.14, ease: AVM_EASE }}
+          >
+            {viewMode === "list" ? (
+              <ul className="avm-media-list avm-stagger-group">
           {episodes.map((episode) => {
             const still = assetUrl(episode.still);
             const watch =
               episode.media_file_id !== null ? watchStates[episode.media_file_id] : undefined;
+            const epTitle =
+              episode.name ?? t("library.season.episodeFallback", { num: episode.episode_number });
             return (
               <li
                 key={episode.id}
                 className="avm-media-list__item avm-media-list__item--playable avm-episode-row"
                 onClick={() => handlePlay(episode)}
               >
-                {still && <img src={still} alt="" className="avm-episode-row__still" />}
-                <div className="avm-episode-row__info">
-                  <span>
-                    {episode.episode_number}. {episode.name ?? t("library.season.episodeFallback", { num: episode.episode_number })}
-                  </span>
-                  {episode.media_file_id !== null && (
-                    <span style={{ marginLeft: 8, display: "inline-flex", gap: 6 }}>
-                      <WatchStateBadge status={watch?.status ?? "todo"} />
-                      {watch?.status === "todo" && (
-                        <span className="avm-badge avm-badge--info">{t("library.season.available")}</span>
-                      )}
-                    </span>
+                <div className="avm-episode-row__thumb-wrap">
+                  {still ? (
+                    <img src={still} alt="" className="avm-episode-row__still" loading="lazy" />
+                  ) : (
+                    <div className="avm-episode-row__still avm-episode-still--empty">
+                      <Film size={24} />
+                    </div>
                   )}
+                  <span className="avm-episode-thumb__play">
+                    <Play size={16} fill="currentColor" />
+                  </span>
+                </div>
+                <div className="avm-episode-row__info">
+                  <div className="avm-episode-row__head">
+                    <strong className="avm-episode-row__title">
+                      {episode.episode_number}. {epTitle}
+                    </strong>
+                    {episode.media_file_id !== null && (
+                      <span style={{ display: "inline-flex", gap: 6, flexShrink: 0 }}>
+                        <WatchStateBadge status={watch?.status ?? "todo"} />
+                        {watch?.status === "todo" && (
+                          <span className="avm-badge avm-badge--info">{t("library.season.available")}</span>
+                        )}
+                      </span>
+                    )}
+                  </div>
                   {episode.description && (
-                    <span className="avm-card__subtitle">{episode.description}</span>
+                    <span className="avm-episode-row__desc">{episode.description}</span>
                   )}
                   {watch?.status === "in_progress" && <WatchProgressBar ratio={watch.progress_ratio} />}
                 </div>
@@ -304,11 +372,87 @@ export function SeasonEpisodesPage() {
                     {watch?.status === "done" ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
                 )}
-                <Play size={16} style={{ opacity: starting === episode.id ? 0.5 : 1 }} />
+                <Play size={16} style={{ opacity: starting === episode.id ? 0.5 : 1, flexShrink: 0 }} />
               </li>
             );
           })}
-        </ul>
+              </ul>
+            ) : (
+              <div className="avm-episode-grid avm-stagger-group">
+          {episodes.map((episode) => {
+            const still = assetUrl(episode.still);
+            const watch =
+              episode.media_file_id !== null ? watchStates[episode.media_file_id] : undefined;
+            const epTitle =
+              episode.name ?? t("library.season.episodeFallback", { num: episode.episode_number });
+            return (
+              <div
+                key={episode.id}
+                role="button"
+                tabIndex={0}
+                className="avm-episode-card"
+                onClick={() => handlePlay(episode)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    void handlePlay(episode);
+                  }
+                }}
+              >
+                <div className="avm-episode-card__thumb-wrap">
+                  {still ? (
+                    <img src={still} alt="" className="avm-episode-card__still" loading="lazy" />
+                  ) : (
+                    <div className="avm-episode-card__still avm-episode-still--empty">
+                      <Film size={28} />
+                    </div>
+                  )}
+                  <span className="avm-episode-thumb__play">
+                    <Play size={20} fill="currentColor" />
+                  </span>
+                  {episode.media_file_id !== null && (
+                    <div className="avm-episode-card__badges">
+                      <WatchStateBadge status={watch?.status ?? "todo"} />
+                      {watch?.status === "todo" && (
+                        <span className="avm-badge avm-badge--info">{t("library.season.available")}</span>
+                      )}
+                    </div>
+                  )}
+                  {episode.media_file_id !== null && (
+                    <button
+                      type="button"
+                      className="avm-watchtoggle avm-episode-card__eye"
+                      title={watch?.status === "done" ? t("library.watchState.markUnseen") : t("library.watchState.markSeen")}
+                      aria-label={watch?.status === "done" ? t("library.watchState.markUnseen") : t("library.watchState.markSeen")}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        toggleSeen(episode);
+                      }}
+                    >
+                      {watch?.status === "done" ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                  )}
+                  {watch?.status === "in_progress" && (
+                    <div className="avm-episode-card__progress">
+                      <WatchProgressBar ratio={watch.progress_ratio} />
+                    </div>
+                  )}
+                </div>
+                <div className="avm-episode-card__body">
+                  <div className="avm-episode-card__title">
+                    {episode.episode_number}. {epTitle}
+                  </div>
+                  {episode.description && (
+                    <p className="avm-episode-card__desc">{episode.description}</p>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+              </div>
+            )}
+          </motion.div>
+        </AnimatePresence>
       )}
       {/* 0.6.0 : rangées Distribution + Du même genre (zone basse). */}
       {titleId && <CastRow titleId={Number(titleId)} />}

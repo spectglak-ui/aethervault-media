@@ -2,11 +2,14 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import QRCode from "react-qr-code";
+import { Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { Button } from "@aethervault/ui-kit";
 import { useI18n } from "../../i18n";
 
 interface RemoteInfo {
   url: string;
+  fallback_url: string;
+  custom_url: string | null;
   token: string;
   port: number;
 }
@@ -76,6 +79,11 @@ export function RemoteControlSection() {
 
   const [fixing, setFixing] = useState(false);
   const [fixed, setFixed] = useState(false);
+  const [customUrl, setCustomUrl] = useState("");
+  const [savingCustomUrl, setSavingCustomUrl] = useState(false);
+  const [customUrlSaved, setCustomUrlSaved] = useState(false);
+  const [showFallbackIp, setShowFallbackIp] = useState(false);
+  const [copiedFallback, setCopiedFallback] = useState(false);
 
   const loadDiffuserRemoteState = useCallback(async () => {
     try {
@@ -100,6 +108,9 @@ export function RemoteControlSection() {
       invoke<TargetsSnapshot>("remote_get_targets")
         .then(setTargets)
         .catch(() => setTargets(DEFAULT_TARGETS));
+      invoke<string | null>("remote_get_custom_url")
+        .then((u) => setCustomUrl(u ?? ""))
+        .catch(() => {});
     }
 
     let cancelled = false;
@@ -263,6 +274,37 @@ export function RemoteControlSection() {
     }
   };
 
+  const copyFallback = async () => {
+    if (!info) return;
+    try {
+      await navigator.clipboard.writeText(info.fallback_url);
+      setCopiedFallback(true);
+      window.setTimeout(() => setCopiedFallback(false), 1500);
+    } catch {
+      setError(t("remote.copyError"));
+    }
+  };
+
+  const saveCustomUrl = async (nextValue: string | null) => {
+    if (isDiffuser) return;
+    setSavingCustomUrl(true);
+    setCustomUrlSaved(false);
+    setError(null);
+    try {
+      const updated = await invoke<RemoteInfo | null>("remote_set_custom_url", {
+        url: nextValue,
+      });
+      if (updated) setInfo(updated);
+      if (nextValue === null) setCustomUrl("");
+      setCustomUrlSaved(true);
+      window.setTimeout(() => setCustomUrlSaved(false), 2000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingCustomUrl(false);
+    }
+  };
+
   const diffuserTargets = targets.targets.filter((item) => item.kind === "diffuser");
   const activeTarget =
     targets.targets.find((item) => item.id === targets.active) ?? targets.targets[0];
@@ -271,8 +313,7 @@ export function RemoteControlSection() {
       isDiffuser && currentDeviceId && item.id === currentDeviceId
         ? t("remote.thisDeviceTag")
         : "";
-    const ipTag = item.detail ? ` · ${item.detail}` : "";
-    return `${item.label}${selfTag}${ipTag}`;
+    return `${item.label}${selfTag}`;
   };
 
   return (
@@ -379,22 +420,85 @@ export function RemoteControlSection() {
           </div>
 
           <div style={{ minWidth: 220, flex: 1 }}>
-            <p
-              className="avm-settings-muted"
-              style={{ wordBreak: "break-all" }}
-            >
-              {info.url}
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 6, marginBottom: 6, padding: "3px 10px", borderRadius: 999, background: "rgba(34, 197, 94, 0.14)", border: "1px solid rgba(34, 197, 94, 0.35)", color: "#86efac", fontSize: 12, fontWeight: 600 }}>
+              <ShieldCheck size={14} />
+              <span>{t("remote.protectedBadge")}</span>
+            </div>
+
+            <p className="avm-settings-muted" style={{ wordBreak: "break-all", margin: "4px 0" }}>
+              {info.url.replace(/([?&]token=)[^&]+/, "$1••••••••")}
+            </p>
+            <p className="avm-settings-muted" style={{ fontSize: "0.82rem", margin: "0 0 10px" }}>
+              {t("remote.protectedHint")}
             </p>
 
-            <Button variant="secondary" onClick={() => void copy()}>
-              {copied ? t("remote.linkCopied") : t("remote.copyLink")}
-            </Button>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <Button variant="secondary" onClick={() => void copy()}>
+                {copied ? t("remote.linkCopied") : t("remote.copyLink")}
+              </Button>
+              {!isDiffuser && (
+                <Button variant="secondary" onClick={() => setShowFallbackIp((v) => !v)}>
+                  {showFallbackIp ? <EyeOff size={14} style={{ marginRight: 6 }} /> : <Eye size={14} style={{ marginRight: 6 }} />}
+                  {showFallbackIp ? t("remote.hideFallbackIp") : t("remote.showFallbackIp")}
+                </Button>
+              )}
+            </div>
+
+            {showFallbackIp && !isDiffuser && (
+              <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <span className="avm-mono" style={{ fontSize: "0.85rem", opacity: 0.85 }}>
+                  {info.fallback_url.replace(/([?&]token=)[^&]+/, "$1••••••••")}
+                </span>
+                <Button variant="secondary" onClick={() => void copyFallback()}>
+                  {copiedFallback ? t("remote.linkCopied") : t("remote.copyFallbackIp")}
+                </Button>
+              </div>
+            )}
 
             <p className="avm-settings-muted">
               {t("remote.portMeta", { port: info.port })}
               {!isDiffuser && t("remote.portMetaFirewall")}
             </p>
           </div>
+        </div>
+      )}
+
+      {!isDiffuser && (
+        <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--color-border, rgba(255,255,255,0.08))" }}>
+          <label style={{ display: "block", fontSize: "0.85rem", fontWeight: 600, marginBottom: 6 }}>
+            {t("remote.customUrlLabel")}
+          </label>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <input
+              type="text"
+              className="avm-settings-input"
+              value={customUrl}
+              onChange={(e) => setCustomUrl(e.target.value)}
+              placeholder={t("remote.customUrlPlaceholder")}
+              style={{ flex: "1 1 260px" }}
+            />
+            <Button
+              variant="secondary"
+              disabled={savingCustomUrl}
+              onClick={() => void saveCustomUrl(customUrl.trim() || null)}
+            >
+              {t("remote.customUrlSave")}
+            </Button>
+            {customUrl.trim() !== "" && (
+              <Button
+                variant="secondary"
+                disabled={savingCustomUrl}
+                onClick={() => void saveCustomUrl(null)}
+              >
+                {t("remote.customUrlReset")}
+              </Button>
+            )}
+          </div>
+          {customUrlSaved && (
+            <p className="avm-settings-success" style={{ margin: "6px 0 0", fontSize: "0.85rem" }}>
+              {t("remote.customUrlSaved")}
+            </p>
+          )}
         </div>
       )}
 

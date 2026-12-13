@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { AnimatePresence, motion } from "framer-motion";
+import { AVM_POPOVER_VARIANTS, AvmActivePill } from "../../components/motionTransitions";
 import {
   ArrowLeft,
   Bell,
@@ -291,49 +293,62 @@ export function AetherFyTopbar() {
             )}
           </button>
 
-          {notifOpen && <AetherFyNotifications onClose={() => setNotifOpen(false)} />}
-          {accountOpen && (
-            <AetherFyAccountMenu
-              onClose={() => setAccountOpen(false)}
-              onChanged={() => setAccountTick((k) => k + 1)}
-            />
-          )}
+          <AnimatePresence>
+            {notifOpen && <AetherFyNotifications key="vh-notif" onClose={() => setNotifOpen(false)} />}
+            {accountOpen && (
+              <AetherFyAccountMenu
+                key="vh-acct"
+                onClose={() => setAccountOpen(false)}
+                onChanged={() => setAccountTick((k) => k + 1)}
+              />
+            )}
+          </AnimatePresence>
         </div>
       </header>
 
-      {followOpen && (
-        <form className="avm-vh-follow-pop" onSubmit={handleFollowSubmit}>
-          <input
-            type="url"
-            value={followUrl}
-            onChange={(e) => setFollowUrl(e.target.value)}
-            placeholder={t("aetherfy.videoHub.followInputPlaceholder")}
-            disabled={following}
-            autoFocus
-          />
-          <button
-            type="submit"
-            className="avm-vh-btn avm-vh-btn--primary avm-vh-btn--small"
-            disabled={!followUrl.trim() || following}
+      <AnimatePresence>
+        {followOpen && (
+          <motion.form
+            key="vh-follow"
+            className="avm-vh-follow-pop"
+            onSubmit={handleFollowSubmit}
+            variants={AVM_POPOVER_VARIANTS}
+            initial="initial"
+            animate="animate"
+            exit="exit"
           >
-            <Plus size={13} />
-            {following ? t("aetherfy.videoHub.followAdding") : t("aetherfy.videoHub.followSubmit")}
-          </button>
-          <button
-            type="button"
-            className="avm-vh-btn avm-vh-btn--small"
-            onClick={() => setFollowOpen(false)}
-            aria-label={t("common.close")}
-          >
-            <X size={13} />
-          </button>
-          {followStatus && (
-            <span className={followStatus.kind === "ok" ? "avm-vh-feedback-ok" : "avm-vh-feedback-err"}>
-              {followStatus.msg}
-            </span>
-          )}
-        </form>
-      )}
+            <input
+              type="url"
+              value={followUrl}
+              onChange={(e) => setFollowUrl(e.target.value)}
+              placeholder={t("aetherfy.videoHub.followInputPlaceholder")}
+              disabled={following}
+              autoFocus
+            />
+            <button
+              type="submit"
+              className="avm-vh-btn avm-vh-btn--primary avm-vh-btn--small"
+              disabled={!followUrl.trim() || following}
+            >
+              <Plus size={13} />
+              {following ? t("aetherfy.videoHub.followAdding") : t("aetherfy.videoHub.followSubmit")}
+            </button>
+            <button
+              type="button"
+              className="avm-vh-btn avm-vh-btn--small"
+              onClick={() => setFollowOpen(false)}
+              aria-label={t("common.close")}
+            >
+              <X size={13} />
+            </button>
+            {followStatus && (
+              <span className={followStatus.kind === "ok" ? "avm-vh-feedback-ok" : "avm-vh-feedback-err"}>
+                {followStatus.msg}
+              </span>
+            )}
+          </motion.form>
+        )}
+      </AnimatePresence>
 
       {/* ── Navigation horizontale éditoriale ────────────────────────────── */}
       <nav className="avm-vh-nav" aria-label={t("nav.aetherfy")}>
@@ -351,9 +366,10 @@ export function AetherFyTopbar() {
             <button
               key={pill.path}
               type="button"
-              className={`avm-vh-tab${active ? " is-active" : ""}`}
+              className={`avm-vh-tab avm-motion-tab${active ? " is-active" : ""}`}
               onClick={() => navigate(pill.path)}
             >
+              {active && <AvmActivePill layoutId="avm-vh-nav-pill" variant="vh" />}
               <Icon size={14} />
               <span>{t(pill.labelKey)}</span>
               {pill.path === "/aetherfy/subscriptions" && summary.channels > 0 && (
@@ -367,25 +383,34 @@ export function AetherFyTopbar() {
           <>
             <button
               type="button"
-              className={`avm-vh-tab${location.pathname === "/aetherfy/watch-later" ? " is-active" : ""}`}
+              className={`avm-vh-tab avm-motion-tab${location.pathname === "/aetherfy/watch-later" ? " is-active" : ""}`}
               onClick={() => navigate("/aetherfy/watch-later")}
             >
+              {location.pathname === "/aetherfy/watch-later" && (
+                <AvmActivePill layoutId="avm-vh-sub-pill" variant="vh" />
+              )}
               <Clock size={13} />
               <span>{t("aetherfy.pages.watchLaterTitle")}</span>
             </button>
             <button
               type="button"
-              className={`avm-vh-tab${location.pathname === "/aetherfy/liked" ? " is-active" : ""}`}
+              className={`avm-vh-tab avm-motion-tab${location.pathname === "/aetherfy/liked" ? " is-active" : ""}`}
               onClick={() => navigate("/aetherfy/liked")}
             >
+              {location.pathname === "/aetherfy/liked" && (
+                <AvmActivePill layoutId="avm-vh-sub-pill" variant="vh" />
+              )}
               <Heart size={13} />
               <span>{t("aetherfy.pages.likedTitle")}</span>
             </button>
             <button
               type="button"
-              className={`avm-vh-tab${location.pathname === "/aetherfy/history" ? " is-active" : ""}`}
+              className={`avm-vh-tab avm-motion-tab${location.pathname === "/aetherfy/history" ? " is-active" : ""}`}
               onClick={() => navigate("/aetherfy/history")}
             >
+              {location.pathname === "/aetherfy/history" && (
+                <AvmActivePill layoutId="avm-vh-sub-pill" variant="vh" />
+              )}
               <History size={13} />
               <span>{t("aetherfy.pages.historyTitle")}</span>
             </button>

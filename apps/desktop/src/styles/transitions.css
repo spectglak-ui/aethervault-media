@@ -1,0 +1,302 @@
+/* Transitions d'interface et révélations modernes (inspiration pixel-dither + glass morph).
+   Conçues en one-shot GPU : zéro boucle infinie en veille, réinitialisation complète à
+   `transform: none; filter: none;` en fin d'animation (évite tout piège de stacking context
+   sur les modales/popovers `position: fixed`), et désactivation auto sous Diffuser TV ou
+   `prefers-reduced-motion: reduce`. */
+
+@keyframes avm-surface-reveal {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.993);
+    filter: blur(5px);
+  }
+  65% {
+    opacity: 1;
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+
+@keyframes avm-panel-reveal {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.994);
+    filter: blur(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+
+@keyframes avm-item-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes avm-dither-sweep {
+  0% {
+    opacity: 0;
+    transform: translate3d(-24%, 0, 0);
+  }
+  22% {
+    opacity: 0.9;
+  }
+  75% {
+    opacity: 0.45;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(105%, 0, 0);
+  }
+}
+
+@keyframes avm-dither-edge {
+  0% {
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Slot de route (AppShell) : conteneur neutre, sans opacity ni transform inline.
+   CORRECTIF : l'ancien wrapper framer-motion `initial={{opacity:0}}` pouvait rester
+   bloqué à 0 après une course exit/enter ; il n'existe plus. */
+.avm-route-slot {
+  min-width: 0;
+}
+
+/* Surface de page / sous-vue : apparition fluide + balayage chromatique dithered one-shot */
+.avm-reveal-stage {
+  position: relative;
+  /* CORRECTIF : état de repos TOUJOURS visible. L'opacité 0 et le flou n'existent
+     que PENDANT l'animation (fill-mode `backwards`, pas `both`) : si l'animation est
+     annulée, interrompue ou ne démarre jamais (reduced-motion, onglet masqué, course
+     de rendu), la surface retombe sur ces valeurs → impossible de rester invisible. */
+  opacity: 1;
+  transform: none;
+  filter: none;
+}
+
+.avm-reveal-stage--animate {
+  /* `backwards` (et non `both`) : après l'animation, retour aux valeurs de repos
+     ci-dessus ; aucun état masqué persistant n'est conservé par le fill-mode. */
+  animation: avm-surface-reveal 360ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.avm-dither-sweep {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  overflow: hidden;
+  border-radius: inherit;
+  opacity: 0;
+  animation: avm-dither-edge 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.avm-dither-sweep::before {
+  content: "";
+  position: absolute;
+  inset: -12% 0;
+  width: 62%;
+  background:
+    linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(34, 211, 238, 0.14) 24%,
+      rgba(124, 92, 255, 0.22) 52%,
+      rgba(236, 72, 153, 0.14) 76%,
+      transparent 100%
+    );
+  /* Trame pixel-dither 8x8 type Bayer (évoque la vague chromatique pixelisée) */
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8'%3E%3Crect x='0' y='0' width='2' height='2' fill='%23fff' fill-opacity='0.95'/%3E%3Crect x='4' y='0' width='2' height='2' fill='%23fff' fill-opacity='0.45'/%3E%3Crect x='2' y='2' width='2' height='2' fill='%23fff' fill-opacity='0.75'/%3E%3Crect x='6' y='2' width='2' height='2' fill='%23fff' fill-opacity='0.25'/%3E%3Crect x='0' y='4' width='2' height='2' fill='%23fff' fill-opacity='0.55'/%3E%3Crect x='4' y='4' width='2' height='2' fill='%23fff' fill-opacity='0.9'/%3E%3Crect x='2' y='6' width='2' height='2' fill='%23fff' fill-opacity='0.3'/%3E%3Crect x='6' y='6' width='2' height='2' fill='%23fff' fill-opacity='0.7'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8'%3E%3Crect x='0' y='0' width='2' height='2' fill='%23fff' fill-opacity='0.95'/%3E%3Crect x='4' y='0' width='2' height='2' fill='%23fff' fill-opacity='0.45'/%3E%3Crect x='2' y='2' width='2' height='2' fill='%23fff' fill-opacity='0.75'/%3E%3Crect x='6' y='2' width='2' height='2' fill='%23fff' fill-opacity='0.25'/%3E%3Crect x='0' y='4' width='2' height='2' fill='%23fff' fill-opacity='0.55'/%3E%3Crect x='4' y='4' width='2' height='2' fill='%23fff' fill-opacity='0.9'/%3E%3Crect x='2' y='6' width='2' height='2' fill='%23fff' fill-opacity='0.3'/%3E%3Crect x='6' y='6' width='2' height='2' fill='%23fff' fill-opacity='0.7'/%3E%3C/svg%3E");
+  -webkit-mask-size: 6px 6px;
+  mask-size: 6px 6px;
+  mix-blend-mode: screen;
+  will-change: transform, opacity;
+  animation: avm-dither-sweep 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Panneau interne (onglets Paramètres, vues Musique/Épisodes) */
+.avm-panel-enter {
+  /* `backwards` : même garantie que ci-dessus, aucun état masqué persistant. */
+  animation: avm-panel-reveal 300ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+/* Échelonnement fluide des cartes et lignes (plafonné aux 12 premiers éléments visibles) */
+.avm-stagger-group > *,
+.avm-vh-grid > *,
+.avm-media-grid > *,
+.avm-home-row__scroll > * {
+  animation: avm-item-rise 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.avm-stagger-group > *:nth-child(1),
+.avm-vh-grid > *:nth-child(1),
+.avm-media-grid > *:nth-child(1),
+.avm-home-row__scroll > *:nth-child(1) { animation-delay: 15ms; }
+.avm-stagger-group > *:nth-child(2),
+.avm-vh-grid > *:nth-child(2),
+.avm-media-grid > *:nth-child(2),
+.avm-home-row__scroll > *:nth-child(2) { animation-delay: 35ms; }
+.avm-stagger-group > *:nth-child(3),
+.avm-vh-grid > *:nth-child(3),
+.avm-media-grid > *:nth-child(3),
+.avm-home-row__scroll > *:nth-child(3) { animation-delay: 55ms; }
+.avm-stagger-group > *:nth-child(4),
+.avm-vh-grid > *:nth-child(4),
+.avm-media-grid > *:nth-child(4),
+.avm-home-row__scroll > *:nth-child(4) { animation-delay: 75ms; }
+.avm-stagger-group > *:nth-child(5),
+.avm-vh-grid > *:nth-child(5),
+.avm-media-grid > *:nth-child(5),
+.avm-home-row__scroll > *:nth-child(5) { animation-delay: 95ms; }
+.avm-stagger-group > *:nth-child(6),
+.avm-vh-grid > *:nth-child(6),
+.avm-media-grid > *:nth-child(6),
+.avm-home-row__scroll > *:nth-child(6) { animation-delay: 115ms; }
+.avm-stagger-group > *:nth-child(7),
+.avm-vh-grid > *:nth-child(7),
+.avm-media-grid > *:nth-child(7),
+.avm-home-row__scroll > *:nth-child(7) { animation-delay: 135ms; }
+.avm-stagger-group > *:nth-child(8),
+.avm-vh-grid > *:nth-child(8),
+.avm-media-grid > *:nth-child(8),
+.avm-home-row__scroll > *:nth-child(8) { animation-delay: 155ms; }
+.avm-stagger-group > *:nth-child(9),
+.avm-vh-grid > *:nth-child(9),
+.avm-media-grid > *:nth-child(9),
+.avm-home-row__scroll > *:nth-child(9) { animation-delay: 175ms; }
+.avm-stagger-group > *:nth-child(10),
+.avm-vh-grid > *:nth-child(10),
+.avm-media-grid > *:nth-child(10),
+.avm-home-row__scroll > *:nth-child(10) { animation-delay: 195ms; }
+.avm-stagger-group > *:nth-child(11),
+.avm-vh-grid > *:nth-child(11),
+.avm-media-grid > *:nth-child(11),
+.avm-home-row__scroll > *:nth-child(11) { animation-delay: 210ms; }
+.avm-stagger-group > *:nth-child(n + 12),
+.avm-vh-grid > *:nth-child(n + 12),
+.avm-media-grid > *:nth-child(n + 12),
+.avm-home-row__scroll > *:nth-child(n + 12) { animation-delay: 225ms; }
+
+/* Pilules actives animées par Framer Motion (`layoutId`) */
+.avm-motion-tab {
+  position: relative;
+  isolation: isolate;
+}
+
+.avm-motion-tab > :not(.avm-motion-pill) {
+  position: relative;
+  z-index: 1;
+}
+
+.avm-motion-pill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.avm-motion-pill--vh {
+  background: rgba(var(--vh-cover-rgb, 124, 92, 255), 0.22);
+  border: 1px solid rgba(var(--vh-cover-rgb, 124, 92, 255), 0.58);
+  box-shadow: 0 4px 16px rgba(var(--vh-cover-rgb, 124, 92, 255), 0.18);
+}
+
+.avm-motion-pill--mh {
+  background: rgba(var(--mh-cover-rgb, 124, 92, 255), 0.22);
+  border: 1px solid rgba(var(--mh-cover-rgb, 124, 92, 255), 0.58);
+  box-shadow: 0 4px 16px rgba(var(--mh-cover-rgb, 124, 92, 255), 0.18);
+}
+
+.avm-motion-pill--settings {
+  background: color-mix(in srgb, var(--color-accent, #7c5cff) 20%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-accent, #7c5cff) 52%, transparent);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--color-accent, #7c5cff) 16%, transparent);
+}
+
+.avm-motion-pill--switch {
+  background: var(--color-accent, #7c5cff);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--color-accent, #7c5cff) 34%, transparent);
+}
+
+/* Quand une pilule Framer Motion prend en charge le fond actif, on neutralise le fond statique
+   afin de laisser glisser la pilule d'un onglet à l'autre. */
+.avm-vh-tab.avm-motion-tab.is-active,
+.avm-mh-tab.avm-motion-tab.is-active,
+.avm-settings-tab.avm-motion-tab.is-active,
+.avm-view-switch__btn.avm-motion-tab.is-active {
+  background: transparent;
+  border-color: transparent;
+}
+
+/* Micro-interaction tactile sur les vignettes / cartes */
+.avm-home-poster,
+.avm-episode-card,
+.avm-episode-row,
+.avm-vh-card,
+.avm-mh-card {
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.avm-home-poster:active,
+.avm-episode-card:active,
+.avm-vh-card:active,
+.avm-mh-card:active {
+  transform: scale(0.985);
+}
+
+/* Accessibilité + Smart TV Diffuser : zéro surcharge GPU/animation inutile */
+@media (prefers-reduced-motion: reduce) {
+  .avm-reveal-stage--animate,
+  .avm-dither-sweep,
+  .avm-dither-sweep::before,
+  .avm-panel-enter,
+  .avm-stagger-group > *,
+  .avm-vh-grid > *,
+  .avm-media-grid > *,
+  .avm-home-row__scroll > * {
+    animation: none !important;
+  }
+  .avm-dither-sweep {
+    display: none !important;
+  }
+}
+
+[data-diffuser="1"] .avm-reveal-stage--animate,
+[data-diffuser="1"] .avm-dither-sweep,
+[data-diffuser="1"] .avm-dither-sweep::before,
+[data-diffuser="1"] .avm-panel-enter,
+[data-diffuser="1"] .avm-stagger-group > *,
+[data-diffuser="1"] .avm-vh-grid > *,
+[data-diffuser="1"] .avm-media-grid > *,
+[data-diffuser="1"] .avm-home-row__scroll > * {
+  animation: none !important;
+}
+
+[data-diffuser="1"] .avm-dither-sweep {
+  display: none !important;
+}

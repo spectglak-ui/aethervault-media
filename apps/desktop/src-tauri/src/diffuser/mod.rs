@@ -34,6 +34,7 @@ use crate::state::AppState;
 const PORT_RANGE: RangeInclusive<u16> = 8780..=8790;
 const KEY_AUTOSTART: &str = "diffuser_autostart";
 const KEY_SESSIONS: &str = "diffuser_sessions";
+const KEY_CUSTOM_URL: &str = "diffuser_custom_url";
 /// Préférences d'interface relayées du PC vers la télé : limites de taille.
 const MAX_PREF_VALUE_BYTES: usize = 1024 * 1024;
 const MAX_PREFS_TOTAL_BYTES: usize = 4 * 1024 * 1024;
@@ -46,6 +47,8 @@ pub(crate) struct Shared {
     pub events_tx: broadcast::Sender<String>,
     /// Objet JSON `{clé: valeur}` des préférences d'interface du PC.
     pub prefs: Mutex<String>,
+    /// Hôte personnalisé optionnel (tunnel/proxy) autorisé pour `Origin`.
+    pub custom_origin: Mutex<Option<String>>,
     /// Passe à `true` à l'arrêt : coupe les requêtes et les WebSocket.
     pub stop_tx: watch::Sender<bool>,
 }
@@ -64,7 +67,11 @@ pub struct DiffuserManager(pub AsyncMutex<Option<Running>>);
 
 #[derive(Serialize, Clone)]
 pub struct DiffuserInfo {
+    /// Adresse protégée sans IP (domaine/tunnel configuré ou hôte mDNS `<nom>.local`).
     pub url: String,
+    /// Adresse IP directe de secours (masquée par défaut dans l'interface).
+    pub fallback_url: String,
+    pub custom_url: Option<String>,
     pub port: u16,
     pub code: String,
     /// `Some(false)` : l'interface embarquée dans ce logiciel est plus ancienne
@@ -89,10 +96,96 @@ fn local_ip() -> Option<String> {
     Some(socket.local_addr().ok()?.ip().to_string())
 }
 
+pub(crate) fn sanitize_mdns_label(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_dash = false;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    let trimmed = out.trim_end_matches('-');
+    if trimmed.is_empty() {
+        "aethervault".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub(crate) fn local_mdns_host() -> String {
+    let raw = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_default();
+    format!("{}.local", sanitize_mdns_label(&raw))
+}
+
+pub(crate) fn extract_host_port(base_url: &str) -> Option<String> {
+    let parsed = tauri::Url::parse(base_url).ok()?;
+    let host = parsed.host_str()?;
+    Some(match parsed.port() {
+        Some(p) => format!("{host}:{p}"),
+        None => host.to_string(),
+    })
+}
+
+pub(crate) fn normalize_custom_base_url(raw: &str) -> Result<Option<String>, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let candidate = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else if trimmed.ends_with(".local") || trimmed.contains(".local:") {
+        format!("http://{trimmed}")
+    } else {
+        format!("https://{trimmed}")
+    };
+    let parsed = tauri::Url::parse(&candidate)
+        .map_err(|_| "Adresse invalide (exemple : https://tv.mondomaine.com).".to_string())?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("L'adresse ne doit pas contenir d'identifiants.".to_string());
+    }
+    let Some(host) = parsed.host_str() else {
+        return Err("Nom d'hôte manquant.".to_string());
+    };
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return Err("Saisissez un nom d'hôte ou domaine, pas une adresse IP directe.".to_string());
+    }
+    let scheme = parsed.scheme();
+    if scheme != "http" && scheme != "https" {
+        return Err("Seuls http:// et https:// sont autorisés.".to_string());
+    }
+    let host_port = match parsed.port() {
+        Some(p) => format!("{host}:{p}"),
+        None => host.to_string(),
+    };
+    Ok(Some(format!("{scheme}://{host_port}")))
+}
+
+fn load_custom_url(app: &AppHandle) -> Option<String> {
+    let state = app.state::<AppState>();
+    let Ok(conn) = state.get_conn() else { return None };
+    settings::get(&conn, KEY_CUSTOM_URL)
+        .ok()
+        .flatten()
+        .filter(|s| !s.trim().is_empty())
+}
+
 fn info_of(running: &Running) -> DiffuserInfo {
     let ip = local_ip().unwrap_or_else(|| "127.0.0.1".into());
+    let custom_url = load_custom_url(&running.shared.app);
+    let url = match &custom_url {
+        Some(base) => format!("{}/", base.trim_end_matches('/')),
+        None => format!("http://{}:{}/", local_mdns_host(), running.port),
+    };
     DiffuserInfo {
-        url: format!("http://{}:{}/", ip, running.port),
+        url,
+        fallback_url: format!("http://{}:{}/", ip, running.port),
+        custom_url,
         port: running.port,
         code: running.shared.auth.code(),
         frontend_ok: running.frontend_ok,
@@ -195,12 +288,14 @@ pub async fn start(app: &AppHandle) -> Result<DiffuserInfo, String> {
             }
         });
     }
+    let initial_custom_origin = load_custom_url(app).and_then(|u| extract_host_port(&u));
     let shared = Arc::new(Shared {
         app: app.clone(),
         play: play_ctx,
         auth: auth::AuthState::new(load_sessions(app)),
         events_tx: events_tx.clone(),
         prefs: Mutex::new("{}".to_string()),
+        custom_origin: Mutex::new(initial_custom_origin),
         stop_tx,
     });
 
@@ -437,6 +532,40 @@ pub fn diffuser_set_autostart(state: tauri::State<AppState>, enabled: bool) -> R
     settings::set(&conn, KEY_AUTOSTART, if enabled { "1" } else { "0" }).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+pub fn diffuser_get_custom_url(state: tauri::State<AppState>) -> Result<Option<String>, String> {
+    let conn = state.get_conn()?;
+    Ok(settings::get(&conn, KEY_CUSTOM_URL)
+        .map_err(|e| e.to_string())?
+        .filter(|s| !s.trim().is_empty()))
+}
+
+#[tauri::command]
+pub async fn diffuser_set_custom_url(
+    app: AppHandle,
+    state: tauri::State<'_, DiffuserManager>,
+    url: Option<String>,
+) -> Result<Option<DiffuserInfo>, String> {
+    let normalized = normalize_custom_base_url(url.as_deref().unwrap_or(""))?;
+    {
+        let app_state = app.state::<AppState>();
+        let conn = app_state.get_conn()?;
+        settings::set(&conn, KEY_CUSTOM_URL, normalized.as_deref().unwrap_or(""))
+            .map_err(|e| e.to_string())?;
+    }
+    let guard = state.0.lock().await;
+    if let Some(running) = guard.as_ref() {
+        *running
+            .shared
+            .custom_origin
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) =
+            normalized.as_deref().and_then(extract_host_port);
+        return Ok(Some(info_of(running)));
+    }
+    Ok(None)
+}
+
 /// Reçoit les préférences d'interface du PC (thème, etc.) à relayer vers la télé.
 #[tauri::command]
 pub async fn diffuser_sync_prefs(
@@ -509,5 +638,27 @@ mod tests {
     fn port_range_is_dedicated_to_diffuser() {
         // Distinct de la télécommande mobile (8765-8775).
         assert!(*PORT_RANGE.start() > 8775);
+    }
+
+    #[test]
+    fn sanitize_mdns_label_normalizes_hostnames() {
+        assert_eq!(sanitize_mdns_label("DESKTOP-9A2_B!"), "desktop-9a2-b");
+        assert_eq!(sanitize_mdns_label("   "), "aethervault");
+        assert_eq!(sanitize_mdns_label("Mon PC Salon"), "mon-pc-salon");
+    }
+
+    #[test]
+    fn normalize_custom_base_url_blocks_raw_ips_and_accepts_domains() {
+        assert_eq!(normalize_custom_base_url("   ").unwrap(), None);
+        assert_eq!(
+            normalize_custom_base_url("tv.example.com/").unwrap().as_deref(),
+            Some("https://tv.example.com")
+        );
+        assert_eq!(
+            normalize_custom_base_url("http://salon.local:8780/").unwrap().as_deref(),
+            Some("http://salon.local:8780")
+        );
+        assert!(normalize_custom_base_url("http://192.168.1.25:8780").is_err());
+        assert!(normalize_custom_base_url("https://user:pass@tv.example.com").is_err());
     }
 }

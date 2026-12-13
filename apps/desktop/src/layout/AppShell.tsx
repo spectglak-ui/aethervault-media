@@ -1,6 +1,5 @@
 import { useEffect } from "react";
 import { Outlet, useLocation } from "react-router-dom";
-import { AnimatePresence, motion } from "framer-motion";
 import { applyNearMax } from "../window/nearMax";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
@@ -15,10 +14,26 @@ import { VideoWatchLayout } from "../player/VideoWatchLayout";
 import { RemoteBridge } from "../features/remote/RemoteBridge";
 import { DiffuserBridge } from "../features/diffuser/DiffuserBridge";
 import { UpdateModal } from "../features/updater/UpdateModal";
+import { AvmRevealStage, routeGroupKey } from "../components/motionTransitions";
 import "./layout.css";
 
+/**
+ * CORRECTIF (interface qui disparaît après quelques navigations) :
+ * l'ancien `<AnimatePresence mode="wait"><motion.div initial={{opacity:0}} …>`
+ * autour de `<Outlet/>` est SUPPRIMÉ. Deux raisons :
+ *  1. Pendant l'exit, l'arbre sortant re-rend le contenu de la NOUVELLE route
+ *     (Outlet suit le routeur) → double montage des pages à chaque navigation ;
+ *  2. sur des changements de clé rapprochés (et sous React.StrictMode), la course
+ *     exit/enter de framer-motion en mode "wait" peut laisser le wrapper entrant
+ *     bloqué à son `initial` opacity:0 → tout le contenu reste invisible alors
+ *     que le fond `AppBackdrop` (fixed, z-index 1) continue de s'afficher.
+ * La transition est désormais 100 % CSS (révélation + balayage dans
+ * `AvmRevealStage`), sans état masqué persistant possible. Le fondu de sortie
+ * 0,11 s est abandonné au profit de la révélation d'entrée (voir transitions.css).
+ */
 export function AppShell() {
   const location = useLocation();
+  const shellRouteKey = routeGroupKey(location.pathname);
   const { collapsed, isForced, toggleCollapsed } = useSidebarCollapsed();
   const { immersiveMode, immersiveOpen, isPlaying } = usePlayer();
 
@@ -39,7 +54,7 @@ export function AppShell() {
         .join(" ")}
     >
       {/* 0.8.x — télécommande mobile : montée une seule fois, fenêtre main. */}
-     <RemoteBridge />
+      <RemoteBridge />
       {/* 0.8.x — Diffuser : relaie le thème / les préférences vers la télé. */}
       <DiffuserBridge />
       {/* 0.8.x — Vérification des mises à jour GitHub Releases. */}
@@ -52,17 +67,18 @@ export function AppShell() {
       <div className="avm-shell__main">
         <TopBar />
         <div className="avm-shell__content">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={location.pathname}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.18, ease: [0.4, 0, 0.2, 1] }}
+          {/* Slot de route : remonté uniquement au changement de COQUILLE
+              (entrée/sortie d'/aetherfy). La révélation, elle, rejoue à chaque
+              pathname grâce à revealKey — y compris en navigation interne
+              AetherFy, sans démonter le TopBar. */}
+          <div key={shellRouteKey} className="avm-route-slot">
+            <AvmRevealStage
+              revealKey={location.pathname}
+              sweep={!location.pathname.includes("/watch")}
             >
               <Outlet />
-            </motion.div>
-          </AnimatePresence>
+            </AvmRevealStage>
+          </div>
         </div>
         <PlayerDock />
         {immersiveOpen && immersiveMode === "audio" && <AudioPlayerOverlay />}

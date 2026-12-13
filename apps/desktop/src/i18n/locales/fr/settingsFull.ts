@@ -245,4 +245,35 @@ export const settingsFullFr = {
     description:
       "Protégez l'accès à votre compte par un mot de passe ou un code PIN (4 à 8 chiffres). Un code de récupération vous est remis pour retrouver l'accès en cas d'oubli. Le Coffre privé a son propre secret, distinct de celui-ci.",
   },
+  nav: {
+    searchPlaceholder: "Filtrer un paramètre…",
+    clearSearch: "Effacer le filtre",
+    noSearchMatch: "Aucun paramètre ne correspond à cette recherche.",
+    categories: {
+      general: {
+        title: "Général & Profil",
+        desc: "Langue, avatar, accès rapide et visibilité de l'accueil.",
+      },
+      appearance: {
+        title: "Apparence & Thèmes",
+        desc: "Couleurs, transparence, typographie, fonds animés et bandes-annonces.",
+      },
+      playback: {
+        title: "Lecture & Audio",
+        desc: "Qualité de rendu, préchargement, spatialisation et sons d'interface.",
+      },
+      libraries: {
+        title: "Bibliothèques & Métadonnées",
+        desc: "Scan automatique des dossiers et enrichissement TMDB.",
+      },
+      network: {
+        title: "Diffusion & Télécommande",
+        desc: "Diffuser sur TV, télécommande mobile, ffmpeg et protection d'adresse IP.",
+      },
+      security: {
+        title: "Sécurité & Système",
+        desc: "Protection du compte, coffre privé, mises à jour et diagnostics.",
+      },
+    },
+  },
 } as const;

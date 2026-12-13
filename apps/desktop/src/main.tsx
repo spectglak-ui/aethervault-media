@@ -3,6 +3,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import "./styles/global.css";
+import "./styles/transitions.css";
 import { applyPersistedTheme } from "./theme/persistedCustomTheme";
 import { installUiSoundArming } from "./features/sound/uiSounds";
 

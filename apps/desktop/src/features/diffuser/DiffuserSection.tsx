@@ -2,11 +2,14 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import QRCode from "react-qr-code";
+import { Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { Button } from "@aethervault/ui-kit";
 import { useI18n } from "../../i18n";
 
 interface DiffuserInfo {
   url: string;
+  fallback_url: string;
+  custom_url: string | null;
   port: number;
   code: string;
   /** false : l'interface embarquée dans le logiciel est plus ancienne que Diffuser. */
@@ -195,6 +198,12 @@ export function DiffuserSection() {
   const [net, setNet] = useState<NetworkCheck | null>(null);
   const [fixing, setFixing] = useState(false);
   const [fixed, setFixed] = useState(false);
+  const [customUrl, setCustomUrl] = useState("");
+  const [savingCustomUrl, setSavingCustomUrl] = useState(false);
+  const [customUrlSaved, setCustomUrlSaved] = useState(false);
+  const [showFallbackIp, setShowFallbackIp] = useState(false);
+  const [copiedFallback, setCopiedFallback] = useState(false);
+  const [showDeviceIps, setShowDeviceIps] = useState(false);
   const hidden = isDiffuserClient();
 
   const refresh = useCallback(async () => {
@@ -214,6 +223,9 @@ export function DiffuserSection() {
     invoke<boolean>("diffuser_get_autostart")
       .then(setAutostart)
       .catch(() => setAutostart(false));
+    invoke<string | null>("diffuser_get_custom_url")
+      .then((u) => setCustomUrl(u ?? ""))
+      .catch(() => {});
   }, [hidden, refresh]);
 
   // Tant que Diffuser tourne : rafraîchit le code (renouvelé après trop d'essais
@@ -304,6 +316,36 @@ export function DiffuserSection() {
     }
   };
 
+  const copyFallback = async () => {
+    if (!info) return;
+    try {
+      await navigator.clipboard.writeText(info.fallback_url);
+      setCopiedFallback(true);
+      window.setTimeout(() => setCopiedFallback(false), 1500);
+    } catch {
+      setError(t("common.copyImpossible"));
+    }
+  };
+
+  const saveCustomUrl = async (nextValue: string | null) => {
+    setSavingCustomUrl(true);
+    setCustomUrlSaved(false);
+    setError(null);
+    try {
+      const updated = await invoke<DiffuserInfo | null>("diffuser_set_custom_url", {
+        url: nextValue,
+      });
+      if (updated) setInfo(updated);
+      if (nextValue === null) setCustomUrl("");
+      setCustomUrlSaved(true);
+      window.setTimeout(() => setCustomUrlSaved(false), 2000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingCustomUrl(false);
+    }
+  };
+
   const fixNetwork = async () => {
     setFixing(true);
     setFixed(false);
@@ -348,8 +390,15 @@ export function DiffuserSection() {
             <QRCode value={info.url} size={148} />
           </div>
           <div style={{ minWidth: 220, flex: 1 }}>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 6, marginBottom: 6, padding: "3px 10px", borderRadius: 999, background: "rgba(34, 197, 94, 0.14)", border: "1px solid rgba(34, 197, 94, 0.35)", color: "#86efac", fontSize: 12, fontWeight: 600 }}>
+              <ShieldCheck size={14} />
+              <span>{t("diffuser.protectedBadge")}</span>
+            </div>
             <p className="avm-settings-muted" style={{ margin: 0 }}>{t("diffuser.addressLabel")}</p>
-            <p style={{ margin: "2px 0 8px", fontSize: "1.15rem", wordBreak: "break-all" }}>{info.url}</p>
+            <p style={{ margin: "2px 0 8px", fontSize: "1.12rem", wordBreak: "break-all" }}>{info.url}</p>
+            <p className="avm-settings-muted" style={{ margin: "0 0 8px", fontSize: "0.82rem" }}>
+              {t("diffuser.protectedHint")}
+            </p>
             <p className="avm-settings-muted" style={{ margin: 0 }}>{t("diffuser.codeLabel")}</p>
             <p
               style={{
@@ -368,10 +417,61 @@ export function DiffuserSection() {
               <Button variant="secondary" onClick={() => void newCode()}>
                 {t("diffuser.newCode")}
               </Button>
+              <Button variant="secondary" onClick={() => setShowFallbackIp((v) => !v)}>
+                {showFallbackIp ? <EyeOff size={14} style={{ marginRight: 6 }} /> : <Eye size={14} style={{ marginRight: 6 }} />}
+                {showFallbackIp ? t("diffuser.hideFallbackIp") : t("diffuser.showFallbackIp")}
+              </Button>
             </div>
+            {showFallbackIp && (
+              <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <span className="avm-mono" style={{ fontSize: "0.85rem", opacity: 0.85 }}>
+                  {info.fallback_url}
+                </span>
+                <Button variant="secondary" onClick={() => void copyFallback()}>
+                  {copiedFallback ? t("diffuser.addressCopied") : t("diffuser.copyFallbackIp")}
+                </Button>
+              </div>
+            )}
           </div>
         </div>
       )}
+
+      <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--color-border, rgba(255,255,255,0.08))" }}>
+        <label style={{ display: "block", fontSize: "0.85rem", fontWeight: 600, marginBottom: 6 }}>
+          {t("diffuser.customUrlLabel")}
+        </label>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <input
+            type="text"
+            className="avm-settings-input"
+            value={customUrl}
+            onChange={(e) => setCustomUrl(e.target.value)}
+            placeholder={t("diffuser.customUrlPlaceholder")}
+            style={{ flex: "1 1 260px" }}
+          />
+          <Button
+            variant="secondary"
+            disabled={savingCustomUrl}
+            onClick={() => void saveCustomUrl(customUrl.trim() || null)}
+          >
+            {t("diffuser.customUrlSave")}
+          </Button>
+          {customUrl.trim() !== "" && (
+            <Button
+              variant="secondary"
+              disabled={savingCustomUrl}
+              onClick={() => void saveCustomUrl(null)}
+            >
+              {t("diffuser.customUrlReset")}
+            </Button>
+          )}
+        </div>
+        {customUrlSaved && (
+          <p className="avm-settings-success" style={{ margin: "6px 0 0", fontSize: "0.85rem" }}>
+            {t("diffuser.customUrlSaved")}
+          </p>
+        )}
+      </div>
 
       {info && info.frontend_ok === false && (
         <div
@@ -418,7 +518,15 @@ export function DiffuserSection() {
 
       {info && (
         <div style={{ marginTop: 16 }}>
-          <h3 style={{ margin: "0 0 6px", fontSize: "1rem" }}>{t("diffuser.devicesTitle")}</h3>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 6 }}>
+            <h3 style={{ margin: 0, fontSize: "1rem" }}>{t("diffuser.devicesTitle")}</h3>
+            {devices.length > 0 && (
+              <Button variant="secondary" onClick={() => setShowDeviceIps((v) => !v)}>
+                {showDeviceIps ? <EyeOff size={13} style={{ marginRight: 6 }} /> : <Eye size={13} style={{ marginRight: 6 }} />}
+                {showDeviceIps ? t("diffuser.hideDeviceIps") : t("diffuser.showDeviceIps")}
+              </Button>
+            )}
+          </div>
           {devices.length === 0 ? (
             <p className="avm-settings-muted">{t("diffuser.noDevices")}</p>
           ) : (
@@ -426,7 +534,7 @@ export function DiffuserSection() {
               {devices.map((d) => (
                 <li key={d.id} style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
                   <span style={{ flex: 1, minWidth: 180 }}>
-                    <strong>{d.name}</strong> · {d.ip}
+                    <strong>{d.name}</strong> · {showDeviceIps ? d.ip : t("diffuser.maskedIp")}
                     <span className="avm-settings-muted">
                       {" "}
                       · {d.usable ? t("diffuser.deviceActive", { when: since(d.last_seen) }) : t("diffuser.deviceInactive")}

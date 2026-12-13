@@ -123,6 +123,20 @@ pub(crate) fn same_origin(origin: Option<&str>, host: Option<&str>) -> bool {
     stripped.eq_ignore_ascii_case(host)
 }
 
+pub(crate) fn same_origin_or_custom(
+    origin: Option<&str>,
+    host: Option<&str>,
+    custom_host: Option<&str>,
+) -> bool {
+    if same_origin(origin, host) {
+        return true;
+    }
+    if let Some(custom) = custom_host {
+        return same_origin(origin, Some(custom));
+    }
+    false
+}
+
 fn is_ws_upgrade(headers: &HeaderMap) -> bool {
     headers
         .get(header::UPGRADE)
@@ -186,7 +200,12 @@ async fn guard(State(shared): State<Arc<Shared>>, req: Request, next: Next) -> R
     if state_changing || is_ws_upgrade(req.headers()) {
         let origin = req.headers().get(header::ORIGIN).and_then(|v| v.to_str().ok());
         let host = req.headers().get(header::HOST).and_then(|v| v.to_str().ok());
-        if !same_origin(origin, host) {
+        let custom_host = shared
+            .custom_origin
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if !same_origin_or_custom(origin, host, custom_host.as_deref()) {
             return json_response(StatusCode::FORBIDDEN, json!({ "error": "origin" }));
         }
     }
@@ -869,6 +888,16 @@ mod tests {
         assert!(same_origin(Some("http://192.168.1.20:8780"), Some("192.168.1.20:8780")));
         assert!(!same_origin(Some("http://evil.example"), Some("192.168.1.20:8780")));
         assert!(!same_origin(Some("http://192.168.1.20:8780"), None));
+        assert!(same_origin_or_custom(
+            Some("https://tv.example.com"),
+            Some("127.0.0.1:8780"),
+            Some("tv.example.com")
+        ));
+        assert!(!same_origin_or_custom(
+            Some("https://evil.example"),
+            Some("127.0.0.1:8780"),
+            Some("tv.example.com")
+        ));
     }
 
     #[test]

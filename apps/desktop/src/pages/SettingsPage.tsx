@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { AnimatePresence, motion } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
+import { AVM_EASE, AvmActivePill, AvmRevealStage } from "../components/motionTransitions";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { AppStatus, VaultStatus } from "@aethervault/shared-types";
@@ -22,7 +24,17 @@ import {
   UiSoundsSection,
 } from "./settings/NewSettingsSections";
 import { ModernPageHeader, PAGE_TINTS } from "../components/ModernPageHeader";
-import { Settings as SettingsIcon } from "lucide-react";
+import {
+  Cast,
+  FolderSync,
+  Palette,
+  PlayCircle,
+  Search,
+  Settings as SettingsIcon,
+  ShieldCheck,
+  UserCog,
+  X,
+} from "lucide-react";
 import {
   BUILTIN_IMAGES,
   BUILTIN_VIDEOS,
@@ -1685,10 +1697,290 @@ function CategoryBackdropSection() {
 /*  Page Paramètres (assemblage)                                      */
 /* ------------------------------------------------------------------ */
 
+type SettingsCategoryId =
+  | "general"
+  | "appearance"
+  | "playback"
+  | "libraries"
+  | "network"
+  | "security";
+
+const SETTINGS_TAB_KEY = "avm-settings-tab";
+
+interface SettingsItemDef {
+  id: string;
+  category: SettingsCategoryId;
+  keywords: string;
+  render: () => ReactNode;
+}
+
+const SETTINGS_CATEGORIES: ReadonlyArray<{
+  id: SettingsCategoryId;
+  Icon: typeof SettingsIcon;
+  titleKey:
+    | "settingsFull.nav.categories.general.title"
+    | "settingsFull.nav.categories.appearance.title"
+    | "settingsFull.nav.categories.playback.title"
+    | "settingsFull.nav.categories.libraries.title"
+    | "settingsFull.nav.categories.network.title"
+    | "settingsFull.nav.categories.security.title";
+  descKey:
+    | "settingsFull.nav.categories.general.desc"
+    | "settingsFull.nav.categories.appearance.desc"
+    | "settingsFull.nav.categories.playback.desc"
+    | "settingsFull.nav.categories.libraries.desc"
+    | "settingsFull.nav.categories.network.desc"
+    | "settingsFull.nav.categories.security.desc";
+}> = [
+  {
+    id: "general",
+    Icon: UserCog,
+    titleKey: "settingsFull.nav.categories.general.title",
+    descKey: "settingsFull.nav.categories.general.desc",
+  },
+  {
+    id: "appearance",
+    Icon: Palette,
+    titleKey: "settingsFull.nav.categories.appearance.title",
+    descKey: "settingsFull.nav.categories.appearance.desc",
+  },
+  {
+    id: "playback",
+    Icon: PlayCircle,
+    titleKey: "settingsFull.nav.categories.playback.title",
+    descKey: "settingsFull.nav.categories.playback.desc",
+  },
+  {
+    id: "libraries",
+    Icon: FolderSync,
+    titleKey: "settingsFull.nav.categories.libraries.title",
+    descKey: "settingsFull.nav.categories.libraries.desc",
+  },
+  {
+    id: "network",
+    Icon: Cast,
+    titleKey: "settingsFull.nav.categories.network.title",
+    descKey: "settingsFull.nav.categories.network.desc",
+  },
+  {
+    id: "security",
+    Icon: ShieldCheck,
+    titleKey: "settingsFull.nav.categories.security.title",
+    descKey: "settingsFull.nav.categories.security.desc",
+  },
+];
+
+function isValidCategory(v: string | null): v is SettingsCategoryId {
+  return (
+    v === "general" ||
+    v === "appearance" ||
+    v === "playback" ||
+    v === "libraries" ||
+    v === "network" ||
+    v === "security"
+  );
+}
+
 export function SettingsPage() {
   const { t } = useI18n();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [filterQuery, setFilterQuery] = useState("");
+
+  const paramTab = searchParams.get("tab");
+  const [activeTab, setActiveTab] = useState<SettingsCategoryId>(() => {
+    if (isValidCategory(paramTab)) return paramTab;
+    try {
+      const saved = sessionStorage.getItem(SETTINGS_TAB_KEY);
+      if (isValidCategory(saved)) return saved;
+    } catch {
+      /* ignore */
+    }
+    return "general";
+  });
+
+  useEffect(() => {
+    if (isValidCategory(paramTab) && paramTab !== activeTab) {
+      setActiveTab(paramTab);
+    }
+  }, [paramTab, activeTab]);
+
+  const selectCategory = (id: SettingsCategoryId) => {
+    setActiveTab(id);
+    setFilterQuery("");
+    try {
+      sessionStorage.setItem(SETTINGS_TAB_KEY, id);
+    } catch {
+      /* ignore */
+    }
+    const next = new URLSearchParams(searchParams);
+    next.set("tab", id);
+    setSearchParams(next, { replace: true });
+  };
+
+  const items = useMemo<SettingsItemDef[]>(
+    () => [
+      {
+        id: "language",
+        category: "general",
+        keywords: `${t("settings.language.title")} langue language fr en`,
+        render: () => <LanguageSection />,
+      },
+      {
+        id: "avatar",
+        category: "general",
+        keywords: `${t("settingsFull.profileAvatar.title")} avatar profil photo image`,
+        render: () => <ProfileAvatarSection />,
+      },
+      {
+        id: "quickAccess",
+        category: "general",
+        keywords: `${t("settingsFull.quickAccess.title")} connexion rapide clic password`,
+        render: () => <QuickAccessSection />,
+      },
+      {
+        id: "hidePrivate",
+        category: "general",
+        keywords: `${t("settingsFull.hidePrivate.title")} prive accueil tuile masquer`,
+        render: () => <HidePrivateSection />,
+      },
+      {
+        id: "theme",
+        category: "appearance",
+        keywords: `${t("settingsFull.theme.title")} theme couleurs dark white export import`,
+        render: () => <ThemeCustomizerSection />,
+      },
+      {
+        id: "transparentTheme",
+        category: "appearance",
+        keywords: `${t("settingsFull.transparentTheme.title")} transparence glass flou couleur`,
+        render: () => <TransparentThemeSection />,
+      },
+      {
+        id: "typography",
+        category: "appearance",
+        keywords: `${t("settingsFull.typography.title")} police font typo`,
+        render: () => <TypographySection />,
+      },
+      {
+        id: "homeBackdrop",
+        category: "appearance",
+        keywords: `${t("settingsFull.homeBackdrop.title")} fond accueil wallpaper image`,
+        render: () => <HomeBackdropSection />,
+      },
+      {
+        id: "heroTrailer",
+        category: "appearance",
+        keywords: `${t("settingsFull.heroTrailer.title")} bande annonce trailer youtube hero`,
+        render: () => <HeroTrailerSection />,
+      },
+      {
+        id: "categoryBackdrop",
+        category: "appearance",
+        keywords: `${t("settingsFull.categoryBackdrop.title")} categorie fond films series anime`,
+        render: () => <CategoryBackdropSection />,
+      },
+      {
+        id: "animatedBackdrop",
+        category: "appearance",
+        keywords: `${t("settingsFull.animatedBackdrop.title")} fond anime video boucle mp4`,
+        render: () => <AnimatedBackdropSection />,
+      },
+      {
+        id: "renderQuality",
+        category: "playback",
+        keywords: `${t("settingsFull.renderQuality.title")} 720p 1080p qualite rendu libmpv`,
+        render: () => <RenderQualitySection />,
+      },
+      {
+        id: "skip",
+        category: "playback",
+        keywords: `${t("settingsFull.skip.title")} intro outro generique passer skip`,
+        render: () => <SkipSettingsSection />,
+      },
+      {
+        id: "prefetch",
+        category: "playback",
+        keywords: `${t("settingsFull.prefetch.title")} prechargement tampon cache aetherfy`,
+        render: () => <PrefetchSettingsSection />,
+      },
+      {
+        id: "audio",
+        category: "playback",
+        keywords: `${t("settingsFull.audio.title")} spatialisation cinema casque son`,
+        render: () => <AudioSection />,
+      },
+      {
+        id: "uiSounds",
+        category: "playback",
+        keywords: `${t("settingsFull.uiSounds.title")} sons interface clic volume`,
+        render: () => <UiSoundsSection />,
+      },
+      {
+        id: "experimental",
+        category: "playback",
+        keywords: `${t("settingsFull.experimental.title")} lecteur experimental mpv`,
+        render: () => <ExperimentalPlayerSection />,
+      },
+      {
+        id: "autoScan",
+        category: "libraries",
+        keywords: `${t("settingsFull.autoScan.title")} scan dossier bibliotheque auto`,
+        render: () => <AutoScanSettingsSection />,
+      },
+      {
+        id: "tmdb",
+        category: "libraries",
+        keywords: `${t("settingsFull.tmdb.title")} tmdb api metadonnee affiche synopsis`,
+        render: () => <TmdbSection />,
+      },
+      {
+        id: "diffuser",
+        category: "network",
+        keywords: `${t("diffuser.title")} diffuser tv cast ffmpeg ip local tunnel qr`,
+        render: () => <DiffuserSection />,
+      },
+      {
+        id: "remote",
+        category: "network",
+        keywords: `${t("remote.title")} telecommande mobile remote qr wifi ip pare-feu`,
+        render: () => <RemoteControlSection />,
+      },
+      {
+        id: "accountSecurity",
+        category: "security",
+        keywords: `${t("settingsFull.accountSecurity.title")} compte pin mot de passe recuperation`,
+        render: () => <AccountSecuritySection />,
+      },
+      {
+        id: "vaultSecurity",
+        category: "security",
+        keywords: `${t("settingsFull.security.vaultTitle")} coffre prive secret pin`,
+        render: () => <SecuritySection />,
+      },
+      {
+        id: "system",
+        category: "security",
+        keywords: `${t("settings.system.title")} version mise a jour update logs base diagnostic`,
+        render: () => <SystemInfoSection />,
+      },
+    ],
+    [t]
+  );
+
+  const normalizedQuery = filterQuery.trim().toLowerCase();
+  const isSearching = normalizedQuery.length > 0;
+  const visibleItems = useMemo(() => {
+    if (isSearching) {
+      return items.filter((item) => item.keywords.toLowerCase().includes(normalizedQuery));
+    }
+    return items.filter((item) => item.category === activeTab);
+  }, [items, isSearching, normalizedQuery, activeTab]);
+
+  const activeCategory = SETTINGS_CATEGORIES.find((c) => c.id === activeTab) ?? SETTINGS_CATEGORIES[0];
+  const ActiveIcon = activeCategory.Icon;
+
   return (
-    <div>
+    <div className="avm-settings-page">
       <ModernPageHeader
         icon={<SettingsIcon size={26} />}
         tint={PAGE_TINTS.settings}
@@ -1696,32 +1988,97 @@ export function SettingsPage() {
         title={t("settings.pageTitle")}
         description={t("settings.pageSubtitle")}
       />
-      <LanguageSection />
-      <ProfileAvatarSection />
-      <QuickAccessSection />
-      <HomeBackdropSection />
-      <HeroTrailerSection />
-      <AnimatedBackdropSection />
-      {/* 0.8.0 — bibliothèque personnelle de fonds animés (vidéos mp4/webm
-          locales, prioritaires sur les fonds intégrés). */}
-      <ThemeCustomizerSection />
-      <TransparentThemeSection />
-      <TypographySection />
-      <SkipSettingsSection />
-      <AutoScanSettingsSection />
-      <PrefetchSettingsSection />
-      <RenderQualitySection />
-      <TmdbSection />
-      <HidePrivateSection />
-      <CategoryBackdropSection />
-      <AudioSection />
-      <UiSoundsSection />
-	  <AccountSecuritySection />
-      <SecuritySection />
-      <ExperimentalPlayerSection />
-	  <RemoteControlSection />
-	  <DiffuserSection />
-      <SystemInfoSection />
+
+      <div className="avm-settings-layout">
+        <aside className="avm-settings-sidebar">
+          <div className="avm-settings-search-wrap">
+            <Search size={14} className="avm-settings-search-ico" />
+            <input
+              type="text"
+              className="avm-settings-search"
+              value={filterQuery}
+              onChange={(e) => setFilterQuery(e.target.value)}
+              placeholder={t("settingsFull.nav.searchPlaceholder")}
+            />
+            {filterQuery && (
+              <button
+                type="button"
+                className="avm-settings-search-clear"
+                onClick={() => setFilterQuery("")}
+                title={t("settingsFull.nav.clearSearch")}
+                aria-label={t("settingsFull.nav.clearSearch")}
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+
+          <nav className="avm-settings-nav" aria-label={t("settings.pageTitle")}>
+            {SETTINGS_CATEGORIES.map((cat) => {
+              const Icon = cat.Icon;
+              const count = items.filter((it) => it.category === cat.id).length;
+              const isActive = !isSearching && activeTab === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  className={`avm-settings-tab avm-motion-tab${isActive ? " is-active" : ""}`}
+                  onClick={() => selectCategory(cat.id)}
+                >
+                  {isActive && <AvmActivePill layoutId="avm-settings-nav-pill" variant="settings" />}
+                  <Icon size={16} className="avm-settings-tab__ico" />
+                  <span className="avm-settings-tab__label">{t(cat.titleKey)}</span>
+                  <span className="avm-settings-tab__count">{count}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
+
+        <div className="avm-settings-content">
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={isSearching ? "settings-search" : `settings-${activeTab}`}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0, transition: { duration: 0.09, ease: AVM_EASE } }}
+              transition={{ duration: 0.14, ease: AVM_EASE }}
+            >
+              <AvmRevealStage
+                revealKey={isSearching ? "settings-search" : `settings-${activeTab}`}
+                className="avm-settings-content"
+                sweep={!isSearching}
+              >
+                {!isSearching && (
+                  <header className="avm-settings-cat-head">
+                    <div className="avm-settings-cat-head__ico">
+                      <ActiveIcon size={20} />
+                    </div>
+                    <div>
+                      <h2>{t(activeCategory.titleKey)}</h2>
+                      <p>{t(activeCategory.descKey)}</p>
+                    </div>
+                  </header>
+                )}
+
+                {visibleItems.length === 0 ? (
+                  <div className="avm-settings-empty">
+                    <p>{t("settingsFull.nav.noSearchMatch")}</p>
+                  </div>
+                ) : (
+                  <div className="avm-settings-cards avm-stagger-group">
+                    {visibleItems.map((item) => (
+                      <div key={item.id} className="avm-settings-card-slot">
+                        {item.render()}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </AvmRevealStage>
+            </motion.div>
+          </AnimatePresence>
+        </div>
+      </div>
     </div>
   );
 }

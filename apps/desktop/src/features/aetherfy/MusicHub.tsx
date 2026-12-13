@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { PlaylistCover } from "./PlaylistCover";
+import { AVM_EASE, AvmActivePill, AvmRevealStage } from "../../components/motionTransitions";
 import {
   ArrowLeft,
   BarChart3,
@@ -767,12 +769,13 @@ export function MusicHub(p: MusicHubProps) {
             <button
               key={id}
               type="button"
-              className={`avm-mh-tab${active ? " is-active" : ""}`}
+              className={`avm-mh-tab avm-motion-tab${active ? " is-active" : ""}`}
               onClick={() => {
                 if (isSearching) p.onQuery("");
                 setTab(id);
               }}
             >
+              {active && <AvmActivePill layoutId="avm-mh-nav-pill" variant="mh" />}
               <Icon size={14} />
               <span>{label}</span>
             </button>
@@ -788,9 +791,18 @@ export function MusicHub(p: MusicHubProps) {
       {/* ── Grille principale + Rail droit ─────────────────────── */}
       <div className={`avm-mh-grid${railCollapsed ? " is-rail-collapsed" : ""}`}>
         <div className="avm-mh-main">
-          {isSearching ? (
-            p.searchView
-          ) : tab === "home" ? (
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={isSearching ? "search" : tab}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0, transition: { duration: 0.09, ease: AVM_EASE } }}
+              transition={{ duration: 0.14, ease: AVM_EASE }}
+            >
+              <AvmRevealStage revealKey={isSearching ? "mh-search" : `mh-${tab}`} sweep={!isSearching}>
+                {isSearching ? (
+                  p.searchView
+                ) : tab === "home" ? (
             <>
               {/* Hero Bento : Carte Lecture en cours + Quick Picks */}
               <div className="avm-mh-bento">
@@ -1218,6 +1230,9 @@ export function MusicHub(p: MusicHubProps) {
               onSearchArtist={(artist) => p.onQuery(artist)}
             />
           )}
+              </AvmRevealStage>
+            </motion.div>
+          </AnimatePresence>
         </div>
 
         {/* ── Rail latéral : File | Paroles LRCLIB | Infos ──────── */}

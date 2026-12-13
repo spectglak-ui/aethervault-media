@@ -242,4 +242,35 @@ export const settingsFullEn = {
     description:
       "Protect access to your account with a password or PIN code (4 to 8 digits). A recovery code is provided to regain access if forgotten. The Private Vault uses its own separate secret.",
   },
+  nav: {
+    searchPlaceholder: "Filter a setting…",
+    clearSearch: "Clear filter",
+    noSearchMatch: "No settings match this search.",
+    categories: {
+      general: {
+        title: "General & Profile",
+        desc: "Language, avatar, quick sign-in, and home visibility.",
+      },
+      appearance: {
+        title: "Appearance & Themes",
+        desc: "Colors, transparency, typography, animated backdrops, and trailers.",
+      },
+      playback: {
+        title: "Playback & Audio",
+        desc: "Render quality, prefetching, spatial audio, and UI sounds.",
+      },
+      libraries: {
+        title: "Libraries & Metadata",
+        desc: "Automatic folder scanning and TMDB metadata.",
+      },
+      network: {
+        title: "Cast & Remote",
+        desc: "TV casting (Diffuser), mobile remote, ffmpeg, and IP address protection.",
+      },
+      security: {
+        title: "Security & System",
+        desc: "Account protection, private vault, updates, and diagnostics.",
+      },
+    },
+  },
 } as const satisfies DeepString<typeof settingsFullFr>;

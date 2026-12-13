@@ -30,6 +30,7 @@ use tokio::sync::{broadcast, broadcast::error::RecvError, mpsc, Mutex};
 
 const PORT_RANGE: std::ops::RangeInclusive<u16> = 8765..=8775;
 pub const TARGET_PC: &str = "pc";
+const KEY_REMOTE_CUSTOM_URL: &str = "remote_custom_url";
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct RemoteTarget {
@@ -305,7 +306,11 @@ pub struct RemoteManager {
 
 #[derive(Serialize, Clone)]
 pub struct RemoteInfo {
+    /// Adresse protégée sans IP (domaine/tunnel configuré ou hôte mDNS `<nom>.local`).
     pub url: String,
+    /// Adresse IP directe de secours (masquée par défaut dans l'interface).
+    pub fallback_url: String,
+    pub custom_url: Option<String>,
     pub token: String,
     pub port: u16,
 }
@@ -316,10 +321,26 @@ fn local_ip() -> Option<String> {
     Some(socket.local_addr().ok()?.ip().to_string())
 }
 
-fn info(token: &str, port: u16) -> RemoteInfo {
+fn load_custom_url(app: &AppHandle) -> Option<String> {
+    let state = app.state::<crate::state::AppState>();
+    let Ok(conn) = state.get_conn() else { return None };
+    crate::db::repositories::settings_repository::get(&conn, KEY_REMOTE_CUSTOM_URL)
+        .ok()
+        .flatten()
+        .filter(|s| !s.trim().is_empty())
+}
+
+fn info(app: &AppHandle, token: &str, port: u16) -> RemoteInfo {
     let ip = local_ip().unwrap_or_else(|| "127.0.0.1".into());
+    let custom_url = load_custom_url(app);
+    let url = match &custom_url {
+        Some(base) => format!("{}/?token={}", base.trim_end_matches('/'), token),
+        None => format!("http://{}:{}/?token={}", crate::diffuser::local_mdns_host(), port, token),
+    };
     RemoteInfo {
-        url: format!("http://{}:{}/?token={}", ip, port, token),
+        url,
+        fallback_url: format!("http://{}:{}/?token={}", ip, port, token),
+        custom_url,
         token: token.to_string(),
         port,
     }
@@ -532,7 +553,7 @@ pub(crate) fn toggle_target_internal(app: &AppHandle) -> Result<TargetsSnapshot,
 pub(crate) async fn status_info(app: &AppHandle) -> Option<RemoteInfo> {
     let manager = app.state::<RemoteManager>();
     let guard = manager.running.lock().await;
-    guard.as_ref().map(|r| info(&r.token, r.port))
+    guard.as_ref().map(|r| info(app, &r.token, r.port))
 }
 
 async fn handle_socket(mut socket: WebSocket, shared: Arc<Shared>) {
@@ -911,7 +932,7 @@ pub async fn remote_start(
 ) -> Result<RemoteInfo, String> {
     let mut guard = state.running.lock().await;
     if let Some(running) = guard.as_ref() {
-        return Ok(info(&running.token, running.port));
+        return Ok(info(&app, &running.token, running.port));
     }
     let token = format!("{:032x}", rand::thread_rng().gen::<u128>());
     let mut listener = None;
@@ -967,7 +988,7 @@ pub async fn remote_start(
     };
     dispatch_target_change(&app, &snap, diffuser_txs, false, None);
 
-    Ok(info(&token, port))
+    Ok(info(&app, &token, port))
 }
 
 #[tauri::command]
@@ -992,10 +1013,42 @@ pub async fn remote_stop(
 
 #[tauri::command]
 pub async fn remote_status(
+    app: AppHandle,
     state: tauri::State<'_, RemoteManager>,
 ) -> Result<Option<RemoteInfo>, String> {
     let guard = state.running.lock().await;
-    Ok(guard.as_ref().map(|r| info(&r.token, r.port)))
+    Ok(guard.as_ref().map(|r| info(&app, &r.token, r.port)))
+}
+
+#[tauri::command]
+pub fn remote_get_custom_url(state: tauri::State<'_, crate::state::AppState>) -> Result<Option<String>, String> {
+    let conn = state.get_conn()?;
+    Ok(
+        crate::db::repositories::settings_repository::get(&conn, KEY_REMOTE_CUSTOM_URL)
+            .map_err(|e| e.to_string())?
+            .filter(|s| !s.trim().is_empty()),
+    )
+}
+
+#[tauri::command]
+pub async fn remote_set_custom_url(
+    app: AppHandle,
+    state: tauri::State<'_, RemoteManager>,
+    url: Option<String>,
+) -> Result<Option<RemoteInfo>, String> {
+    let normalized = crate::diffuser::normalize_custom_base_url(url.as_deref().unwrap_or(""))?;
+    {
+        let app_state = app.state::<crate::state::AppState>();
+        let conn = app_state.get_conn()?;
+        crate::db::repositories::settings_repository::set(
+            &conn,
+            KEY_REMOTE_CUSTOM_URL,
+            normalized.as_deref().unwrap_or(""),
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let guard = state.running.lock().await;
+    Ok(guard.as_ref().map(|r| info(&app, &r.token, r.port)))
 }
 
 #[tauri::command]

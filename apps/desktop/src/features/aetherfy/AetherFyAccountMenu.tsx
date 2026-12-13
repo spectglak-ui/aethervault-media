@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { motion } from "framer-motion";
 import { UserRound, Link2, Pencil, Trash2, X } from "lucide-react";
+import { AVM_POPOVER_VARIANTS } from "../../components/motionTransitions";
 import { vaultTubeApi } from "../vaulttube/api";
 import { getAfyAccountStorageKey } from "./afyLibrary";
 import { useI18n } from "../../i18n";
@@ -100,7 +102,13 @@ export function AetherFyAccountMenu({
   };
 
   return (
-    <div className="afy-panel">
+    <motion.div
+      className="afy-panel"
+      variants={AVM_POPOVER_VARIANTS}
+      initial="initial"
+      animate="animate"
+      exit="exit"
+    >
       <div className="afy-panel__head">
         <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <UserRound size={16} style={{ color: "#2ec4b6" }} /> {t("aetherfy.account.title")}
@@ -183,6 +191,6 @@ export function AetherFyAccountMenu({
           </div>
         </>
       )}
-    </div>
+    </motion.div>
   );
 }

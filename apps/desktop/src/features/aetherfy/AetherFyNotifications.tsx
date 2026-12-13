@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { motion } from "framer-motion";
 import { Bell, X } from "lucide-react";
+import { AVM_POPOVER_VARIANTS } from "../../components/motionTransitions";
 import type { VaultTubeVideo } from "../vaulttube/api";
 import { AFY_DATA_EVENT, loadVideoFeed } from "./aetherfyCache";
 import { useI18n } from "../../i18n";
@@ -58,7 +60,13 @@ export function AetherFyNotifications({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="afy-panel">
+    <motion.div
+      className="afy-panel"
+      variants={AVM_POPOVER_VARIANTS}
+      initial="initial"
+      animate="animate"
+      exit="exit"
+    >
       <div className="afy-panel__head">
         <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <Bell size={16} style={{ color: "#ff9f1c" }} /> {t("aetherfy.notifications.title")}
@@ -102,6 +110,6 @@ export function AetherFyNotifications({ onClose }: { onClose: () => void }) {
           </button>
         ))
       )}
-    </div>
+    </motion.div>
   );
 }
