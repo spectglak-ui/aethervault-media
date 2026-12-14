@@ -4,131 +4,131 @@
 
 ![AetherVault Media](https://github.com/user-attachments/assets/7e06c1df-64e5-432f-8955-c7d7f95c328f)
 
-**Votre médiathèque personnelle, locale et sous votre contrôle**
+**Your personal media library, local and under your control**
 
-[![Licence MIT](https://img.shields.io/badge/Licence-MIT-yellow.svg)](LICENSE.txt)
+[![MIT License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE.txt)
 [![Rust](https://img.shields.io/badge/Backend-Rust-CE422B?logo=rust)](https://www.rust-lang.org/)
 [![TypeScript](https://img.shields.io/badge/Frontend-TypeScript-3178C6?logo=typescript)](https://www.typescriptlang.org/)
 [![Tauri](https://img.shields.io/badge/Framework-Tauri%202-FFC131?logo=tauri)](https://tauri.app/)
 
-[Découvrir les fonctionnalités](#fonctionnalités) · [Installer](#installation) · [Architecture](#architecture) · [Contribuer](#contribuer)
+[Version française](README.fr.md) · [Features](#features) · [Installation](#installation) · [Architecture](#architecture) · [Contributing](#contributing)
 
 </div>
 
 ---
 
-## Présentation
+## Overview
 
-**AetherVault Media** est une application multimédia de bureau conçue pour organiser et consulter une bibliothèque personnelle depuis votre appareil. Elle associe une interface React à un backend Rust/Tauri et stocke les données de l’application localement.
+**AetherVault Media** is a desktop multimedia application for organizing and browsing a personal library from your own device. It combines a React interface with a Rust/Tauri backend and stores application data locally.
 
-- Bibliothèque pour films, séries, anime, documentaires et contenus de lecture
-- Profils et suivi de progression
-- Lecteurs vidéo, audio et de lecture numérique
-- Coffre privé avec données chiffrées
-- Métadonnées enrichies par des services externes configurables
-- Application multiplateforme : Windows, macOS et Linux
+- Library for movies, TV shows, anime, documentaries, and reading content
+- Profiles and playback progress tracking
+- Video, audio, and digital reading players
+- Encrypted private vault
+- Configurable metadata enrichment through external services
+- Cross-platform support: Windows, macOS, and Linux
 
-**Version de l’application : 0.8.7**
+**Application version: 0.8.7**
 
-[Site du projet](https://spectglak-ui.github.io/aethervault-website/#/) · [Documentation technique](docs/AetherVault-Media-Documentation-Technique.md) · [Changelog](CHANGELOG.md)
+[Project website](https://spectglak-ui.github.io/aethervault-website/#/) · [Technical documentation](docs/AetherVault-Media-Documentation-Technique.md) · [Changelog](CHANGELOG.md)
 
-<img width="1914" height="1032" alt="Capture_decran_2026-11-30_153621" src="https://github.com/user-attachments/assets/5f57929d-74e4-4baf-8b9d-9108865f2f29" />
+<img width="1914" height="1032" alt="AetherVault Media screenshot" src="https://github.com/user-attachments/assets/5f57929d-74e4-4baf-8b9d-9108865f2f29" />
 
-## Fonctionnalités
+## Features
 
-### Bibliothèque et découverte
+### Library and discovery
 
-- Catégories et collections pour les médias et les contenus de lecture
-- Détection et organisation des saisons, épisodes, tomes et chapitres
-- Recherche avec filtres et collections intelligentes
-- Importation et surveillance des dossiers pour repérer les nouveaux fichiers
-- Métadonnées et illustrations issues de sources en ligne ou locales
+- Categories and collections for media and reading content
+- Detection and organization of seasons, episodes, volumes, and chapters
+- Search with filters and smart collections
+- Folder importing and monitoring to detect new files
+- Metadata and artwork from online or local sources
 
-### Lecture
+### Playback
 
-- Lecture vidéo avec le moteur libmpv et accélération matérielle lorsqu’elle est disponible
-- Lecture audio et formats de lecture numérique
-(Amélioration audio recommandée : Pour une expérience sonore optimale avec AetherVault Media, nous vous conseillons d'utiliser FxSound, un égaliseur et amplificateur audio open-source pour Windows.) https://github.com/fxsound2/fxsound-app
-- Reprise de lecture et suivi de progression par profil
-- Fenêtre de lecteur séparée et mode image dans l’image selon le lecteur
+- Video playback powered by libmpv with hardware acceleration where available
+- Audio playback and digital reading formats
+- [FxSound](https://github.com/fxsound2/fxsound-app) is recommended on Windows for an enhanced listening experience
+- Resume playback and profile-based progress tracking
+- Separate player window and picture-in-picture support where available
 
-> La disponibilité de certaines fonctions vidéo dépend de libmpv et des capacités de la plateforme. Consultez la section [Prérequis](#prérequis).
+> Some video features depend on libmpv and platform capabilities. See [Prerequisites](#prerequisites).
 
-### Confidentialité et sécurité
+### Privacy and security
 
-- Application de bureau locale, sans compte de service obligatoire
-- Coffre privé chiffré avec Argon2id et AES-256-GCM
-- Métadonnées EXIF GPS exclues lors du traitement des images
-- Les services de métadonnées en ligne nécessitent une connexion lorsqu’ils sont utilisés
+- Local desktop application with no mandatory service account
+- Private vault encrypted with Argon2id and AES-256-GCM
+- GPS metadata is excluded from processed EXIF image data
+- Online metadata services require connectivity only when used
 
-## Prérequis
+## Prerequisites
 
-- **Rust** 1.77 ou plus récent
-- **Node.js** 20 LTS ou plus récent
-- **pnpm** 9 (`corepack enable` peut être utilisé pour l’activer)
-- Les outils de compilation natifs requis par Tauri pour votre système : [Windows](https://v2.tauri.app/start/prerequisites/#windows), [macOS](https://v2.tauri.app/start/prerequisites/#macos) ou [Linux](https://v2.tauri.app/start/prerequisites/#linux)
+- **Rust** 1.77 or newer
+- **Node.js** 20 LTS or newer
+- **pnpm** 9 (`corepack enable` can enable it)
+- Tauri's native build tools for your system: [Windows](https://v2.tauri.app/start/prerequisites/#windows), [macOS](https://v2.tauri.app/start/prerequisites/#macos), or [Linux](https://v2.tauri.app/start/prerequisites/#linux)
 
-Pour la lecture vidéo complète, installez une version compatible de **libmpv**. En développement, le binaire peut être placé dans `apps/desktop/src-tauri/libs/` : `libmpv-2.dll` sous Windows, `libmpv.dylib` sous macOS ou `libmpv.so` sous Linux.
+For full video playback, install a compatible **libmpv** build. During development, place the binary in `apps/desktop/src-tauri/libs/`: `libmpv-2.dll` on Windows, `libmpv.dylib` on macOS, or `libmpv.so` on Linux.
 
 ## Installation
 
-À la racine du dépôt :
+From the repository root:
 
 ```bash
 pnpm install
 pnpm dev
 ```
 
-La commande `pnpm dev` lance l’application Tauri en mode développement avec rechargement du frontend.
+`pnpm dev` launches the Tauri application in development mode with frontend hot reload.
 
-Pour compiler l’application et produire les installateurs configurés pour votre plateforme :
+To compile the application and create the installers configured for your platform:
 
 ```bash
 pnpm build
 ```
 
-Les formats de distribution configurés sont NSIS pour Windows, DMG pour macOS, et DEB/AppImage pour Linux. Les artefacts sont générés sous `apps/desktop/src-tauri/target/release/bundle/`.
+Configured distribution formats are NSIS for Windows, DMG for macOS, and DEB/AppImage for Linux. Artifacts are generated in `apps/desktop/src-tauri/target/release/bundle/`.
 
 ## Architecture
 
-Le dépôt est un monorepo pnpm :
+The repository is a pnpm monorepo:
 
 ```text
 aethervault-media/
 ├── apps/
 │   └── desktop/
-│       ├── src/                 # Interface React et TypeScript
-│       └── src-tauri/           # Application et backend Rust/Tauri
+│       ├── src/                 # React and TypeScript interface
+│       └── src-tauri/           # Rust/Tauri application and backend
 ├── packages/
-│   ├── shared-types/            # Types partagés
-│   └── ui-kit/                  # Composants d’interface réutilisables
-├── docs/                        # Documentation technique
+│   ├── shared-types/            # Shared types
+│   └── ui-kit/                  # Reusable interface components
+├── docs/                        # Technical documentation
 └── pnpm-workspace.yaml
 ```
 
-| Partie | Technologies |
+| Area | Technologies |
 |---|---|
 | Interface | React 18, TypeScript 5, Vite 5 |
-| Application de bureau | Tauri 2, Rust 2021 |
-| Données | SQLite embarqué |
-| Gestion des dépendances | pnpm 9 workspaces |
+| Desktop application | Tauri 2, Rust 2021 |
+| Data | Embedded SQLite |
+| Dependency management | pnpm 9 workspaces |
 
 ## Documentation
 
-La [documentation technique](docs/AetherVault-Media-Documentation-Technique.md) détaille l’architecture, les choix techniques et la feuille de route. Les changements de version sont consignés dans le [changelog](CHANGELOG.md).
+[Technical documentation](docs/AetherVault-Media-Documentation-Technique.md) describes the architecture, technical choices, and roadmap. Version changes are recorded in the [changelog](CHANGELOG.md).
 
-## Contribuer
+## Contributing
 
-Les contributions, rapports de bugs et suggestions sont bienvenus. Avant de proposer un changement, consultez la documentation technique et ouvrez une [issue](https://github.com/spectglak-ui/aethervault-media/issues) pour discuter des changements importants.
+Contributions, bug reports, and suggestions are welcome. Before proposing a change, review the technical documentation and open an [issue](https://github.com/spectglak-ui/aethervault-media/issues) to discuss significant changes.
 
-## Licence
+## License
 
-AetherVault Media est distribué sous licence [MIT](LICENSE.txt). Certaines dépendances, notamment libmpv, peuvent être soumises à leurs propres licences ; consultez la documentation technique pour les détails.
+AetherVault Media is distributed under the [MIT License](LICENSE.txt). Some dependencies, including libmpv, may have their own licenses; consult the technical documentation for details.
 
 <div align="center">
 
-**Fabriqué avec Rust, TypeScript et ❤️**
+**Built with Rust, TypeScript, and ❤️**
 
-Maintenu par [@spectglak-ui](https://github.com/spectglak-ui)
+Maintained by [@spectglak-ui](https://github.com/spectglak-ui)
 
 </div>
