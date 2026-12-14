@@ -28,7 +28,7 @@
 - Métadonnées enrichies par des services externes configurables
 - Application multiplateforme : Windows, macOS et Linux
 
-**Version de l’application : 0.8.1**
+**Version de l’application : 0.8.7**
 
 [Site du projet](https://spectglak-ui.github.io/aethervault-website/#/) · [Documentation technique](docs/AetherVault-Media-Documentation-Technique.md) · [Changelog](CHANGELOG.md)
 
