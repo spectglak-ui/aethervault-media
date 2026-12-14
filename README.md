@@ -28,7 +28,7 @@
 - Métadonnées enrichies par des services externes configurables
 - Application multiplateforme : Windows, macOS et Linux
 
-**Version de l’application : 0.8.1**
+**Version de l’application : 0.8.7**
 
 [Site du projet](https://spectglak-ui.github.io/aethervault-website/#/) · [Documentation technique](docs/AetherVault-Media-Documentation-Technique.md) · [Changelog](CHANGELOG.md)
 
@@ -63,7 +63,7 @@
 
 ## Prérequis
 
-- **Rust** 1.77 ou plus récent
+- **Rust** 1.85 ou plus récent
 - **Node.js** 20 LTS ou plus récent
 - **pnpm** 9 (`corepack enable` peut être utilisé pour l’activer)
 - Les outils de compilation natifs requis par Tauri pour votre système : [Windows](https://v2.tauri.app/start/prerequisites/#windows), [macOS](https://v2.tauri.app/start/prerequisites/#macos) ou [Linux](https://v2.tauri.app/start/prerequisites/#linux)
