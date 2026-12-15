@@ -42,6 +42,8 @@ Les installateurs sont publiés pour chaque version sur la page des [**Releases*
 | macOS | `.dmg` (universel : Intel et Apple Silicon) |
 | Linux | `.deb` ou `.AppImage` |
 
+Nous avons un autre projet en lien direct avec AetherVault Média : il s'agit de sa version « Diffusion » adaptée pour Android. https://github.com/spectglak-ui/aethervault-diffusion-android
+
 Pour la lecture vidéo complète, l'application s'appuie sur **libmpv** (voir [Prérequis](#prérequis)). Les nouveautés de chaque version sont détaillées dans le [changelog](CHANGELOG.md).
 
 ## Fonctionnalités
