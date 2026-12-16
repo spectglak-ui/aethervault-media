@@ -36,6 +36,8 @@
 
 Les installateurs sont publiés pour chaque version sur la page des [**Releases**](https://github.com/spectglak-ui/aethervault-media/releases/latest).
 
+<img width="6912" height="1631" alt="Design sans titre (2)" src="https://github.com/user-attachments/assets/e2000cac-6f8a-407e-b2cf-67fd941ca782" />
+
 | Système | Installateur |
 |---|---|
 | Windows | `.exe` (NSIS) |
