@@ -36,8 +36,6 @@
 
 Les installateurs sont publiés pour chaque version sur la page des [**Releases**](https://github.com/spectglak-ui/aethervault-media/releases/latest).
 
-<img width="6912" height="1631" alt="Design sans titre (2)" src="https://github.com/user-attachments/assets/e2000cac-6f8a-407e-b2cf-67fd941ca782" />
-
 | Système | Installateur |
 |---|---|
 | Windows | `.exe` (NSIS) |
@@ -45,6 +43,8 @@ Les installateurs sont publiés pour chaque version sur la page des [**Releases*
 | Linux | `.deb` ou `.AppImage` |
 
 Nous avons un autre projet en lien direct avec AetherVault Média : il s'agit de sa version « Diffusion » adaptée pour Android. https://github.com/spectglak-ui/aethervault-diffusion-android
+
+<img width="6912" height="1631" alt="Design sans titre (2)" src="https://github.com/user-attachments/assets/e2000cac-6f8a-407e-b2cf-67fd941ca782" />
 
 Pour la lecture vidéo complète, l'application s'appuie sur **libmpv** (voir [Prérequis](#prérequis)). Les nouveautés de chaque version sont détaillées dans le [changelog](CHANGELOG.md).
 
