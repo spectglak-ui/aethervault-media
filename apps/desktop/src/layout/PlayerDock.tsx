@@ -319,12 +319,19 @@ function AudioMiniBar() {
  * Vue immersive vidéo ouverte → elle contient son propre affichage.
  */
 export function PlayerDock() {
+  const { t } = useI18n();
   const location = useLocation();
   const { activeProfile } = useActiveProfile();
   const { currentMedia, isDetached, isPlaying, duration, immersiveOpen, stop } = usePlayerCore();
   const active = Boolean(currentMedia) && !isDetached;
-  const { visible: controlsVisible, onActivity, controlsHoverHandlers } =
-    useControlsAutoHide(active, isPlaying);
+  const {
+    visible: controlsVisible,
+    manuallyLowered,
+    lowerControls,
+    raiseControls,
+    onActivity,
+    controlsHoverHandlers,
+  } = useControlsAutoHide(active, isPlaying);
 
   // Enregistre chaque écoute audio démarrée pour l'onglet Statistiques & Récents.
   useEffect(() => {
@@ -387,8 +394,19 @@ export function PlayerDock() {
         ].join(" ")}
         {...controlsHoverHandlers}
       >
-        <PlayerControls variant="normal" />
+        <PlayerControls variant="normal" onLowerBar={lowerControls} />
       </div>
+      {manuallyLowered && (
+        <button
+          type="button"
+          className="avm-player__controls-reveal"
+          onClick={raiseControls}
+          title={t("player.showBar")}
+          aria-label={t("player.showBar")}
+        >
+          <ChevronUp size={15} />
+        </button>
+      )}
     </div>
   );
 }

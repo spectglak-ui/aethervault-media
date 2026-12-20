@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { ArrowLeft, Minus, Play, Square, X } from "lucide-react";
+import { ArrowLeft, ChevronUp, Minus, Play, Square, X } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { usePlayer, FULLSCREEN_TARGET_ID } from "./PlayerContext";
 import { PlayerSurface } from "./PlayerSurface";
 import { PlayerControls } from "./PlayerControls";
 import { PlayerErrorBanner } from "./PlayerErrorBanner";
+import { useControlsAutoHide } from "./useControlsAutoHide";
 import { useI18n } from "../i18n";
 
 /** 0.4.0 — Déduit la miniature depuis les métadonnées OU l'URL de lecture. */
@@ -217,6 +218,7 @@ export function VideoWatchLayout() {
   const {
     queue,
     currentMedia,
+    isPlaying,
     playQueue,
     displayMode,
     setDisplayMode,
@@ -228,6 +230,14 @@ export function VideoWatchLayout() {
   // 0.5.4 : overlay masqué (= « retour à la navigation »), lecture continue.
   const [reduced, setReduced] = useState(false);
   const mediaId = currentMedia?.id ?? null;
+  const {
+    visible: controlsVisible,
+    manuallyLowered,
+    lowerControls,
+    raiseControls,
+    onActivity,
+    controlsHoverHandlers,
+  } = useControlsAutoHide(Boolean(currentMedia) && !isDetached && !reduced, isPlaying);
 
   // Nouvel item lu → on réaffiche toujours le lecteur.
   useEffect(() => {
@@ -344,6 +354,7 @@ export function VideoWatchLayout() {
           <div
             id={FULLSCREEN_TARGET_ID}
             className="avm-player avm-player--inline"
+            onMouseMove={onActivity}
             style={{
               position: "relative",
               aspectRatio: "16/9",
@@ -372,10 +383,30 @@ export function VideoWatchLayout() {
               <>
                 <PlayerSurface className="avm-player__surface" />
                 <PlayerErrorBanner />
-                <PlayerControls variant="normal" />
-                <div className="avm-player__controls-wrap">
-                  <PlayerControls variant="normal" floatMode="detach" />
+                <div
+                  className={[
+                    "avm-player__controls-wrap",
+                    !controlsVisible ? "avm-player__controls-wrap--hidden" : "",
+                  ].join(" ")}
+                  {...controlsHoverHandlers}
+                >
+                  <PlayerControls
+                    variant="normal"
+                    floatMode="detach"
+                    onLowerBar={lowerControls}
+                  />
                 </div>
+                {manuallyLowered && (
+                  <button
+                    type="button"
+                    className="avm-player__controls-reveal"
+                    onClick={raiseControls}
+                    title={t("player.showBar")}
+                    aria-label={t("player.showBar")}
+                  >
+                    <ChevronUp size={15} />
+                  </button>
+                )}
               </>
             )}
           </div>

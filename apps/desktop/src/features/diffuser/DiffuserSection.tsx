@@ -387,7 +387,7 @@ export function DiffuserSection() {
       {info && (
         <div style={{ display: "flex", gap: 18, alignItems: "center", flexWrap: "wrap", marginTop: 14 }}>
           <div style={{ background: "#fff", padding: 10, borderRadius: 12 }}>
-            <QRCode value={info.url} size={148} />
+            <QRCode value={showFallbackIp ? info.fallback_url : info.url} size={148} />
           </div>
           <div style={{ minWidth: 220, flex: 1 }}>
             <div style={{ display: "inline-flex", alignItems: "center", gap: 6, marginBottom: 6, padding: "3px 10px", borderRadius: 999, background: "rgba(34, 197, 94, 0.14)", border: "1px solid rgba(34, 197, 94, 0.35)", color: "#86efac", fontSize: 12, fontWeight: 600 }}>
@@ -432,6 +432,9 @@ export function DiffuserSection() {
                 </Button>
               </div>
             )}
+            <p className="avm-settings-muted" style={{ margin: "10px 0 0", fontSize: "0.8rem" }}>
+              {t("diffuser.androidHttpsHint")}
+            </p>
           </div>
         </div>
       )}
@@ -514,6 +517,13 @@ export function DiffuserSection() {
       )}
       {info && fixed && !net?.needs_fix && (
         <p className="avm-settings-success">{t("diffuser.netFixed")}</p>
+      )}
+      {info && net?.platform === "windows" && !net?.needs_fix && (
+        <div style={{ marginTop: 10 }}>
+          <Button variant="secondary" disabled={fixing} onClick={() => void fixNetwork()}>
+            {fixing ? t("diffuser.netWarnWaiting") : t("diffuser.recheckFirewallBtn")}
+          </Button>
+        </div>
       )}
 
       {info && (

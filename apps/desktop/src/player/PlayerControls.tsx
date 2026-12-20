@@ -19,6 +19,7 @@ import {
   ListVideo,
   Scissors,
   Wand2,
+  ChevronDown,
 } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
@@ -30,6 +31,7 @@ import { windowApi } from "../features/window/api";
 import { formatTime } from "./formatTime";
 import { useI18n } from "../i18n";
 import { EqualizerQuickMenu } from "../features/playerSettings/EqualizerQuickMenu";
+import { hybridNativeVideo } from "./hybridNativeVideo";
 
 interface PlayerControlsProps {
   variant: "normal" | "detached";
@@ -37,6 +39,8 @@ interface PlayerControlsProps {
    * la fenêtre (lecteur normal) ; "detach" = fenêtre de lecture détachée
    * (vue YouTube), pour ne pas embarquer toute la fenêtre. */
   floatMode?: "window" | "detach";
+  /** Action manuelle pour baisser/masquer la barre de lecture. */
+  onLowerBar?: () => void;
 }
 
 interface LocalTrackList {
@@ -124,7 +128,7 @@ function trackLabel(track: PlayerTrack, index: number, t: (k: "socialTv.playerEx
   return track.title ?? track.lang ?? t("socialTv.playerExtra.trackFallback", { index: index + 1 });
 }
 
-export function PlayerControls({ variant, floatMode = "window" }: PlayerControlsProps) {
+export function PlayerControls({ variant, floatMode = "window", onLowerBar }: PlayerControlsProps) {
   const { t } = useI18n();
   const {
     currentMedia,
@@ -205,10 +209,14 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
       return;
     }
     if (kind === "audio" || kind === "subtitles") {
-      try {
-        setTracks(await playerApi.listTracks());
-      } catch {
-        setTracks({ audio: [], subtitles: [] });
+      if (hybridNativeVideo.isActive()) {
+        setTracks(hybridNativeVideo.listTracks());
+      } else {
+        try {
+          setTracks(await playerApi.listTracks());
+        } catch {
+          setTracks({ audio: [], subtitles: [] });
+        }
       }
     }
     if (kind === "shader") {
@@ -394,7 +402,11 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
                   key={`audio-${track.id}`}
                   style={menuItemStyle(track.selected)}
                   onClick={() => {
-                    void playerApi.setAudioTrack(track.id);
+                    if (hybridNativeVideo.isActive()) {
+                      void hybridNativeVideo.setAudioTrack(track.id);
+                    } else {
+                      void playerApi.setAudioTrack(track.id);
+                    }
                     setOpenMenu(null);
                   }}
                 >
@@ -407,7 +419,11 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
               <button
                 style={menuItemStyle(!tracks.subtitles.some((t) => t.selected))}
                 onClick={() => {
-                  void playerApi.setSubtitleTrack(null);
+                  if (hybridNativeVideo.isActive()) {
+                    hybridNativeVideo.setSubtitleTrack(null);
+                  } else {
+                    void playerApi.setSubtitleTrack(null);
+                  }
                   setOpenMenu(null);
                 }}
               >
@@ -418,7 +434,11 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
                   key={`sub-${track.id}`}
                   style={menuItemStyle(track.selected)}
                   onClick={() => {
-                    void playerApi.setSubtitleTrack(track.id);
+                    if (hybridNativeVideo.isActive()) {
+                      hybridNativeVideo.setSubtitleTrack(track.id);
+                    } else {
+                      void playerApi.setSubtitleTrack(track.id);
+                    }
                     setOpenMenu(null);
                   }}
                 >
@@ -705,6 +725,17 @@ export function PlayerControls({ variant, floatMode = "window" }: PlayerControls
             onClick={() => void windowApi.toggleFloatingPlayer()}
           >
             <Pin size={16} />
+          </IconButton>
+        )}
+        {variant === "normal" && onLowerBar && (
+          <IconButton
+            label={t("player.lowerBar")}
+            onClick={() => {
+              setOpenMenu(null);
+              onLowerBar();
+            }}
+          >
+            <ChevronDown size={16} />
           </IconButton>
         )}
         {variant === "normal" && !isDetached && (

@@ -416,7 +416,7 @@ export function RemoteControlSection() {
           }}
         >
           <div style={{ background: "#fff", padding: 10, borderRadius: 12 }}>
-            <QRCode value={info.url} size={148} />
+            <QRCode value={showFallbackIp && !isDiffuser ? info.fallback_url : info.url} size={148} />
           </div>
 
           <div style={{ minWidth: 220, flex: 1 }}>
@@ -459,6 +459,11 @@ export function RemoteControlSection() {
               {t("remote.portMeta", { port: info.port })}
               {!isDiffuser && t("remote.portMetaFirewall")}
             </p>
+            {!isDiffuser && (
+              <p className="avm-settings-muted" style={{ fontSize: "0.8rem", margin: "6px 0 0" }}>
+                {t("remote.androidHttpsHint")}
+              </p>
+            )}
           </div>
         </div>
       )}
@@ -554,9 +559,16 @@ export function RemoteControlSection() {
       {info &&
         networkIsPrivate &&
         !fixed && (
-          <p role="status" className="avm-settings-success">
-            {t("remote.netPrivateConfirmed")}
-          </p>
+          <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <p role="status" className="avm-settings-success" style={{ margin: 0 }}>
+              {t("remote.netPrivateConfirmed")}
+            </p>
+            {!isDiffuser && (
+              <Button variant="secondary" disabled={fixing} onClick={() => void fixNetwork()}>
+                {fixing ? t("remote.netPublicWaiting") : t("remote.recheckFirewallBtn")}
+              </Button>
+            )}
+          </div>
         )}
 
       {/* Profil privé confirmé après la correction UAC. */}

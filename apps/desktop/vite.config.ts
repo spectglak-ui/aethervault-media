@@ -29,6 +29,30 @@ export default defineConfig({
     // provoquer une erreur "Invalid hook call" au runtime.
     dedupe: ["react", "react-dom"],
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, "/");
+          if (!normalized.includes("/node_modules/")) return undefined;
+          if (normalized.includes("/node_modules/three/")) return "vendor-three";
+          if (normalized.includes("/node_modules/pdfjs-dist/")) return "vendor-pdfjs";
+          if (normalized.includes("/node_modules/epubjs/")) return "vendor-epubjs";
+          if (normalized.includes("/node_modules/hls.js/")) return "vendor-hls";
+          if (
+            normalized.includes("/node_modules/framer-motion/") ||
+            normalized.includes("/node_modules/motion-dom/") ||
+            normalized.includes("/node_modules/motion-utils/")
+          ) {
+            return "vendor-motion";
+          }
+          if (normalized.includes("/node_modules/lucide-react/")) return "vendor-icons";
+          if (normalized.includes("/node_modules/page-flip/")) return "vendor-pageflip";
+          return undefined;
+        },
+      },
+    },
+  },
   server: {
     port: 1420,
     strictPort: true,

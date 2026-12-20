@@ -337,13 +337,31 @@ export function RemoteBridge() {
     };
   }, []);
 
-  const snapshotRef = useRef<() => void>(() => {});
-  snapshotRef.current = () => {
+  const lastSentSnapshotRef = useRef<{ key: string; at: number }>({ key: "", at: 0 });
+  const snapshotRef = useRef<(force?: boolean) => void>(() => {});
+  snapshotRef.current = (force = true) => {
     const p = apiRef.current;
     const m = p.currentMedia;
     const cover =
       m?.thumbnail ??
       (m?.youtubeId ? `https://i.ytimg.com/vi/${m.youtubeId}/hqdefault.jpg` : null);
+    const volume = p.muted ? 0 : p.volume;
+    const queueLength = p.queue.items.length;
+    const stateKey = JSON.stringify({
+      id: m?.id ?? null,
+      title: m?.title ?? null,
+      artist: m?.channel ?? null,
+      cover,
+      playing: p.isPlaying,
+      pos: Math.floor(p.position),
+      dur: Math.floor(p.duration),
+      vol: volume,
+      q: queueLength,
+    });
+    const now = Date.now();
+    const prev = lastSentSnapshotRef.current;
+    if (!force && prev.key === stateKey && now - prev.at < 5000) return;
+    lastSentSnapshotRef.current = { key: stateKey, at: now };
 
     void emit("remote-state", {
       type: "state",
@@ -353,8 +371,8 @@ export function RemoteBridge() {
       playing: p.isPlaying,
       position: p.position,
       duration: p.duration,
-      volume: p.muted ? 0 : p.volume,
-      queueLength: p.queue.items.length,
+      volume,
+      queueLength,
     }).catch(() => {});
   };
 
@@ -393,8 +411,8 @@ export function RemoteBridge() {
   useEffect(() => {
     if (getWindowLabel() !== "main" || !remoteActive) return;
 
-    snapshotRef.current();
-    const timer = window.setInterval(() => snapshotRef.current(), 1200);
+    snapshotRef.current(true);
+    const timer = window.setInterval(() => snapshotRef.current(false), 1200);
     return () => window.clearInterval(timer);
   }, [remoteActive, player.currentMedia?.id, player.isPlaying, player.muted, player.volume, player.queue.items.length]);
 

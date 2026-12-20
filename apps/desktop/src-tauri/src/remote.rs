@@ -717,20 +717,41 @@ fn run_powershell(script: &str) -> Result<(i32, String), String> {
     ))
 }
 
-/// Catégorie du réseau portant l'IP que le QR code annonce au téléphone.
+/// Catégorie du réseau portant l'IP locale du PC (ou tout profil actif si VPN/adaptateur virtuel).
 #[cfg(windows)]
 fn probe_network() -> Option<NetworkProbe> {
-    let ip: std::net::Ipv4Addr = local_ip()?.parse().ok()?;
-    if ip.is_loopback() {
-        return None;
-    }
+    let ip_hint = local_ip()
+        .and_then(|s| s.parse::<std::net::Ipv4Addr>().ok())
+        .filter(|ip| !ip.is_loopback())
+        .map(|ip| ip.to_string())
+        .unwrap_or_default();
     let script = format!(
         r#"[Console]::OutputEncoding = [Text.Encoding]::UTF8
 $ErrorActionPreference = 'Stop'
 try {{
-  $idx = (Get-NetIPAddress -AddressFamily IPv4 -IPAddress '{ip}' | Select-Object -First 1).InterfaceIndex
-  $p = Get-NetConnectionProfile -InterfaceIndex $idx | Select-Object -First 1
-  Write-Output ('{{0}}|{{1}}|{{2}}' -f $p.NetworkCategory, $idx, $p.Name)
+  $profiles = @(Get-NetConnectionProfile | Where-Object {{ $_.IPv4Connectivity -ne 'Disconnected' -or $_.IPv6Connectivity -ne 'Disconnected' }})
+  if (-not $profiles) {{ $profiles = @(Get-NetConnectionProfile) }}
+  $pub = $profiles | Where-Object {{ $_.NetworkCategory -eq 'Public' }} | Select-Object -First 1
+  if ($pub) {{
+    Write-Output ('{{0}}|{{1}}|{{2}}' -f $pub.NetworkCategory, $pub.InterfaceIndex, $pub.Name)
+    exit 0
+  }}
+  if ('{ip_hint}' -ne '') {{
+    $idx = (Get-NetIPAddress -AddressFamily IPv4 -IPAddress '{ip_hint}' -ErrorAction SilentlyContinue | Select-Object -First 1).InterfaceIndex
+    if ($idx) {{
+      $p = Get-NetConnectionProfile -InterfaceIndex $idx -ErrorAction SilentlyContinue | Select-Object -First 1
+      if ($p) {{
+        Write-Output ('{{0}}|{{1}}|{{2}}' -f $p.NetworkCategory, $idx, $p.Name)
+        exit 0
+      }}
+    }}
+  }}
+  $first = $profiles | Select-Object -First 1
+  if ($first) {{
+    Write-Output ('{{0}}|{{1}}|{{2}}' -f $first.NetworkCategory, $first.InterfaceIndex, $first.Name)
+    exit 0
+  }}
+  exit 3
 }} catch {{ exit 3 }}"#
     );
     match run_powershell(&script) {
@@ -754,8 +775,9 @@ fn network_check_blocking() -> NetworkCheck {
     }
 }
 
-/// Passe le réseau en « Privé » et (re)crée la règle pare-feu entrante de cet
-/// exécutable, dans une session PowerShell élevée (invite UAC).
+/// Passe le réseau en « Privé » et (re)crée les règles pare-feu entrantes
+/// pour la Télécommande (8765-8775), Diffuser (8780-8790) et mDNS (UDP 5353),
+/// dans une session PowerShell élevée (invite UAC).
 #[cfg(windows)]
 fn fix_network_blocking() -> Result<NetworkCheck, String> {
     let probe = probe_network().ok_or_else(|| "Réseau local introuvable.".to_string())?;
@@ -767,8 +789,16 @@ fn fix_network_blocking() -> Result<NetworkCheck, String> {
         r#"$ErrorActionPreference = 'Stop'
 try {{
   Set-NetConnectionProfile -InterfaceIndex {index} -NetworkCategory Private
+  Get-NetConnectionProfile | Where-Object {{ $_.NetworkCategory -eq 'Public' }} | ForEach-Object {{
+    Set-NetConnectionProfile -InterfaceIndex $_.InterfaceIndex -NetworkCategory Private -ErrorAction SilentlyContinue
+  }}
+  Get-NetFirewallApplicationFilter -Program '{exe_ps}' -ErrorAction SilentlyContinue | Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object {{ $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' }} | Remove-NetFirewallRule -ErrorAction SilentlyContinue
   Get-NetFirewallRule -DisplayName 'AetherVault Media - Telecommande' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-  New-NetFirewallRule -DisplayName 'AetherVault Media - Telecommande' -Direction Inbound -Action Allow -Protocol TCP -LocalPort '8765-8775' -RemoteAddress LocalSubnet -Program '{exe_ps}' -Profile Private | Out-Null
+  Get-NetFirewallRule -DisplayName 'AetherVault Media - Diffuser' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+  Get-NetFirewallRule -DisplayName 'AetherVault Media - mDNS' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+  New-NetFirewallRule -DisplayName 'AetherVault Media - Telecommande' -Direction Inbound -Action Allow -Protocol TCP -LocalPort '8765-8775' -Program '{exe_ps}' -Profile Private | Out-Null
+  New-NetFirewallRule -DisplayName 'AetherVault Media - Diffuser' -Direction Inbound -Action Allow -Protocol TCP -LocalPort '8780-8790' -Program '{exe_ps}' -Profile Private | Out-Null
+  New-NetFirewallRule -DisplayName 'AetherVault Media - mDNS' -Direction Inbound -Action Allow -Protocol UDP -LocalPort '5353' -Program '{exe_ps}' -Profile Private | Out-Null
   exit 0
 }} catch {{ exit 1 }}"#,
         index = probe.index,
@@ -981,6 +1011,7 @@ pub async fn remote_start(
     });
     *guard = Some(Running { token: token.clone(), port, task, listen_id });
     drop(guard);
+    crate::services::mdns::publish_remote(Some(port));
 
     let (snap, diffuser_txs) = {
         let r = state.routing.lock().unwrap_or_else(|p| p.into_inner());
@@ -998,6 +1029,7 @@ pub async fn remote_stop(
 ) -> Result<(), String> {
     let mut guard = state.running.lock().await;
     if let Some(running) = guard.take() {
+        crate::services::mdns::publish_remote(None);
         running.task.abort();
         app.unlisten(running.listen_id);
     }

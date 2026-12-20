@@ -94,10 +94,10 @@ struct SurfaceState {
 /// Avance de tampon (secondes) à atteindre avant de lancer la lecture.
 /// Surchargeable SANS recompiler, pour les essais : variable d'environnement
 /// `AVM_GATE_SECS` (0 = démarrage immédiat).
-const GATE_DEFAULT_TARGET_SECS: f64 = 8.0;
+const GATE_DEFAULT_TARGET_SECS: f64 = 2.0;
 /// Attente maximale avant de lancer la lecture quoi qu'il arrive.
 /// Surchargeable : `AVM_GATE_TIMEOUT_SECS`.
-const GATE_DEFAULT_TIMEOUT_SECS: u64 = 20;
+const GATE_DEFAULT_TIMEOUT_SECS: u64 = 12;
 
 fn gate_target_secs() -> f64 {
     static V: OnceLock<f64> = OnceLock::new();
@@ -492,6 +492,10 @@ pub struct PlaybackEngineHandle {
     preferred_quality: Mutex<Option<i64>>,
     /// 0.5.2 : cache du PO Token YouTube — (visitor_data, po_token, instant).
     pot_cache: Mutex<Option<(String, String, Instant)>>,
+    /// Sérialise la génération bgutil-pot pour éviter des lancements doubles au démarrage.
+    pot_lock: Mutex<()>,
+    /// Cache TTL des résolutions disponibles par URL (évite de relancer `yt-dlp -J` au clic).
+    qualities_cache: Mutex<HashMap<String, (Vec<QualityOption>, Instant)>>,
     /// 0.5.3 : start gate (buffer 30 % → lecture).
     gate: Arc<StartGate>,
     /// Génération d'« arrêt » : incrémentée par `stop()`. Le rechargement
@@ -592,15 +596,15 @@ impl PlaybackEngineHandle {
         }
         let mpv = MpvHandlePtr(mpv_ptr);
         set_option(&functions, mpv, "vo", "libmpv")?;
-        // `AVM_HWDEC` (ex. `auto-copy-safe`) : essai de décodage matériel avec
-        // recopie en mémoire système, seule forme compatible avec le rendu
-        // logiciel de l'app (`auto-safe` ne sait pas rendre des surfaces GPU
-        // via l'API SW de libmpv et retombe sur le décodage CPU).
+        // `AVM_HWDEC` : `auto-copy-safe` active le décodage matériel GPU avec
+        // recopie système, compatible avec le chemin de secours `sw_render`
+        // (`auto-safe` ne sait pas rendre des surfaces GPU via SW et retombait
+        // sur le décodage CPU).
         let hwdec = std::env::var("AVM_HWDEC")
             .ok()
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| "auto-safe".to_string());
+            .unwrap_or_else(|| "auto-copy-safe".to_string());
         log::info!("[playback] hwdec demandé : {hwdec}");
         set_option(&functions, mpv, "hwdec", &hwdec)?;
         // 0.5.3 : SUPPRIMÉ `video-timing-offset=0.150` (décalait la vidéo
@@ -620,8 +624,8 @@ impl PlaybackEngineHandle {
         // mpv (plus de `demuxer-cache-wait`) : c'est la « start gate » Rust
         // qui démarre la lecture à 30 % de buffer (timeout 45 s).
         let _ = set_option(&functions, mpv, "cache", "yes");
-        let _ = set_option(&functions, mpv, "demuxer-max-bytes", "192MiB");
-        let _ = set_option(&functions, mpv, "demuxer-max-back-bytes", "64MiB");
+        let _ = set_option(&functions, mpv, "demuxer-max-bytes", "48MiB");
+        let _ = set_option(&functions, mpv, "demuxer-max-back-bytes", "16MiB");
         // 20 s (et non 60) : une connexion googlevideo muette depuis 20 s est
         // morte ; 60 s figeait l'UI en « chargement » pendant une minute.
         let _ = set_option(&functions, mpv, "network-timeout", "20");
@@ -707,6 +711,8 @@ impl PlaybackEngineHandle {
             audio_session: AtomicBool::new(false),
             preferred_quality: Mutex::new(None),
             pot_cache: Mutex::new(None),
+            pot_lock: Mutex::new(()),
+            qualities_cache: Mutex::new(HashMap::new()),
             gate: gate.clone(),
             stop_epoch: Arc::new(AtomicU64::new(0)),
             spatial_level: AtomicU8::new(SpatialLevel::Off.as_u8()),
@@ -762,9 +768,29 @@ impl PlaybackEngineHandle {
         self.load_direct(path, audio_only)
     }
 
+    fn configure_demuxer_cache(&self, target: &str, audio_only: bool) {
+        let lower = target.to_ascii_lowercase();
+        let is_network = lower.starts_with("http://")
+            || lower.starts_with("https://")
+            || lower.starts_with("rtmp://")
+            || lower.starts_with("rtsp://");
+        let (max_fwd, max_back) = if audio_only {
+            ("32MiB", "8MiB")
+        } else if is_network {
+            ("96MiB", "32MiB")
+        } else {
+            // Fichiers locaux / SMB : lecture directe à accès rapide — 64 Mio max
+            // au lieu de 256 Mio évite ~190 Mo de RAM résidente par lecture.
+            ("48MiB", "16MiB")
+        };
+        let _ = self.command(&["set", "demuxer-max-bytes", max_fwd]);
+        let _ = self.command(&["set", "demuxer-max-back-bytes", max_back]);
+    }
+
     fn load_direct(&self, path: &str, audio_only: bool) -> Result<(), String> {
         // Spatialisation : chaîne audio dans l'état voulu AVANT le loadfile.
         self.apply_audio_filter();
+        self.configure_demuxer_cache(path, audio_only);
         self.load_epoch.fetch_add(1, Ordering::SeqCst);
         *self.last_source.lock().unwrap_or_else(|p| p.into_inner()) =
             Some((path.to_string(), None));
@@ -834,14 +860,14 @@ impl PlaybackEngineHandle {
             return;
         }
         let kind = if audio { PrefetchKind::Audio } else { PrefetchKind::Video };
-        if kind == PrefetchKind::Video
-            && self.preferred_quality.lock().unwrap_or_else(|p| p.into_inner()).is_some()
-        {
-            // Qualité imposée : le chargement utilise la sélection exacte, pas le flux « auto ».
-            return;
-        }
+        let pref_height = if kind == PrefetchKind::Video {
+            *self.preferred_quality.lock().unwrap_or_else(|p| p.into_inner())
+        } else {
+            None
+        };
+        let cache_key = stream_cache_key(target, pref_height);
         let Some(ytdlp) = locate_ytdlp() else { return };
-        if !self.stream_cache.begin(kind, target) {
+        if !self.stream_cache.begin(kind, &cache_key) {
             return; // déjà préchargé, ou en cours
         }
         let t0 = Instant::now();
@@ -849,19 +875,22 @@ impl PlaybackEngineHandle {
         let result = match kind {
             PrefetchKind::Audio => extract_verified_audio_url(&ytdlp, target, &pot)
                 .map(|a| ResolvedStream { video: a.url, audio: None, http_headers: a.http_headers }),
-            PrefetchKind::Video => match cobalt_extract(target, None) {
+            PrefetchKind::Video => match cobalt_extract(target, pref_height) {
                 Some(c) => Ok(ResolvedStream { video: c, audio: None, http_headers: Vec::new() }),
-                None => resolve_video_auto(&ytdlp, target, &pot, prefer_avc()),
+                None => match pref_height {
+                    Some(h) => resolve_video_exact(&ytdlp, target, h, &pot, prefer_avc()),
+                    None => resolve_video_auto(&ytdlp, target, &pot, prefer_avc()),
+                },
             },
         };
         match &result {
             Ok(_) => log::info!(
-                "[playback] préchargement ({kind:?}) prêt en {} ms : {target}",
+                "[playback] préchargement ({kind:?}, q={pref_height:?}) prêt en {} ms : {target}",
                 t0.elapsed().as_millis()
             ),
             Err(why) => log::warn!("[playback] préchargement ({kind:?}) échoué : {why}"),
         }
-        self.stream_cache.finish(kind, target, result.ok());
+        self.stream_cache.finish(kind, &cache_key, result.ok());
     }
 
     /// 0.5.2 : cascade d'extraction avec PO Token.
@@ -925,7 +954,7 @@ impl PlaybackEngineHandle {
             Some(url.to_string());
         // Musique (session audio) : flux audio seul, jamais la cascade vidéo (qualités 1080p/720p).
         if audio_only {
-            // Préchargé pendant la piste précédente : démarrage sans extraction.
+            // Préchargé pendant la piste précédente ou lu récemment : démarrage sans extraction.
             if let Some(ready) = self.stream_cache.get(PrefetchKind::Audio, url) {
                 if self.is_request_stale(req_epoch) {
                     return Ok(());
@@ -936,25 +965,50 @@ impl PlaybackEngineHandle {
             let ytdlp = locate_ytdlp().ok_or_else(|| "yt-dlp introuvable".to_string())?;
             log::info!("[playback] extraction AUDIO seul : {url}");
             let audio = extract_verified_audio_url(&ytdlp, url, &self.pot_extractor_args())?;
+            self.stream_cache.put(
+                PrefetchKind::Audio,
+                url,
+                ResolvedStream {
+                    video: audio.url.clone(),
+                    audio: None,
+                    http_headers: audio.http_headers.clone(),
+                },
+            );
             if self.is_request_stale(req_epoch) {
                 log::info!("[playback] piste audio obsolète ignorée après extraction");
                 return Ok(());
             }
             return self.load_audio_stream(&audio.url, &audio.http_headers);
         }
-        // Vidéo en qualité automatique : flux préchargé pendant la vidéo précédente (Cobalt ou
-        // yt-dlp, selon ce qui a répondu à ce moment-là).
-        if height.is_none() {
-            if let Some(ready) = self.stream_cache.get(PrefetchKind::Video, url) {
-                if self.is_request_stale(req_epoch) {
-                    return Ok(());
-                }
-                log::info!("[playback] vidéo préchargée utilisée : extraction évitée");
-                return self.load_split(&ready.video, ready.audio.as_deref(), false);
+        // Vidéo : flux préchargé ou récemment résolu pour la qualité demandée.
+        let video_cache_key = stream_cache_key(url, height);
+        if let Some(ready) = self.stream_cache.get(PrefetchKind::Video, &video_cache_key) {
+            if self.is_request_stale(req_epoch) {
+                return Ok(());
             }
+            log::info!("[playback] vidéo en cache ({:?}) utilisée : extraction évitée", height);
+            let resume = if height.is_some() {
+                self.get_property_double("time-pos").unwrap_or(0.0)
+            } else {
+                0.0
+            };
+            self.load_split(&ready.video, ready.audio.as_deref(), false)?;
+            if resume > 1.0 {
+                let _ = self.command(&["seek", &format!("{resume:.3}"), "absolute"]);
+            }
+            return Ok(());
         }
         // 1. Cobalt d'abord (si dispo, le plus rapide).
         if let Some(cobalt_url) = cobalt_extract(url, height) {
+            self.stream_cache.put(
+                PrefetchKind::Video,
+                &video_cache_key,
+                ResolvedStream {
+                    video: cobalt_url.clone(),
+                    audio: None,
+                    http_headers: Vec::new(),
+                },
+            );
             if self.is_request_stale(req_epoch) {
                 return Ok(());
             }
@@ -963,63 +1017,25 @@ impl PlaybackEngineHandle {
         }
         log::info!("[playback] Cobalt indisponible — bascule yt-dlp");
         let ytdlp = locate_ytdlp().ok_or_else(|| "yt-dlp introuvable".to_string())?;
-        // 2. Sélection exacte (bouton Qualité) — POT en tête.
+        // 2. Sélection exacte (bouton Qualité) — dernier client gagnant puis cascade.
         if let Some(h) = height {
             let resume = self.get_property_double("time-pos").unwrap_or(0.0);
-            let avc = if prefer_avc() {
-                format!("bv*[height={h}][vcodec^=avc1]+ba/")
-            } else {
-                String::new()
-            };
-            let sel = format!("{avc}bv*[height={h}]+ba/b[height={h}][acodec!=none]");
-            // 2a. web + POT (1080p/4K VP9 non-throtté)
-            let pot_args = self.pot_extractor_args();
-            if !pot_args.is_empty() {
-                if let Some(json) = ytdlp_json_owned(&ytdlp, url, &sel, &pot_args) {
-                    if json.get("height").and_then(|v| v.as_i64()) == Some(h) {
-                        if self.is_request_stale(req_epoch) {
-                            return Ok(());
-                        }
-                        let (video, audio) = urls_from_json(&json);
-                        log::info!("[playback] {h}p exacte via web+POT");
-                        self.load_split(&video, audio.as_deref(), false)?;
-                        if resume > 1.0 {
-                            let _ = self.command(&["seek", &format!("{resume:.3}"), "absolute"]);
-                        }
-                        return Ok(());
-                    }
-                }
-            }
-            // 2b. Repli cascade sans POT (tv/android/web/ios)
-            let exact_configs: &[&[&str]] = &[
-                &["--extractor-args", "youtube:player_client=tv"],
-                &["--extractor-args", "youtube:player_client=android"],
-                &[],
-                &["--extractor-args", "youtube:player_client=ios"],
-            ];
-            for extra in exact_configs {
+            if let Ok(stream) = resolve_video_exact(&ytdlp, url, h, &self.pot_extractor_args(), prefer_avc()) {
+                self.stream_cache.put(PrefetchKind::Video, &video_cache_key, stream.clone());
                 if self.is_request_stale(req_epoch) {
                     return Ok(());
                 }
-                if let Some(json) = ytdlp_json(&ytdlp, url, &sel, extra) {
-                    if json.get("height").and_then(|v| v.as_i64()) == Some(h) {
-                        if self.is_request_stale(req_epoch) {
-                            return Ok(());
-                        }
-                        let (video, audio) = urls_from_json(&json);
-                        log::info!("[playback] {h}p exacte via client {:?}", extra);
-                        self.load_split(&video, audio.as_deref(), false)?;
-                        if resume > 1.0 {
-                            let _ = self.command(&["seek", &format!("{resume:.3}"), "absolute"]);
-                        }
-                        return Ok(());
-                    }
+                self.load_split(&stream.video, stream.audio.as_deref(), false)?;
+                if resume > 1.0 {
+                    let _ = self.command(&["seek", &format!("{resume:.3}"), "absolute"]);
                 }
+                return Ok(());
             }
             log::warn!("[playback] {h}p indisponible partout — fallback auto");
         }
-        // 3. Auto : web+POT d'abord (4K possible), puis cascade (voir `resolve_video_auto`).
+        // 3. Auto : dernier client gagnant / web+POT d'abord, puis cascade.
         let stream = resolve_video_auto(&ytdlp, url, &self.pot_extractor_args(), prefer_avc())?;
+        self.stream_cache.put(PrefetchKind::Video, &video_cache_key, stream.clone());
         if self.is_request_stale(req_epoch) {
             return Ok(());
         }
@@ -1030,6 +1046,7 @@ impl PlaybackEngineHandle {
     /// doivent accompagner l’URL signée Googlevideo, sinon le CDN peut répondre 403.
     fn load_audio_stream(&self, url: &str, headers: &[String]) -> Result<(), String> {
         self.apply_audio_filter();
+        self.configure_demuxer_cache(url, true);
         self.load_epoch.fetch_add(1, Ordering::SeqCst);
         *self.last_source.lock().unwrap_or_else(|p| p.into_inner()) =
             Some((url.to_string(), None));
@@ -1058,6 +1075,7 @@ impl PlaybackEngineHandle {
         // Spatialisation : chaîne audio dans l'état voulu AVANT le loadfile
         // (couvre AetherFy, TV/HLS, changement de qualité…).
         self.apply_audio_filter();
+        self.configure_demuxer_cache(video, audio_only);
         self.load_epoch.fetch_add(1, Ordering::SeqCst);
         *self.last_source.lock().unwrap_or_else(|p| p.into_inner()) =
             Some((video.to_string(), audio.map(|s| s.to_string())));
@@ -1104,21 +1122,50 @@ impl PlaybackEngineHandle {
     pub fn load_url_audio(&self, url: &str) -> Result<(), String> {
         // 0.6.1 : idem load_split — pas de start gate en audio.
         self.audio_session.store(true, Ordering::Relaxed);
+        *self.audio_origin.lock().unwrap_or_else(|p| p.into_inner()) =
+            Some(url.to_string());
+        if let Some(ready) = self.stream_cache.get(PrefetchKind::Audio, url) {
+            log::info!("[playback] piste audio en cache utilisée : extraction évitée");
+            return self.load_audio_stream(&ready.video, &ready.http_headers);
+        }
         let ytdlp = locate_ytdlp().ok_or_else(|| "yt-dlp introuvable".to_string())?;
         log::info!("[playback] extraction AUDIO seul : {url}");
         let audio = extract_verified_audio_url(&ytdlp, url, &self.pot_extractor_args())?;
+        self.stream_cache.put(
+            PrefetchKind::Audio,
+            url,
+            ResolvedStream {
+                video: audio.url.clone(),
+                audio: None,
+                http_headers: audio.http_headers.clone(),
+            },
+        );
         self.load_audio_stream(&audio.url, &audio.http_headers)?;
-        *self.audio_origin.lock().unwrap_or_else(|p| p.into_inner()) =
-            Some(url.to_string());
         Ok(())
     }
 
-    /// 0.5.2 : liste les résolutions disponibles, en profitant du POT si dispo.
+    /// 0.5.2 : liste les résolutions disponibles, en profitant du cache et du POT si dispo.
     pub fn list_qualities(&self, url: &str) -> Result<Vec<QualityOption>, String> {
+        {
+            let mut guard = self.qualities_cache.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some((opts, at)) = guard.get(url) {
+                if at.elapsed() < Duration::from_secs(10 * 60) {
+                    return Ok(opts.clone());
+                }
+            }
+            guard.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(10 * 60));
+        }
         let ytdlp = locate_ytdlp().ok_or_else(|| "yt-dlp introuvable".to_string())?;
         let pot_args = self.pot_extractor_args();
         let mut cmd = std::process::Command::new(&ytdlp);
-        cmd.args(["-J", "--no-warnings", "--extractor-args", "youtube:player-client=web,default"]);
+        cmd.args([
+            "-J",
+            "--no-playlist",
+            "--skip-download",
+            "--no-warnings",
+            "--extractor-args",
+            "youtube:player-client=web,default",
+        ]);
         if !pot_args.is_empty() {
             cmd.args(&pot_args);
         }
@@ -1129,7 +1176,7 @@ impl PlaybackEngineHandle {
             Ok(o) if o.status.success() => o,
             _ => {
                 let mut cmd2 = std::process::Command::new(&ytdlp);
-                cmd2.args(["-J", "--no-warnings", url]);
+                cmd2.args(["-J", "--no-playlist", "--skip-download", "--no-warnings", url]);
                 #[cfg(windows)]
                 cmd2.creation_flags(0x08000000);
                 cmd2.output().map_err(|e| e.to_string())?
@@ -1163,27 +1210,59 @@ impl PlaybackEngineHandle {
         heights.sort_unstable();
         heights.dedup();
         heights.reverse();
-        Ok(heights
+        let out: Vec<QualityOption> = heights
             .into_iter()
             .map(|h| QualityOption {
                 has_audio: seen.contains(&(h, true)),
                 label: format!("{h}p"),
                 height: h,
             })
-            .collect())
+            .collect();
+        let mut guard = self.qualities_cache.lock().unwrap_or_else(|p| p.into_inner());
+        if guard.len() >= 32 {
+            guard.clear();
+        }
+        guard.insert(url.to_string(), (out.clone(), Instant::now()));
+        Ok(out)
     }
 
     /// 0.5.2 : extraction hybride avec POT.
     pub fn extract_media(&self, url: &str) -> Result<ExtractedMedia, String> {
+        self.extract_media_with_options(url, None, false)
+    }
+
+    pub fn extract_media_with_options(
+        &self,
+        url: &str,
+        height: Option<i64>,
+        audio_only: bool,
+    ) -> Result<ExtractedMedia, String> {
         let ytdlp = locate_ytdlp().ok_or_else(|| "yt-dlp introuvable".to_string())?;
-        log::info!("[playback] extraction hybride (HTML5/mpv) : {url}");
         let pot_args = self.pot_extractor_args();
+        if audio_only {
+            log::info!("[playback] extraction AUDIO web (Diffuser) : {url}");
+            let audio = extract_verified_audio_url(&ytdlp, url, &pot_args)?;
+            return Ok(ExtractedMedia {
+                kind: "merged".into(),
+                url: audio.url,
+                audio_url: None,
+            });
+        }
+        let format_selector = match height {
+            Some(h) if h > 0 => format!(
+                "b[vcodec^=avc1][acodec!=none][height<={h}]/bv*[vcodec^=avc1][height<={h}]+ba/b[height<={h}]/b"
+            ),
+            _ => "b[vcodec^=avc1][acodec!=none][height<=720]/bv*[vcodec^=avc1][height<=1080]+ba/b"
+                .to_string(),
+        };
+        log::info!("[playback] extraction hybride (HTML5/mpv, height={height:?}) : {url}");
         if !pot_args.is_empty() {
             let mut cmd = std::process::Command::new(&ytdlp);
             cmd.args([
                 "-f",
-                "b[vcodec^=avc1][acodec!=none][height<=720]/bv*[vcodec^=avc1][height<=1080]+ba/b",
+                &format_selector,
                 "-g",
+                "--no-playlist",
                 "--no-warnings",
                 "--extractor-args",
                 "youtube:player-client=web,default",
@@ -1228,8 +1307,9 @@ impl PlaybackEngineHandle {
             let mut cmd = std::process::Command::new(&ytdlp);
             cmd.args([
                 "-f",
-                "b[vcodec^=avc1][acodec!=none][height<=720]/bv*[vcodec^=avc1][height<=1080]+ba/b",
+                &format_selector,
                 "-g",
+                "--no-playlist",
                 "--no-warnings",
             ]);
             cmd.args(*extra);
@@ -1287,6 +1367,15 @@ impl PlaybackEngineHandle {
     /// (voir `spawn_pot_prewarm`) : un clic sur une vidéo ne paie normalement
     /// plus la génération (processus sidecar, plusieurs secondes à froid).
     fn fetch_pot_token(&self) -> Option<(String, String)> {
+        {
+            let guard = self.pot_cache.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some((v, t, instant)) = guard.as_ref() {
+                if instant.elapsed() < Duration::from_secs(POT_CACHE_TTL_SECS) {
+                    return Some((v.clone(), t.clone()));
+                }
+            }
+        }
+        let _gen_guard = self.pot_lock.lock().unwrap_or_else(|p| p.into_inner());
         {
             let guard = self.pot_cache.lock().unwrap_or_else(|p| p.into_inner());
             if let Some((v, t, instant)) = guard.as_ref() {
@@ -1536,9 +1625,11 @@ impl PlaybackEngineHandle {
         // 2. Stop : arrête la lecture et libère les ressources.
         let result = self.command(&["stop"]);
         let t_stop = t0.elapsed();
-        // 3. Détache la surface (arrête le thread sw_render).
+        // 3. Détache la surface (arrête le thread sw_render) et réduit le cache mpv.
         self.detach_internal();
         sw_render::clear_latest_frame();
+        let _ = self.command(&["set", "demuxer-max-bytes", "16MiB"]);
+        let _ = self.command(&["set", "demuxer-max-back-bytes", "4MiB"]);
         let t_detach = t0.elapsed();
         // 4. Désarme la start gate (un load suivant repart propre).
         self.gate.disarm();
@@ -2062,24 +2153,49 @@ fn spawn_pot_prewarm(handle: Arc<PlaybackEngineHandle>) {
 /// flux par un serveur tiers (débit bridé → mise en mémoire tampon).
 /// Réglages : `COBALT_API=<url>` pour sa propre instance ;
 /// `AVM_COBALT_PUBLIC=1` pour réactiver les instances publiques.
+static COBALT_LOCAL_DOWN_UNTIL: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+
+fn cobalt_local_in_cooldown() -> bool {
+    let lock = COBALT_LOCAL_DOWN_UNTIL.get_or_init(|| Mutex::new(None));
+    let guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+    guard.is_some_and(|until| Instant::now() < until)
+}
+
+fn mark_cobalt_local_down() {
+    let lock = COBALT_LOCAL_DOWN_UNTIL.get_or_init(|| Mutex::new(None));
+    *lock.lock().unwrap_or_else(|p| p.into_inner()) =
+        Some(Instant::now() + Duration::from_secs(120));
+}
+
 fn cobalt_extract(url: &str, height: Option<i64>) -> Option<String> {
-    let instances: Vec<String> = std::env::var("COBALT_API")
+    let explicit_api = std::env::var("COBALT_API")
         .ok()
         .filter(|s| !s.trim().is_empty())
-        .map(|s| vec![s.trim().trim_end_matches('/').to_string()])
-        .unwrap_or_else(|| {
-            let mut list: Vec<String> = vec!["http://127.0.0.1:9000".into()];
-            if std::env::var("AVM_COBALT_PUBLIC").as_deref() == Ok("1") {
+        .map(|s| vec![s.trim().trim_end_matches('/').to_string()]);
+    let instances: Vec<String> = match explicit_api {
+        Some(list) => list,
+        None => {
+            let public_on = std::env::var("AVM_COBALT_PUBLIC").as_deref() == Ok("1");
+            if !public_on && cobalt_local_in_cooldown() {
+                return None;
+            }
+            let mut list: Vec<String> = Vec::new();
+            if !cobalt_local_in_cooldown() {
+                list.push("http://127.0.0.1:9000".into());
+            }
+            if public_on {
                 list.push("https://cobalt-api.meow.lol".into());
                 list.push("https://api.cobalt.tools".into());
             }
             list
-        });
+        }
+    };
     let quality = match height {
         Some(h) => h.to_string(),
         None => "1080".to_string(),
     };
     for base in instances {
+        let is_local = base.contains("127.0.0.1") || base.contains("localhost");
         let body = ureq::json!({
             "url": url,
             "videoQuality": quality,
@@ -2090,7 +2206,7 @@ fn cobalt_extract(url: &str, height: Option<i64>) -> Option<String> {
         let res = ureq::post(&format!("{base}/"))
             .set("Accept", "application/json")
             .set("Content-Type", "application/json")
-            .timeout(std::time::Duration::from_secs(6))
+            .timeout(std::time::Duration::from_secs(if is_local { 2 } else { 5 }))
             .send_json(body);
         match res {
             Ok(resp) => {
@@ -2108,10 +2224,15 @@ fn cobalt_extract(url: &str, height: Option<i64>) -> Option<String> {
                     log::warn!("[playback] cobalt {base} : réponse sans URL");
                 }
             }
-            Err(e) => log::warn!(
-                "[playback] cobalt {base} en échec après {} ms : {e}",
-                t_cobalt.elapsed().as_millis()
-            ),
+            Err(e) => {
+                if is_local {
+                    mark_cobalt_local_down();
+                }
+                log::warn!(
+                    "[playback] cobalt {base} en échec après {} ms : {e}",
+                    t_cobalt.elapsed().as_millis()
+                );
+            }
         }
     }
     None
@@ -2154,8 +2275,15 @@ fn corrective_reload_decision(
 /// Durée de vie d'un flux résolu : les URL de lecture YouTube restent valables des heures,
 /// 20 minutes laissent une large marge (un « suivant » après une longue pause réextrait).
 const PREFETCH_TTL: Duration = Duration::from_secs(20 * 60);
-/// Nombre maximal de flux gardés (le suivant, le précédent, quelques retours en arrière).
-const PREFETCH_MAX_ENTRIES: usize = 6;
+/// Nombre maximal de flux gardés (suivants, précédents, retours en arrière).
+const PREFETCH_MAX_ENTRIES: usize = 16;
+
+fn stream_cache_key(url: &str, height: Option<i64>) -> String {
+    match height {
+        Some(h) => format!("{url}#h={h}"),
+        None => url.to_string(),
+    }
+}
 
 /// Flux prêt à être donné à mpv : vidéo (ou audio seul en session Musique) + audio séparé.
 #[derive(Clone, Debug, PartialEq)]
@@ -2250,11 +2378,106 @@ impl StreamCache {
             }
         }
     }
+
+    /// Insère directement un flux résolu pour réutilisation lors des retours arrière.
+    fn put(&self, kind: PrefetchKind, url: &str, stream: ResolvedStream) {
+        self.finish(kind, url, Some(stream));
+    }
 }
 
-/// Résolution « auto » d'une vidéo en ligne : web + PO token d'abord (haute résolution), puis la
-/// cascade de clients (≥ 720p préféré, repli basse résolution). Partagée par le chargement
-/// normal et par le préchargement : les deux obtiennent exactement le même flux.
+static LAST_WINNING_VIDEO_CLIENT: OnceLock<Mutex<Option<&'static str>>> = OnceLock::new();
+static LAST_WINNING_AUDIO_CLIENT: OnceLock<Mutex<Option<&'static str>>> = OnceLock::new();
+
+fn get_last_winner(slot: &OnceLock<Mutex<Option<&'static str>>>) -> Option<&'static str> {
+    *slot.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn set_last_winner(slot: &OnceLock<Mutex<Option<&'static str>>>, name: &'static str) {
+    *slot.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|p| p.into_inner()) = Some(name);
+}
+
+fn video_client_args(tag: &str) -> &'static [&'static str] {
+    match tag {
+        "android" => &["--extractor-args", "youtube:player_client=android"],
+        "tv" => &["--extractor-args", "youtube:player_client=tv"],
+        "ios" => &["--extractor-args", "youtube:player_client=ios"],
+        _ => &[],
+    }
+}
+
+fn resolve_video_exact(
+    ytdlp: &Path,
+    url: &str,
+    h: i64,
+    pot_args: &[String],
+    avc: bool,
+) -> Result<ResolvedStream, String> {
+    let avc_sel = if avc {
+        format!("bv*[height={h}][vcodec^=avc1]+ba/")
+    } else {
+        String::new()
+    };
+    let sel = format!("{avc_sel}bv*[height={h}]+ba/b[height={h}][acodec!=none]");
+
+    let winner = get_last_winner(&LAST_WINNING_VIDEO_CLIENT);
+    let try_pot = |p_args: &[String]| -> Option<ResolvedStream> {
+        if p_args.is_empty() {
+            return None;
+        }
+        let json = ytdlp_json_owned(ytdlp, url, &sel, p_args)?;
+        if json.get("height").and_then(|v| v.as_i64()) == Some(h) {
+            let (video, audio) = urls_from_json(&json);
+            if !video.is_empty() {
+                set_last_winner(&LAST_WINNING_VIDEO_CLIENT, "web_pot");
+                log::info!("[playback] {h}p exacte via web+POT");
+                return Some(ResolvedStream { video, audio, http_headers: Vec::new() });
+            }
+        }
+        None
+    };
+
+    if winner == Some("web_pot") {
+        if let Some(s) = try_pot(pot_args) {
+            return Ok(s);
+        }
+    }
+
+    let mut order: Vec<&'static str> = Vec::with_capacity(4);
+    if let Some(w) = winner {
+        if w != "web_pot" {
+            order.push(w);
+        }
+    }
+    for c in ["tv", "android", "default", "ios"] {
+        if !order.contains(&c) {
+            order.push(c);
+        }
+    }
+
+    for tag in &order {
+        let extra = video_client_args(tag);
+        if let Some(json) = ytdlp_json(ytdlp, url, &sel, extra) {
+            if json.get("height").and_then(|v| v.as_i64()) == Some(h) {
+                let (video, audio) = urls_from_json(&json);
+                if !video.is_empty() {
+                    set_last_winner(&LAST_WINNING_VIDEO_CLIENT, tag);
+                    log::info!("[playback] {h}p exacte via client {tag}");
+                    return Ok(ResolvedStream { video, audio, http_headers: Vec::new() });
+                }
+            }
+        }
+    }
+    if winner != Some("web_pot") {
+        if let Some(s) = try_pot(pot_args) {
+            return Ok(s);
+        }
+    }
+    Err(format!("{h}p indisponible"))
+}
+
+/// Résolution « auto » d'une vidéo en ligne : client gagnant en premier ou web+POT,
+/// puis cascade de clients (≥ 720p préféré, repli basse résolution). Partagée par le
+/// chargement normal et le préchargement.
 fn resolve_video_auto(
     ytdlp: &Path,
     url: &str,
@@ -2269,23 +2492,41 @@ fn resolve_video_auto(
         BASE_FORMAT_SEL.to_string()
     };
     let format_sel = format_owned.as_str();
+    let winner = get_last_winner(&LAST_WINNING_VIDEO_CLIENT);
+
+    // Si le dernier gagnant n'était pas web_pot, on le teste tout de suite en `-g` ultra-rapide.
+    if let Some(w) = winner {
+        if w != "web_pot" {
+            let extra = video_client_args(w);
+            if let Ok(json) = ytdlp_json_reason(ytdlp, url, format_sel, extra) {
+                let h = json.get("height").and_then(|v| v.as_i64()).unwrap_or(0);
+                let urls = urls_from_json(&json);
+                if !urls.0.is_empty() && h >= 720 {
+                    log::info!("[playback] auto rapide : {}p via gagnant {w}", h);
+                    return Ok(ResolvedStream { video: urls.0, audio: urls.1, http_headers: Vec::new() });
+                }
+            }
+        }
+    }
+
     // 3a. web + POT
     if !pot_args.is_empty() {
         if let Some((video, audio)) = ytdlp_urls_owned(ytdlp, url, format_sel, pot_args) {
+            set_last_winner(&LAST_WINNING_VIDEO_CLIENT, "web_pot");
             log::info!("[playback] auto : flux via web+POT (haute résolution débloquée)");
             return Ok(ResolvedStream { video, audio, http_headers: Vec::new() });
         }
     }
+
     // 3b. Cascade classique
-    let auto_configs: &[&[&str]] = &[
-        &["--extractor-args", "youtube:player_client=android"],
-        &["--extractor-args", "youtube:player_client=tv"],
-        &[],
-        &["--extractor-args", "youtube:player_client=ios"],
-    ];
+    let auto_tags = ["android", "tv", "default", "ios"];
     let mut last_err = String::from("aucun flux extrait");
     let mut fallback: Option<(String, Option<String>)> = None;
-    for extra in auto_configs {
+    for tag in auto_tags {
+        if winner == Some(tag) {
+            continue;
+        }
+        let extra = video_client_args(tag);
         match ytdlp_json_reason(ytdlp, url, format_sel, extra) {
             Ok(json) => {
                 let h = json.get("height").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -2294,7 +2535,8 @@ fn resolve_video_auto(
                     continue;
                 }
                 if h >= 720 {
-                    log::info!("[playback] auto : {}p via client {:?}", h, extra);
+                    set_last_winner(&LAST_WINNING_VIDEO_CLIENT, tag);
+                    log::info!("[playback] auto : {}p via client {tag}", h);
                     return Ok(ResolvedStream { video: urls.0, audio: urls.1, http_headers: Vec::new() });
                 }
                 if fallback.is_none() {
@@ -2374,7 +2616,7 @@ fn ytdlp_json_reason(
     extra: &[&str],
 ) -> Result<serde_json::Value, String> {
     let mut cmd = std::process::Command::new(ytdlp);
-    cmd.args(["-J", "-f", format_sel, "--no-warnings"]);
+    cmd.args(["-J", "--no-playlist", "--skip-download", "-f", format_sel, "--no-warnings"]);
     cmd.args(extra);
     cmd.arg(url);
     #[cfg(windows)]
@@ -2433,7 +2675,7 @@ fn check_stream_url_reachable(url: &str, headers: &[String]) -> Result<(), Strin
         return Ok(());
     }
     let mut req = ureq::get(url)
-        .timeout(Duration::from_secs(4))
+        .timeout(Duration::from_millis(2500))
         .set("Range", "bytes=0-0");
     for entry in headers {
         if let Some((name, val)) = split_header_entry(entry) {
@@ -2461,7 +2703,7 @@ fn extract_verified_audio_url(
 ) -> Result<ResolvedAudio, String> {
     let pot: Vec<&str> = pot_args.iter().map(String::as_str).collect();
     let skip_web = web_audio_in_403_cooldown();
-    let mut attempts: Vec<(&str, Vec<&str>, bool)> = Vec::new();
+    let mut attempts: Vec<(&'static str, Vec<&str>, bool)> = Vec::new();
     if !skip_web {
         if !pot.is_empty() {
             attempts.push(("web + PO token", pot.clone(), true));
@@ -2475,6 +2717,14 @@ fn extract_verified_audio_url(
     attempts.push(("ios", vec!["--extractor-args", "youtube:player_client=ios"], false));
     if skip_web && !pot.is_empty() {
         attempts.push(("web + PO token", pot, true));
+    }
+    if let Some(winner) = get_last_winner(&LAST_WINNING_AUDIO_CLIENT) {
+        if let Some(pos) = attempts.iter().position(|(name, _, _)| *name == winner) {
+            if pos > 0 {
+                let item = attempts.remove(pos);
+                attempts.insert(0, item);
+            }
+        }
     }
 
     let mut reasons: Vec<String> = Vec::new();
@@ -2495,6 +2745,7 @@ fn extract_verified_audio_url(
                     reasons.push(format!("{name} : {why}"));
                     continue;
                 }
+                set_last_winner(&LAST_WINNING_AUDIO_CLIENT, name);
                 log::info!(
                     "[playback] audio seul : flux vérifié via {name} ({} en-têtes HTTP)",
                     audio.http_headers.len()
@@ -2580,7 +2831,7 @@ fn ytdlp_json_owned(
     extra: &[String],
 ) -> Option<serde_json::Value> {
     let mut cmd = std::process::Command::new(ytdlp);
-    cmd.args(["-J", "-f", format_sel, "--no-warnings"]);
+    cmd.args(["-J", "--no-playlist", "--skip-download", "-f", format_sel, "--no-warnings"]);
     cmd.args(extra);
     cmd.arg(url);
     #[cfg(windows)]
@@ -2600,7 +2851,7 @@ fn ytdlp_urls_owned(
     extra: &[String],
 ) -> Option<(String, Option<String>)> {
     let mut cmd = std::process::Command::new(ytdlp);
-    cmd.args(["-f", format_sel, "-g", "--no-warnings"]);
+    cmd.args(["-f", format_sel, "-g", "--no-playlist", "--no-warnings"]);
     cmd.args(extra);
     cmd.arg(url);
     #[cfg(windows)]
@@ -3079,23 +3330,29 @@ pub fn player_pull_frame(
 }
 
 /// 0.4.0 (VaultTube, jalon 1) : lit directement une URL (YouTube, etc.)
-/// en extrayant les flux via Cobalt/yt-dlp.
+/// en extrayant les flux via Cobalt/yt-dlp (hors thread principal).
 #[tauri::command]
-pub fn player_load_url(
+pub async fn player_load_url(
     state: tauri::State<'_, crate::state::AppState>,
     url: String,
 ) -> Result<(), String> {
-    state.playback_engine.handle()?.load_url(&url)
+    let handle = state.playback_engine.handle()?.clone();
+    tauri::async_runtime::spawn_blocking(move || handle.load_url(&url))
+        .await
+        .map_err(|e| format!("Chargement interrompu : {e}"))?
 }
 
 /// 0.5.4 : mode musique — audio seul, meilleure qualité disponible
 /// (opus prioritaire), zéro décodage vidéo → zéro grésillement CPU.
 #[tauri::command]
-pub fn player_load_url_audio(
+pub async fn player_load_url_audio(
     state: tauri::State<'_, crate::state::AppState>,
     url: String,
 ) -> Result<(), String> {
-    state.playback_engine.handle()?.load_url_audio(&url)
+    let handle = state.playback_engine.handle()?.clone();
+    tauri::async_runtime::spawn_blocking(move || handle.load_url_audio(&url))
+        .await
+        .map_err(|e| format!("Chargement interrompu : {e}"))?
 }
 
 /// 0.5.0 : mémorise la qualité préférée (appliquée à chaque load_url).

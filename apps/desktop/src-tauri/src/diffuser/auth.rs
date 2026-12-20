@@ -70,7 +70,7 @@ pub fn hex(bytes: &[u8]) -> String {
     out
 }
 
-fn random_hex(len_bytes: usize) -> String {
+pub fn random_hex(len_bytes: usize) -> String {
     let mut buf = vec![0u8; len_bytes];
     // `getrandom` ne devrait jamais échouer ; en repli on s'appuie sur `rand`.
     if getrandom::getrandom(&mut buf).is_err() {

@@ -12,12 +12,135 @@
   var listeners = {}; // nom d'événement -> { eventId: callbackId }
   var nextEventId = 1;
 
-  /* --- Préférences d'interface du PC (thème, sons, barre latérale…) ---------- */
+  /* --- Préférences d'interface du PC + Modes d'affichage Diffuser ---------- */
+  var MODE_KEY = "avm-diffuser-display-mode";
+  var VALID_MODES = { clone: true, moderate: true, eco: true };
+  var pcPrefs = window.__DIFFUSER_PREFS__ || {};
+  var DEFAULT_THEME_VARS = {
+    "--color-bg": "rgba(20, 22, 26, 0.75)",
+    "--color-surface": "rgba(29, 32, 38, 0.65)",
+    "--color-surface-hover": "rgba(36, 40, 48, 0.75)",
+    "--color-border": "rgba(42, 46, 55, 0.5)",
+    "--color-accent": "#7c5cff",
+    "--color-accent-hover": "#6a4de0",
+    "--color-text": "#eef0f3",
+    "--color-text-muted": "#9aa0ab",
+    "--color-sidebar": "rgba(16, 18, 22, 0.60)",
+    "--color-card": "rgba(29, 32, 38, 0.55)",
+    "--color-danger": "#f28b82",
+    "--color-success": "#6ee7a8",
+    "--color-warning": "#f5c04e",
+    "--sidebar-width": "260px",
+    "--radius-sm": "6px",
+    "--radius-md": "10px",
+    "--radius-lg": "16px"
+  };
+
+  function getActiveDisplayMode() {
+    try {
+      var m = window.localStorage.getItem(MODE_KEY);
+      if (m && VALID_MODES[m]) return m;
+    } catch (e) {}
+    return "clone";
+  }
+
+  function parseCssRgb(val, fallback) {
+    if (!val || typeof val !== "string") return fallback;
+    var v = val.trim();
+    if (v.charAt(0) === "#") {
+      var h = v.slice(1);
+      if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+      var n = parseInt(h.slice(0, 6), 16);
+      if (!isNaN(n)) return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+      return fallback;
+    }
+    var m = v.match(/^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i);
+    if (m) return [Math.round(+m[1]), Math.round(+m[2]), Math.round(+m[3])];
+    return fallback;
+  }
+
+  function setRgbaAlpha(val, alpha, fallbackRgb) {
+    var rgb = parseCssRgb(val, fallbackRgb);
+    return "rgba(" + rgb[0] + ", " + rgb[1] + ", " + rgb[2] + ", " + alpha + ")";
+  }
+
+  function applyThemeOpacity100() {
+    try {
+      var raw = window.localStorage.getItem("aethervault:settings:theme");
+      var parsed = raw ? JSON.parse(raw) : null;
+      var vars = {};
+      var key;
+      for (key in DEFAULT_THEME_VARS) {
+        if (Object.prototype.hasOwnProperty.call(DEFAULT_THEME_VARS, key)) {
+          vars[key] = DEFAULT_THEME_VARS[key];
+        }
+      }
+      if (parsed && typeof parsed === "object" && parsed.vars && typeof parsed.vars === "object") {
+        for (key in parsed.vars) {
+          if (Object.prototype.hasOwnProperty.call(parsed.vars, key)) {
+            vars[key] = parsed.vars[key];
+          }
+        }
+      }
+      var panelRgb = parseCssRgb(vars["--color-surface"], [29, 32, 38]);
+      vars["--color-surface"] = setRgbaAlpha(vars["--color-surface"], 1, panelRgb);
+      vars["--color-surface-hover"] = setRgbaAlpha(vars["--color-surface-hover"] || vars["--color-surface"], 1, panelRgb);
+      vars["--color-card"] = setRgbaAlpha(vars["--color-surface"], 0.9, panelRgb);
+      var nextTheme = { preset: "transparent", vars: vars };
+      window.localStorage.setItem("aethervault:settings:theme", JSON.stringify(nextTheme));
+      var root = document.documentElement;
+      if (root && root.style) {
+        for (key in vars) {
+          if (Object.prototype.hasOwnProperty.call(vars, key)) {
+            root.style.setProperty(key, vars[key]);
+          }
+        }
+      }
+    } catch (e) {}
+  }
+
+  function restoreAppearanceFromPc() {
+    var keys = [
+      "avm-builtin-backdrop-image",
+      "avm-builtin-backdrop-video",
+      "avm-animated-backdrop-selected",
+      "aethervault:settings:theme"
+    ];
+    try {
+      keys.forEach(function (k) {
+        if (typeof pcPrefs[k] === "string") {
+          window.localStorage.setItem(k, pcPrefs[k]);
+        } else {
+          window.localStorage.removeItem(k);
+        }
+      });
+    } catch (e) {}
+  }
+
+  function applyDisplayMode(mode) {
+    var m = VALID_MODES[mode] ? mode : "clone";
+    try {
+      window.localStorage.setItem(MODE_KEY, m);
+    } catch (e) {}
+    restoreAppearanceFromPc();
+    try {
+      if (m === "moderate") {
+        window.localStorage.removeItem("avm-animated-backdrop-selected");
+        window.localStorage.setItem("avm-builtin-backdrop-video", "ciel-carres");
+      } else if (m === "eco") {
+        window.localStorage.setItem("avm-builtin-backdrop-image", "voie-lactee");
+        applyThemeOpacity100();
+      }
+    } catch (e) {}
+  }
+
   try {
-    var prefs = window.__DIFFUSER_PREFS__ || {};
-    Object.keys(prefs).forEach(function (key) {
-      if (typeof prefs[key] === "string") window.localStorage.setItem(key, prefs[key]);
+    Object.keys(pcPrefs).forEach(function (key) {
+      if (key !== MODE_KEY && typeof pcPrefs[key] === "string") {
+        window.localStorage.setItem(key, pcPrefs[key]);
+      }
     });
+    applyDisplayMode(getActiveDisplayMode());
   } catch (e) { /* stockage indisponible : l'interface garde ses valeurs par défaut */ }
 
   document.documentElement.setAttribute("data-diffuser", "1");
@@ -191,11 +314,29 @@
 
   /* --- Modules du pont (lecteur web, navigation télécommande…) ---------------- */
   var handlers = [];
+  handlers.push(function (cmd) {
+    var mode = getActiveDisplayMode();
+    if (mode === "moderate") {
+      if (cmd === "get_backdrop_video_enabled") return Promise.resolve(true);
+      if (cmd === "get_home_backdrop_video") return Promise.resolve(null);
+    } else if (mode === "eco") {
+      if (cmd === "get_backdrop_video_enabled") return Promise.resolve(false);
+      if (cmd === "get_home_backdrop") return Promise.resolve(null);
+    }
+    return undefined;
+  });
+
   window.__DIFFUSER__ = {
     emit: dispatchEvent,
     notice: showNotice,
     stale: showStaleNotice,
     mediaUrl: function (path) { return "/_diffuser/media?p=" + encodeURIComponent(path); },
+    getDisplayMode: getActiveDisplayMode,
+    setDisplayMode: function (mode) {
+      applyDisplayMode(mode);
+      window.dispatchEvent(new Event("avm-home-backdrop-changed"));
+      window.dispatchEvent(new Event("avm-theme-changed"));
+    },
     // Un module enregistre une fonction (cmd, args) → Promise | undefined : si elle
     // renvoie une Promise, la commande est traitée localement (sans passer par le PC).
     register: function (handler) { handlers.push(handler); }

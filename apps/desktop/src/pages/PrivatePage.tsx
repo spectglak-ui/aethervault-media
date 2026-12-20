@@ -181,7 +181,13 @@ export function PrivatePage() {
   const viewer = useImageViewer();
   const { playQueue } = usePlayer();
 
-  const [phase, setPhase] = useState<Phase>({ kind: "loading" });
+  const isDiffuser =
+    typeof document !== "undefined" &&
+    document.documentElement.getAttribute("data-diffuser") === "1";
+
+  const [phase, setPhase] = useState<Phase>(() =>
+    isDiffuser ? { kind: "denied" } : { kind: "loading" }
+  );
   const [error, setError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [category, setCategory] = useState<Category | null>(null);
@@ -345,6 +351,10 @@ export function PrivatePage() {
   }, [refreshTags, t]);
 
   const refreshStatus = async () => {
+    if (isDiffuser) {
+      setPhase({ kind: "denied" });
+      return;
+    }
     if (!activeProfile) return;
     if (!activeProfile.can_access_private) {
       setPhase({ kind: "denied" });

@@ -28,19 +28,40 @@ const SCREEN_MARGIN: f64 = 24.0;
 
 #[tauri::command]
 pub async fn open_player_window(app: AppHandle) -> Result<(), String> {
-    let window = app.get_webview_window("player").ok_or_else(|| {
-        log::error!("[PiP] Fenêtre \"player\" introuvable — est-elle bien déclarée dans tauri.conf.json ?");
-        "Fenêtre \"player\" introuvable (déclaration manquante dans tauri.conf.json ?)".to_string()
-    })?;
-    log::info!("[PiP] Ouverture de la fenêtre \"player\" pré-créée (show + focus).");
-    if let Ok((x, y, width, height)) = resolve_geometry(&app) {
-        let _ = window.set_size(tauri::Size::Logical(tauri::LogicalSize { width, height }));
-        let _ = window.set_position(tauri::Position::Logical(tauri::LogicalPosition { x, y }));
-    }
-    window.show().map_err(|e| {
-        log::error!("[PiP] Échec de l'affichage de la fenêtre \"player\" : {e}");
-        e.to_string()
-    })?;
+    let (x, y, width, height) = resolve_geometry(&app)
+        .unwrap_or((100.0, 100.0, DEFAULT_WIDTH, DEFAULT_HEIGHT));
+    let window = if let Some(existing) = app.get_webview_window("player") {
+        log::info!("[PiP] Réouverture de la fenêtre \"player\" existante.");
+        let _ = existing.set_size(tauri::Size::Logical(tauri::LogicalSize { width, height }));
+        let _ = existing.set_position(tauri::Position::Logical(tauri::LogicalPosition { x, y }));
+        existing.show().map_err(|e| {
+            log::error!("[PiP] Échec de l'affichage de la fenêtre \"player\" : {e}");
+            e.to_string()
+        })?;
+        existing
+    } else {
+        // Création paresseuse à la demande : économise un processus WebView2 permanent
+        // au démarrage lorsque le mode PiP détaché n'est pas utilisé.
+        log::info!("[PiP] Création à la demande de la fenêtre \"player\".");
+        tauri::WebviewWindowBuilder::new(
+            &app,
+            "player",
+            tauri::WebviewUrl::App("index.html".into()),
+        )
+        .title("AetherVault Media — Lecteur")
+        .inner_size(width, height)
+        .min_inner_size(MIN_WIDTH, MIN_HEIGHT)
+        .position(x, y)
+        .decorations(false)
+        .always_on_top(true)
+        .resizable(true)
+        .additional_browser_args("--ignore-gpu-blocklist")
+        .build()
+        .map_err(|e| {
+            log::error!("[PiP] Échec de la création de la fenêtre \"player\" : {e}");
+            e.to_string()
+        })?
+    };
     window.set_focus().map_err(|e| {
         log::error!("[PiP] Échec de la mise au premier plan de la fenêtre \"player\" : {e}");
         e.to_string()
@@ -52,11 +73,11 @@ pub async fn open_player_window(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn close_player_window(app: AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("player") {
-        log::info!("[PiP] Masquage de la fenêtre \"player\" (redock).");
+        log::info!("[PiP] Fermeture de la fenêtre \"player\" (libération RAM WebView2).");
         let _ = app.emit_to("player", "pip-deactivate", ());
         persist_geometry(&app, &window);
-        window.hide().map_err(|e| {
-            log::error!("[PiP] Échec du masquage de la fenêtre \"player\" : {e}");
+        window.close().map_err(|e| {
+            log::error!("[PiP] Échec de la fermeture de la fenêtre \"player\" : {e}");
             e.to_string()
         })?;
         let _ = app.emit_to("main", "player-window-closed", ());

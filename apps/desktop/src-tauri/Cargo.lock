@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "aethervault-media"
-version = "0.8.7"
+version = "0.8.8"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -72,6 +72,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "socket2",
  "symphonia",
  "tauri",
  "tauri-build",

@@ -34,7 +34,7 @@ import { useI18n } from "../i18n";
 export function HomePage() {
   const { t, translateCategory } = useI18n();
   const navigate = useNavigate();
-  const { play } = usePlayer();
+  const { play, currentMedia } = usePlayer();
   // FONCTIONNALITÉ : masque le fond statique de CETTE page quand le fond
   // animé global est actif (voir le hook pour le pourquoi — empilement
   // z-index entre arbres séparés jugé pas assez fiable).
@@ -50,6 +50,9 @@ export function HomePage() {
   const [trailerPlaying, setTrailerPlaying] = useState(false);
   useEffect(() => subscribeHeroTrailerEnabled(setTrailerOn), []);
   useEffect(() => setTrailerPlaying(false), [hero?.id, trailerOn]);
+  useEffect(() => {
+    if (currentMedia) setTrailerPlaying(false);
+  }, [currentMedia]);
   const [starting, setStarting] = useState(false);
   const [homeBackdrop, setHomeBackdrop] = useState<string | null>(null);
   const [hidePrivate, setHidePrivate] = useState<boolean>(() => {
@@ -160,7 +163,7 @@ export function HomePage() {
         {hero && assetUrl(hero.banner) ? (
           <section className="avm-home-hero">
             <img src={assetUrl(hero.banner)} alt="" />
-            {trailerKeys && trailerKeys.length > 0 && (
+            {!currentMedia && trailerKeys && trailerKeys.length > 0 && (
               <HeroTrailer
                 key={`${hero.id}-${trailerKeys.join(",")}`}
                 keys={trailerKeys}

@@ -1,4 +1,4 @@
-/* ── Intro (Étape 6c) ─────────────────────────────────────────────── */
+/* ── Intro (Étape 6c / Splash 3D holographique) ────────────────────── */
 .avm-intro {
   position: fixed;
   inset: 0;
@@ -10,6 +10,50 @@
   gap: 1.25rem;
   background: #0a0c10;
   cursor: pointer;
+}
+
+.avm-intro.avm-intro--3d {
+  background-color: #060a1c;
+  background-image: radial-gradient(circle at 50% 44%, #1b2a66 0%, #0b1233 32%, #060a1c 68%);
+  overflow: hidden;
+  user-select: none;
+  cursor: default;
+}
+
+.avm-intro__fallback-hit {
+  position: relative;
+  width: 240px;
+  height: 240px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.avm-intro__hint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(11% - 34px);
+  margin: 0;
+  text-align: center;
+  color: rgba(238, 244, 255, 0.78);
+  font-size: 0.78rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.avm-intro__canvas {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
 }
 
 .avm-intro__halo {
@@ -42,6 +86,24 @@
   font-weight: 600;
   letter-spacing: 0.22em;
   text-transform: uppercase;
+}
+
+.avm-intro.avm-intro--3d .avm-intro__name.avm-brand-app {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 11%;
+  margin: 0;
+  text-align: center;
+  color: #eef4ff;
+  opacity: 0;
+  font-family: "Major Mono Display", ui-monospace, monospace !important;
+  font-weight: 400;
+  font-size: clamp(18px, 3vw, 30px);
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+  text-transform: none;
+  pointer-events: none;
 }
 
 /* ── Gate (login / onboarding) ────────────────────────────────────── */

@@ -28,6 +28,7 @@ import { applyNearMax } from "../window/nearMax";
 import { translate } from "../i18n";
 import { errorMessage, musicApi } from "../features/music/api";
 import { watchUrl } from "../features/vaulttube/api";
+import { hybridNativeVideo } from "./hybridNativeVideo";
 
 export interface PlayerProgressValue {
   position: number;
@@ -119,7 +120,14 @@ function emitLoadError(message: string): void {
 async function loadMedia(
   media: PlayableMedia,
   generation?: number,
-  queueSnapshot?: { items: PlayableMedia[]; index: number; background?: boolean }
+  queueSnapshot?: { items: PlayableMedia[]; index: number; background?: boolean },
+  initialStartSeconds = 0,
+  nativeOptions?: {
+    volume?: number;
+    muted?: boolean;
+    rate?: number;
+    displayMode?: "contain" | "cover" | "stretch" | "original";
+  }
 ): Promise<void> {
   if (media.id < 0 && !window.location.hash.includes("/tv/watch")) {
     console.warn("[AFY-DBG] loadMedia TV bloqué hors /tv/watch, hash =", window.location.hash);
@@ -150,9 +158,47 @@ async function loadMedia(
     if (!targetPath) {
       throw new Error(translate("aetherfy.music.resolveTrackFailed"));
     }
+
+    const isDiffuserClient =
+      typeof document !== "undefined" &&
+      document.documentElement.getAttribute("data-diffuser") === "1";
+    const canTryHybridGpu =
+      !media.mode &&
+      !isOnlineMedia(media) &&
+      media.id >= 0 &&
+      !isDiffuserClient &&
+      getWindowLabel() !== "player";
+
+    if (canTryHybridGpu) {
+      let postShader = "off";
+      try {
+        postShader = await playerApi.getPostShader();
+      } catch {
+        postShader = "off";
+      }
+      if (generation !== undefined && generation !== loadGeneration) return;
+      const chosen = await hybridNativeVideo.loadLocal(targetPath, initialStartSeconds, {
+        ...nativeOptions,
+        postShader,
+      });
+      if (generation !== undefined && generation !== loadGeneration) {
+        if (chosen === "native") hybridNativeVideo.unload();
+        return;
+      }
+      if (chosen === "native") {
+        return;
+      }
+    } else {
+      hybridNativeVideo.unload();
+    }
+
     await (media.mode
       ? playerApi.loadMode(targetPath, media.mode).then(() => {})
       : playerApi.load(targetPath));
+    if (generation !== undefined && generation !== loadGeneration) return;
+    if (initialStartSeconds > MIN_RESUMABLE_SECONDS) {
+      void playerApi.seek(initialStartSeconds);
+    }
   } catch (err) {
     if (generation !== undefined && generation !== loadGeneration) return;
     const msg = errorMessage(err, translate("aetherfy.music.resolveTrackFailed"));
@@ -184,7 +230,17 @@ export function isAetherFyInlineVideo(media: PlayableMedia | null | undefined): 
   );
 }
 
-function loadAndBroadcast(items: PlayableMedia[], index: number, background = false): void {
+function loadAndBroadcast(
+  items: PlayableMedia[],
+  index: number,
+  background = false,
+  nativeOptions?: {
+    volume?: number;
+    muted?: boolean;
+    rate?: number;
+    displayMode?: "contain" | "cover" | "stretch" | "original";
+  }
+): void {
   const media = items[index];
   // 0.9.3 — anti-fuite TV (double sécurité ; le verrou réel est dans loadMedia)
   if (media.id < 0 && !window.location.hash.includes("/tv/watch")) {
@@ -202,7 +258,7 @@ function loadAndBroadcast(items: PlayableMedia[], index: number, background = fa
   // recherche de progression, chargement direct. Idem pour tout média en
   // ligne (AetherFy) : voir isOnlineMedia.
   if (media.id < 0 || isOnlineMedia(media)) {
-    void loadMedia(media, generation, { items, index, background });
+    void loadMedia(media, generation, { items, index, background }, 0, nativeOptions);
     return;
   }
 
@@ -213,16 +269,15 @@ function loadAndBroadcast(items: PlayableMedia[], index: number, background = fa
   getProgress(media.id)
     .then((progress) => {
       if (generation !== loadGeneration) return;
-      void loadMedia(media, generation).then(() => {
-        if (generation !== loadGeneration) return;
-        if (progress && progress.position_seconds > MIN_RESUMABLE_SECONDS) {
-          void playerApi.seek(progress.position_seconds);
-        }
-      });
+      const resumeAt =
+        progress && progress.position_seconds > MIN_RESUMABLE_SECONDS
+          ? progress.position_seconds
+          : 0;
+      void loadMedia(media, generation, undefined, resumeAt, nativeOptions);
     })
     .catch(() => {
       if (generation !== loadGeneration) return;
-      void loadMedia(media, generation);
+      void loadMedia(media, generation, undefined, 0, nativeOptions);
     });
 }
 
@@ -331,10 +386,46 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const scrubberRef = useRef<SeekScrubber | null>(null);
   if (scrubberRef.current === null) {
     scrubberRef.current = new SeekScrubber((seconds) => {
-      void playerApi.seek(seconds);
+      if (hybridNativeVideo.isActive()) {
+        hybridNativeVideo.seek(seconds);
+      } else {
+        void playerApi.seek(seconds);
+      }
     });
   }
   const volumeDebounceRef = useRef<number | null>(null);
+  const playbackSettingsRef = useRef({ volume, muted, rate, displayMode });
+  playbackSettingsRef.current = { volume, muted, rate, displayMode };
+
+  useEffect(() => {
+    hybridNativeVideo.setFallbackHandler((fallbackPath, startSeconds, subtitleStreamId) => {
+      const gen = ++loadGeneration;
+      void playerApi
+        .load(fallbackPath)
+        .then(async () => {
+          if (gen !== loadGeneration) return;
+          if (startSeconds > 0.5) {
+            await playerApi.seek(startSeconds);
+          }
+          if (subtitleStreamId !== undefined && subtitleStreamId !== null) {
+            try {
+              const tracks = await playerApi.listTracks();
+              const candidate =
+                tracks.subtitles[subtitleStreamId] ?? tracks.subtitles[0];
+              if (candidate) {
+                await playerApi.setSubtitleTrack(candidate.id);
+              }
+            } catch {
+              // ignore
+            }
+          }
+        })
+        .catch((err) => {
+          if (gen !== loadGeneration) return;
+          emitLoadError(errorMessage(err, "Erreur libmpv"));
+        });
+    });
+  }, []);
 
   useEffect(() => {
     playerSettingsApi
@@ -344,6 +435,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         setVolume(saved.volume);
         setMuted(saved.muted);
         setRateState(saved.rate);
+        hybridNativeVideo.setVolume(saved.volume);
+        hybridNativeVideo.setMuted(saved.muted);
+        hybridNativeVideo.setRate(saved.rate);
         void playerApi.setVolume(saved.volume);
         void playerApi.setMuted(saved.muted);
         void playerApi.setRate(saved.rate);
@@ -389,7 +483,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (consecutiveErrorCountRef.current > 0) return;
       setPosition(0);
       endedHandledRef.current = null;
-      void loadMedia(media, loadGeneration);
+      void loadMedia(media, loadGeneration, undefined, 0, playbackSettingsRef.current);
     } else if (autoNextRef.current) {
       if (consecutiveErrorCountRef.current >= 2) {
         return;
@@ -408,7 +502,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         // rouvrir la vue immersive (sinon un lecteur musique réduit en
         // mini-barre se réaffiche à chaque morceau). Si la vue est déjà
         // ouverte elle le reste : le drapeau n'empêche que l'ouverture.
-        if (nextIndex !== null) loadAndBroadcast(items, nextIndex, true);
+        if (nextIndex !== null) {
+          loadAndBroadcast(items, nextIndex, true, playbackSettingsRef.current);
+        }
       }
     }
   };
@@ -659,7 +755,7 @@ useEffect(() => {
 
   // Préchargement du média SUIVANT pendant la lecture du média courant : quand il se termine (ou
   // sur « suivant »), son flux est déjà résolu et il démarre sans attendre l'extraction. On laisse
-  // d'abord le média courant démarrer (4 s) pour ne pas se disputer le réseau avec son tampon.
+  // une courte fenêtre au média courant pour démarrer sans saturer la bande passante.
   const prefetchedRef = useRef<string | null>(null);
   useEffect(() => {
     if (isPipWindow || !currentMedia) return;
@@ -668,15 +764,17 @@ useEffect(() => {
     if (target) {
       const key = `${target.audio ? "audio" : "video"}|${target.path}`;
       if (prefetchedRef.current === key) return;
+      const delayMs = target.audio ? 1200 : 2200;
       const timer = window.setTimeout(() => {
         prefetchedRef.current = key;
         void playerApi.prefetch(target.path, target.audio).catch(() => {});
-      }, 4000);
+      }, delayMs);
       return () => window.clearTimeout(timer);
     }
-    // Piste suivante issue du catalogue MusicBrainz sans URL résolue : pré-résolution puis préchargement.
+    // Pistes suivantes issues du catalogue MusicBrainz sans URL résolue : pré-résolution puis préchargement.
     if (!shuffleEnabled && queue.currentIndex !== null && settings.music) {
       const next = queue.items[queue.currentIndex + 1];
+      const afterNext = queue.items[queue.currentIndex + 2];
       if (next && !next.path && next.resolveTrack) {
         const key = `resolve|${next.resolveTrack.id}|${next.resolveTrack.title}`;
         if (prefetchedRef.current === key) return;
@@ -693,8 +791,24 @@ useEffect(() => {
               }
               return playerApi.prefetch(url, true);
             })
-            .catch(() => {});
-        }, 3000);
+            .catch(() => {})
+            .finally(() => {
+              if (afterNext && !afterNext.path && afterNext.resolveTrack) {
+                void musicApi
+                  .resolveTrack(afterNext.resolveTrack)
+                  .then((res2) => {
+                    const url2 = watchUrl("youtube", res2.video_id);
+                    afterNext.path = url2;
+                    afterNext.youtubeId = res2.video_id;
+                    if (!afterNext.thumbnail) {
+                      afterNext.thumbnail = `https://i.ytimg.com/vi/${res2.video_id}/hqdefault.jpg`;
+                    }
+                    return playerApi.prefetch(url2, true);
+                  })
+                  .catch(() => {});
+              }
+            });
+        }, 1200);
         return () => window.clearTimeout(timer);
       }
     }
@@ -722,19 +836,19 @@ useEffect(() => {
       shuffleEnabled,
       play: (media) => {
         consecutiveErrorCountRef.current = 0;
-        loadAndBroadcast([media], 0);
+        loadAndBroadcast([media], 0, false, playbackSettingsRef.current);
       },
       playQueue: (items, startIndex) => {
         if (items.length === 0) return;
         consecutiveErrorCountRef.current = 0;
         const clampedIndex = Math.min(Math.max(startIndex, 0), items.length - 1);
-        loadAndBroadcast(items, clampedIndex);
+        loadAndBroadcast(items, clampedIndex, false, playbackSettingsRef.current);
       },
       playQueueBackground: (items, startIndex) => {
         if (items.length === 0) return;
         consecutiveErrorCountRef.current = 0;
         const clampedIndex = Math.min(Math.max(startIndex, 0), items.length - 1);
-        loadAndBroadcast(items, clampedIndex, true);
+        loadAndBroadcast(items, clampedIndex, true, playbackSettingsRef.current);
       },
       playNext: () => {
         consecutiveErrorCountRef.current = 0;
@@ -745,11 +859,11 @@ useEffect(() => {
           while (n === currentIndex) {
             n = Math.floor(Math.random() * items.length);
           }
-          loadAndBroadcast(items, n, true);
+          loadAndBroadcast(items, n, true, playbackSettingsRef.current);
           return;
         }
         if (currentIndex >= items.length - 1) return;
-        loadAndBroadcast(items, currentIndex + 1, true);
+        loadAndBroadcast(items, currentIndex + 1, true, playbackSettingsRef.current);
       },
       playPrevious: () => {
         consecutiveErrorCountRef.current = 0;
@@ -763,13 +877,17 @@ useEffect(() => {
           scrubberRef.current?.seek(0, 0);
           return;
         }
-        loadAndBroadcast(items, currentIndex - 1, true);
+        loadAndBroadcast(items, currentIndex - 1, true, playbackSettingsRef.current);
       },
       togglePlay: () => {
         const next = !isPlaying;
         userPausedRef.current = !next;
         setIsPlaying(next);
-        void playerApi.setPaused(!next);
+        if (hybridNativeVideo.isActive()) {
+          hybridNativeVideo.setPaused(!next);
+        } else {
+          void playerApi.setPaused(!next);
+        }
       },
       seek: (seconds) => {
         setPosition(seconds);
@@ -780,6 +898,7 @@ useEffect(() => {
       },
       setVolumeLevel: (level) => {
         setVolume(level);
+        hybridNativeVideo.setVolume(level);
         if (volumeDebounceRef.current !== null) {
           window.clearTimeout(volumeDebounceRef.current);
         }
@@ -793,6 +912,7 @@ useEffect(() => {
       toggleMuted: () => {
         const muteNext = !muted;
         setMuted(muteNext);
+        hybridNativeVideo.setMuted(muteNext);
         void playerApi.setMuted(muteNext);
         const next = { volume, muted: muteNext, rate };
         void emit("player-settings-changed", next);
@@ -800,6 +920,7 @@ useEffect(() => {
       },
       setRate: (value) => {
         setRateState(value);
+        hybridNativeVideo.setRate(value);
         void playerApi.setRate(value);
         const next = { volume, muted, rate: value };
         void emit("player-settings-changed", next);
@@ -852,6 +973,14 @@ useEffect(() => {
               setLastError(translate("socialTv.playerExtra.pipCloseFailed"));
             });
           return;
+        }
+        if (hybridNativeVideo.isActive() && currentMediaRef.current) {
+          const resumePos = positionRef.current;
+          const fallbackPath = currentMediaRef.current.path;
+          hybridNativeVideo.unload();
+          void playerApi.load(fallbackPath).then(() => {
+            if (resumePos > 0.5) void playerApi.seek(resumePos);
+          });
         }
         windowApi
           .openPlayerWindow()
@@ -907,6 +1036,7 @@ useEffect(() => {
         }
         endedHandledRef.current = null;
         scrubberRef.current?.reset();
+        hybridNativeVideo.unload();
         void playerApi.stop();
         friendsApi.clearActivity().catch(() => {});
         windowApi
@@ -916,7 +1046,10 @@ useEffect(() => {
         setImmersiveOpen(false);
         void emit("player-queue-changed", EMPTY_QUEUE satisfies PlaybackQueueState);
       },
-      captureScreenshot: () => playerApi.captureScreenshot().catch(() => null),
+      captureScreenshot: () =>
+        hybridNativeVideo.isActive()
+          ? hybridNativeVideo.captureScreenshot().catch(() => null)
+          : playerApi.captureScreenshot().catch(() => null),
       queue,
       immersiveMode,
       // 0.7.9 — masque de route AetherFy.

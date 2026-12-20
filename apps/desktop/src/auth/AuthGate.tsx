@@ -15,7 +15,7 @@ import type { CSSProperties, FormEvent, ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { ArrowLeft, Check, Copy, Globe, Lock, UserPlus } from "lucide-react";
-import logoUrl from "../assets/logo.png";
+import { AetherSplash3D } from "./AetherSplash3D";
 import { applyNearMax } from "../window/nearMax";
 import { metadataApi } from "../features/settings/api";
 import { StarfieldBackdrop } from "../components/StarfieldBackdrop";
@@ -132,43 +132,16 @@ function initials(name: string): string {
   return (first + last).toUpperCase();
 }
 
-/** Intro : fond sombre, halo discret, logo centré, nom en dessous.
-~2,6 s, skippable d'un clic ou d'une touche. Les animations sont des
-composants framer-motion : `MotionConfig reducedMotion="user"` (App)
-les désactive automatiquement si l'OS le demande. */
-function Intro({ onDone }: { onDone: () => void }) {
-  useEffect(() => {
-    const timer = window.setTimeout(onDone, 2600);
-    window.addEventListener("keydown", onDone);
-    window.addEventListener("pointerdown", onDone);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("keydown", onDone);
-      window.removeEventListener("pointerdown", onDone);
-    };
-  }, [onDone]);
+/** Intro 3D holographique interactive au démarrage : sur desktop, l'utilisateur
+clique sur le logo 3D pour déclencher la transition zoomée vers les comptes ;
+sur client Diffuser (télé sans souris), enchaînement automatique après ~2,6 s. */
+function Intro({ onDone, autoExitMs }: { onDone: () => void; autoExitMs?: number }) {
   return (
     <motion.div
-      className="avm-intro"
-      exit={{ opacity: 0, transition: { duration: 0.5, ease: "easeInOut" } }}
+      exit={{ opacity: 0, transition: { duration: 0.12, ease: "easeInOut" } }}
+      style={{ position: "fixed", inset: 0, zIndex: 90 }}
     >
-      <div className="avm-intro__halo" />
-      <motion.img
-        src={logoUrl}
-        alt="AetherVault Media"
-        className="avm-intro__logo"
-        initial={{ opacity: 0, scale: 0.92 }}
-        animate={{ opacity: 1, scale: 1 }}
-        transition={{ duration: 0.7, ease: "easeOut" }}
-      />
-      <motion.p
-  className="avm-intro__name avm-brand-app"
-  initial={{ opacity: 0, y: 8 }}
-  animate={{ opacity: 1, y: 0 }}
-  transition={{ delay: 0.35, duration: 0.6, ease: "easeOut" }}
->
-  AetherVault <span style={{ color: "var(--color-accent-2, #2ec4b6)" }}>Media</span>
-</motion.p>
+      <AetherSplash3D onDone={onDone} autoExitMs={autoExitMs} />
     </motion.div>
   );
 }
@@ -976,7 +949,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   return (
     <AnimatePresence mode="wait">
       {stage === "intro" ? (
-        <Intro key="intro" onDone={finishIntro} />
+        <Intro key="intro" onDone={finishIntro} autoExitMs={isDiffuserClient ? 2600 : undefined} />
       ) : (
         <motion.div
           key="gate"

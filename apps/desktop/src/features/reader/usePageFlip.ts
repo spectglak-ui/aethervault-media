@@ -122,8 +122,25 @@ interface DisplayPlan {
   origToDisp: number[];
 }
 
+async function probeRatiosBounded(urls: string[], concurrency = 10): Promise<number[]> {
+  const results = new Array<number>(urls.length).fill(1);
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < urls.length) {
+      const idx = cursor++;
+      const url = urls[idx];
+      if (!url) continue;
+      results[idx] = await probeRatio(url);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, urls.length) }, () => worker())
+  );
+  return results;
+}
+
 async function buildDisplayPlan(urls: string[], isRtl: boolean): Promise<DisplayPlan> {
-  const ratios = await Promise.all(urls.map(probeRatio));
+  const ratios = await probeRatiosBounded(urls, 10);
   const order = urls.map((_, i) => i);
   if (isRtl) order.reverse();
 
@@ -163,19 +180,24 @@ export function usePageFlip({
 }: UsePageFlipOptions) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const flipRef = useRef<PageFlip | null>(null);
+  const planRef = useRef<DisplayPlan | null>(null);
   const onFlipRef = useRef(onFlip);
   onFlipRef.current = onFlip;
+  const startPageRef = useRef(startPage);
+  startPageRef.current = startPage;
 
-  const imagesKey = images.length > 0 ? `${images.length}|${images[0]}|${isRtl}` : "";
+  const allPopulated = images.length > 0 && images.every(Boolean);
+  const imagesKey = allPopulated ? `${images.length}|${images[0]}|${images[images.length - 1]}|${isRtl}` : "";
 
   useEffect(() => {
-    if (!active || images.length === 0) return;
+    if (!active || !allPopulated) return;
     let destroyed = false;
     let instance: PageFlip | null = null;
 
     void (async () => {
       const plan = await buildDisplayPlan(images, isRtl);
       if (destroyed) return;
+      planRef.current = plan;
       requestAnimationFrame(() => {
         if (destroyed || !containerRef.current) return;
         // Le conteneur est remonté neuf par React (key côté page) :
@@ -203,14 +225,19 @@ export function usePageFlip({
           const v = typeof e.data === "number" ? e.data : 0;
           onFlipRef.current?.(plan.dispToOrig[v] ?? v);
         });
-        const clamped = Math.min(Math.max(startPage, 0), images.length - 1);
+        const clamped = Math.min(Math.max(startPageRef.current, 0), images.length - 1);
         const target = plan.origToDisp[clamped];
-        pf.flip(target >= 0 ? target : 0);
+        if (target > 0) {
+          const turnTo = (pf as unknown as { turnToPage?: (p: number) => void }).turnToPage;
+          if (typeof turnTo === "function") turnTo.call(pf, target);
+          else pf.flip(target);
+        }
       });
     })();
 
     return () => {
       destroyed = true;
+      planRef.current = null;
       const pf = instance ?? flipRef.current;
       if (pf) {
         try {
@@ -222,7 +249,7 @@ export function usePageFlip({
       flipRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, imagesKey]);
+  }, [active, allPopulated, imagesKey]);
 
   const flipNext = useCallback(() => {
     const pf = flipRef.current;
@@ -238,5 +265,18 @@ export function usePageFlip({
     else pf.flipPrev();
   }, [isRtl]);
 
-  return { containerRef, flipNext, flipPrev };
+  const flipTo = useCallback((origIndex: number) => {
+    const pf = flipRef.current;
+    const plan = planRef.current;
+    if (!pf || !plan) return;
+    const clamped = Math.min(Math.max(origIndex, 0), plan.origToDisp.length - 1);
+    const target = plan.origToDisp[clamped];
+    if (target >= 0) {
+      const turnTo = (pf as unknown as { turnToPage?: (p: number) => void }).turnToPage;
+      if (typeof turnTo === "function") turnTo.call(pf, target);
+      else pf.flip(target);
+    }
+  }, []);
+
+  return { containerRef, flipNext, flipPrev, flipTo };
 }

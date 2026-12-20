@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::net::SocketAddr;
 use std::path::{Path as FsPath, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -52,8 +52,11 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/_diffuser/remote/target", post(remote_target_route))
         .route("/_diffuser/file", get(file))
         .route("/_diffuser/media", get(media_file))
+        .route("/_diffuser/subtitle", get(subtitle_route))
         .route("/_diffuser/play", post(play_route))
         .route("/_diffuser/play/stop", post(play_stop_route))
+        .route("/_diffuser/online_play", post(online_play_route))
+        .route("/_diffuser/online_stream/{token}", get(online_stream_route))
         .route("/_diffuser/hls/{id}/{name}", get(hls_route))
         .route("/_diffuser/hls.min.js", get(hls_js_route))
         .route("/_diffuser/boot.js", get(boot_js))
@@ -538,7 +541,15 @@ pub(crate) fn resolve_image(
     Err(FileError::Forbidden)
 }
 
-fn allowed_roots(app: &AppHandle) -> Vec<PathBuf> {
+fn allowed_roots(app: &AppHandle, cache: Option<&Mutex<Option<(std::time::Instant, Vec<PathBuf>)>>>) -> Vec<PathBuf> {
+    if let Some(m) = cache {
+        let guard = m.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some((at, roots)) = guard.as_ref() {
+            if at.elapsed() < std::time::Duration::from_secs(10) {
+                return roots.clone();
+            }
+        }
+    }
     let state = app.state::<AppState>();
     let mut roots = vec![PathBuf::from(&state.data_dir)];
     if let Ok(conn) = state.get_conn() {
@@ -547,12 +558,28 @@ fn allowed_roots(app: &AppHandle) -> Vec<PathBuf> {
                 roots.extend(rows.flatten().map(PathBuf::from));
             }
         }
+        if let Ok(mut stmt) = conn.prepare("SELECT path FROM reading_folders") {
+            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+                roots.extend(rows.flatten().map(PathBuf::from));
+            }
+        }
+    }
+    if let Some(m) = cache {
+        *m.lock().unwrap_or_else(|p| p.into_inner()) = Some((std::time::Instant::now(), roots.clone()));
     }
     roots
 }
 
 pub(crate) async fn serve_safe_image(app: &AppHandle, raw: String) -> Response {
-    let roots = allowed_roots(app);
+    serve_safe_image_cached(app, raw, None).await
+}
+
+async fn serve_safe_image_cached(
+    app: &AppHandle,
+    raw: String,
+    cache: Option<&Mutex<Option<(std::time::Instant, Vec<PathBuf>)>>>,
+) -> Response {
+    let roots = allowed_roots(app, cache);
     let result = tauri::async_runtime::spawn_blocking(move || {
         let (path, mime) = resolve_image(&roots, &raw)?;
         let bytes = std::fs::read(path).map_err(|_| FileError::NotFound)?;
@@ -586,7 +613,7 @@ async fn file(
         return r;
     }
     let raw = query.get("p").cloned().unwrap_or_default();
-    serve_safe_image(&shared.app, raw).await
+    serve_safe_image_cached(&shared.app, raw, Some(&shared.roots_cache)).await
 }
 
 // ------------------------------------------------------------ lecture directe
@@ -634,6 +661,345 @@ async fn media_file(
         )
             .into_response(),
         Ok(Err(MediaError::NotFound)) | Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn subtitle_route(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    if let Err(r) = authenticate(&shared, &headers) {
+        return r;
+    }
+    let path = query.get("p").cloned().unwrap_or_default();
+    let Some(stream) = query.get("stream").and_then(|s| s.parse::<u32>().ok()) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let offset = query
+        .get("offset")
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    let play = shared.play.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        play.extract_subtitle_vtt_offset(&path, stream, offset)
+    })
+    .await;
+    match res {
+        Ok(Ok(bytes)) => (
+            [
+                (header::CONTENT_TYPE, "text/vtt; charset=utf-8"),
+                (header::CACHE_CONTROL, "private, no-store"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Ok(Err(msg)) => json_response(StatusCode::UNPROCESSABLE_ENTITY, json!({ "error": msg })),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct OnlinePlayRequest {
+    url: String,
+    #[serde(default)]
+    audio_only: bool,
+    #[serde(default)]
+    height: Option<i64>,
+}
+
+fn is_supported_online_video_url(raw: &str) -> bool {
+    let Ok(parsed) = tauri::Url::parse(raw) else {
+        return false;
+    };
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return false;
+    }
+    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    matches!(
+        host.as_str(),
+        "youtube.com"
+            | "www.youtube.com"
+            | "m.youtube.com"
+            | "music.youtube.com"
+            | "youtu.be"
+            | "dailymotion.com"
+            | "www.dailymotion.com"
+            | "dai.ly"
+    ) || host.ends_with(".youtube.com")
+        || host.ends_with(".dailymotion.com")
+}
+
+fn is_registered_tv_url(app: &AppHandle, raw: &str) -> bool {
+    let state = app.state::<AppState>();
+    let Ok(conn) = state.get_conn() else {
+        return false;
+    };
+    conn.query_row(
+        "SELECT 1 FROM tv_channels WHERE url = ?1 LIMIT 1",
+        [raw],
+        |_| Ok(()),
+    )
+    .is_ok()
+}
+
+fn register_online_target(
+    shared: &Shared,
+    url: String,
+    allow_same_host: bool,
+) -> String {
+    let allowed_host = if allow_same_host {
+        tauri::Url::parse(&url)
+            .ok()
+            .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
+    } else {
+        None
+    };
+    let token = super::auth::random_hex(16);
+    let mut map = shared
+        .online_streams
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let ttl = std::time::Duration::from_secs(6 * 3600);
+    map.retain(|_, v| v.created_at.elapsed() < ttl);
+    if map.len() >= 64 {
+        if let Some(oldest) = map
+            .iter()
+            .min_by_key(|(_, v)| v.created_at)
+            .map(|(k, _)| k.clone())
+        {
+            map.remove(&oldest);
+        }
+    }
+    map.insert(
+        token.clone(),
+        super::OnlineTarget {
+            url,
+            allowed_host,
+            created_at: std::time::Instant::now(),
+        },
+    );
+    token
+}
+
+async fn online_play_route(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if let Err(r) = authenticate(&shared, &headers) {
+        return r;
+    }
+    let req: OnlinePlayRequest = match serde_json::from_slice(&body) {
+        Ok(r) => r,
+        Err(e) => {
+            return json_response(
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "bad-json", "message": e.to_string() }),
+            )
+        }
+    };
+    let raw_url = req.url.trim().to_string();
+    if is_registered_tv_url(&shared.app, &raw_url) {
+        let is_hls = raw_url.to_ascii_lowercase().contains(".m3u8");
+        let tok = register_online_target(&shared, raw_url, true);
+        return json_response(
+            StatusCode::OK,
+            json!({
+                "kind": if is_hls { "hls" } else { "merged" },
+                "url": format!("/_diffuser/online_stream/{tok}"),
+                "is_hls": is_hls,
+            }),
+        );
+    }
+    if !is_supported_online_video_url(&raw_url) {
+        return json_response(
+            StatusCode::FORBIDDEN,
+            json!({ "error": "forbidden", "message": "Source en ligne non autorisée." }),
+        );
+    }
+    let app = shared.app.clone();
+    let audio_only = req.audio_only;
+    let height = req.height;
+    let extracted = tauri::async_runtime::spawn_blocking(move || {
+        let app_state = app.state::<AppState>();
+        let engine = app_state.playback_engine.handle()?;
+        engine.extract_media_with_options(&raw_url, height, audio_only)
+    })
+    .await;
+
+    match extracted {
+        Ok(Ok(media)) => {
+            let main_tok = register_online_target(&shared, media.url, true);
+            let audio_proxy = media
+                .audio_url
+                .map(|au| format!("/_diffuser/online_stream/{}", register_online_target(&shared, au, true)));
+            json_response(
+                StatusCode::OK,
+                json!({
+                    "kind": media.kind,
+                    "url": format!("/_diffuser/online_stream/{main_tok}"),
+                    "audio_url": audio_proxy,
+                    "is_hls": false,
+                }),
+            )
+        }
+        Ok(Err(msg)) => {
+            json_response(StatusCode::UNPROCESSABLE_ENTITY, json!({ "error": "extract-failed", "message": msg }))
+        }
+        Err(e) => json_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "extract-failed", "message": e.to_string() }),
+        ),
+    }
+}
+
+fn rewrite_m3u8_body(raw: &str, base_url: &str, token: &str) -> String {
+    let base = tauri::Url::parse(base_url).ok();
+    let mut out = String::with_capacity(raw.len() + 256);
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            // Aussi réécrire URI="..." (ex. #EXT-X-MAP / #EXT-X-KEY / média alternatif)
+            if let Some(pos) = trimmed.find("URI=\"") {
+                let start = pos + 5;
+                if let Some(end) = trimmed[start..].find('"') {
+                    let uri = &trimmed[start..start + end];
+                    if let Some(resolved) = base.as_ref().and_then(|b| b.join(uri).ok()) {
+                        let proxied = format!(
+                            "/_diffuser/online_stream/{token}?seg={}",
+                            super::play::encode_component(resolved.as_str())
+                        );
+                        out.push_str(&trimmed[..start]);
+                        out.push_str(&proxied);
+                        out.push_str(&trimmed[start + end..]);
+                        out.push('\n');
+                        continue;
+                    }
+                }
+            }
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        }
+        if let Some(resolved) = base.as_ref().and_then(|b| b.join(trimmed).ok()) {
+            out.push_str(&format!(
+                "/_diffuser/online_stream/{token}?seg={}\n",
+                super::play::encode_component(resolved.as_str())
+            ));
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+async fn online_stream_route(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    axum::extract::Path(token): axum::extract::Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    if let Err(r) = authenticate(&shared, &headers) {
+        return r;
+    }
+    let entry = {
+        let map = shared
+            .online_streams
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        map.get(&token).map(|e| (e.url.clone(), e.allowed_host.clone()))
+    };
+    let Some((base_url, allowed_host)) = entry else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let fetch_url = if let Some(seg) = query.get("seg") {
+        let Ok(parsed) = tauri::Url::parse(seg) else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        if parsed.scheme() != "http" && parsed.scheme() != "https" {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        let seg_host = parsed.host_str().map(|h| h.to_ascii_lowercase());
+        if allowed_host.is_some() && seg_host != allowed_host {
+            // Pour certains CDN IPTV redirigés, vérifier que c'est une extension segment/playlist connue
+            let p_low = parsed.path().to_ascii_lowercase();
+            let media_seg = p_low.ends_with(".m3u8")
+                || p_low.ends_with(".ts")
+                || p_low.ends_with(".m4s")
+                || p_low.ends_with(".mp4")
+                || p_low.ends_with(".aac");
+            if !media_seg {
+                return StatusCode::FORBIDDEN.into_response();
+            }
+        }
+        seg.clone()
+    } else {
+        base_url
+    };
+
+    let range = headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let token_clone = token.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        let mut req = ureq::get(&fetch_url)
+            .timeout(std::time::Duration::from_secs(15))
+            .set(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36",
+            );
+        if let Some(ref r) = range {
+            req = req.set("Range", r);
+        }
+        let resp = req.call().map_err(|e| e.to_string())?;
+        let status = StatusCode::from_u16(resp.status()).unwrap_or(StatusCode::OK);
+        let ctype = resp.content_type().to_string();
+        let content_range = resp.header("Content-Range").map(str::to_string);
+        let accept_ranges = resp.header("Accept-Ranges").map(str::to_string);
+        let mut buf = Vec::new();
+        resp.into_reader()
+            .take(12 * 1024 * 1024)
+            .read_to_end(&mut buf)
+            .map_err(|e| e.to_string())?;
+        Ok::<_, String>((status, ctype, content_range, accept_ranges, buf, fetch_url))
+    })
+    .await;
+
+    match res {
+        Ok(Ok((status, ctype, content_range, accept_ranges, mut bytes, final_url))) => {
+            let is_m3u8 = ctype.to_ascii_lowercase().contains("mpegurl")
+                || final_url.to_ascii_lowercase().contains(".m3u8");
+            if is_m3u8 {
+                let text = String::from_utf8_lossy(&bytes);
+                if text.trim_start().starts_with("#EXTM3U") {
+                    bytes = rewrite_m3u8_body(&text, &final_url, &token_clone).into_bytes();
+                }
+            }
+            let mut resp = (
+                status,
+                [
+                    (header::CONTENT_TYPE, if is_m3u8 { "application/vnd.apple.mpegurl".to_string() } else { ctype }),
+                    (header::CACHE_CONTROL, "private, no-store".to_string()),
+                ],
+                bytes,
+            )
+                .into_response();
+            if let Some(cr) = content_range {
+                if let Ok(v) = HeaderValue::from_str(&cr) {
+                    resp.headers_mut().insert(header::CONTENT_RANGE, v);
+                }
+            }
+            if let Some(ar) = accept_ranges {
+                if let Ok(v) = HeaderValue::from_str(&ar) {
+                    resp.headers_mut().insert(header::ACCEPT_RANGES, v);
+                }
+            }
+            resp
+        }
+        _ => StatusCode::BAD_GATEWAY.into_response(),
     }
 }
 

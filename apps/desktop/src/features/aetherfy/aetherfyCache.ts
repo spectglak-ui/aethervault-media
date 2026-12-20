@@ -32,6 +32,7 @@ const SEARCH_CACHE_MAX = 15;
 const searchCache = new Map<string, SearchResult[]>();
 
 const CACHE_TTL_MS = 60_000;
+const LIVE_CACHE_TTL_MS = 180_000;
 
 export const AFY_DATA_EVENT = "avm:afy-data-changed";
 
@@ -119,11 +120,11 @@ let liveCache: { items: EnrichedVideo[]; fetchedAt: number } | null = null;
 let livePromise: Promise<EnrichedVideo[]> | null = null;
 
 export function getCachedLiveStreams(): EnrichedVideo[] | null {
-  return liveCache && Date.now() - liveCache.fetchedAt < CACHE_TTL_MS ? liveCache.items : null;
+  return liveCache && Date.now() - liveCache.fetchedAt < LIVE_CACHE_TTL_MS ? liveCache.items : null;
 }
 
 export async function loadLiveStreams(force = false): Promise<EnrichedVideo[]> {
-  if (!force && liveCache && Date.now() - liveCache.fetchedAt < CACHE_TTL_MS) {
+  if (!force && liveCache && Date.now() - liveCache.fetchedAt < LIVE_CACHE_TTL_MS) {
     return liveCache.items;
   }
   if (!force && livePromise) {
@@ -133,27 +134,32 @@ export async function loadLiveStreams(force = false): Promise<EnrichedVideo[]> {
   livePromise = (async () => {
     const subs = await vaultTubeApi.listSubscriptions("video");
     const channels = subs.filter((s) => s.kind === "channel").slice(0, 12);
-    const chunks = await Promise.all(
-      channels.map(async (sub) => {
-        try {
-          const target = sub.source === "youtube" ? `${sub.url.replace(/\/$/, "")}/streams` : sub.url;
-          const vids = await vaultTubeApi.previewVideos(target);
-          return vids
-            .filter((v) => v.duration_seconds == null || v.duration_seconds <= 0)
-            .map(
-              (v): EnrichedVideo => ({
-                ...v,
-                channel: v.channel ?? sub.name,
-                channelAvatar: sub.thumbnail_url ?? null,
-                subId: sub.id,
-              })
-            );
-        } catch {
-          return [] as EnrichedVideo[];
-        }
-      })
-    );
-    const items = chunks.flat();
+    const items: EnrichedVideo[] = [];
+    const batchSize = 4;
+    for (let i = 0; i < channels.length; i += batchSize) {
+      const slice = channels.slice(i, i + batchSize);
+      const chunks = await Promise.all(
+        slice.map(async (sub) => {
+          try {
+            const target = sub.source === "youtube" ? `${sub.url.replace(/\/$/, "")}/streams` : sub.url;
+            const vids = await vaultTubeApi.previewVideos(target);
+            return vids
+              .filter((v) => v.duration_seconds == null || v.duration_seconds <= 0)
+              .map(
+                (v): EnrichedVideo => ({
+                  ...v,
+                  channel: v.channel ?? sub.name,
+                  channelAvatar: sub.thumbnail_url ?? null,
+                  subId: sub.id,
+                })
+              );
+          } catch {
+            return [] as EnrichedVideo[];
+          }
+        })
+      );
+      items.push(...chunks.flat());
+    }
     liveCache = { items, fetchedAt: Date.now() };
     return items;
   })().finally(() => {

@@ -242,6 +242,59 @@ pub fn player_capture_screenshot(
     Ok(target_path.to_string_lossy().to_string())
 }
 
+/// Enregistre une capture PNG produite côté `<canvas>` depuis le lecteur GPU `<video>`.
+#[tauri::command]
+pub fn player_save_screenshot_png(app: AppHandle, bytes: Vec<u8>) -> Result<String, String> {
+    if bytes.is_empty() || bytes.len() > 32 * 1024 * 1024 {
+        return Err("Données d'image invalides.".into());
+    }
+    let pictures_dir = app
+        .path()
+        .picture_dir()
+        .map_err(|e| format!("Dossier Images introuvable : {e}"))?;
+    let target_dir = pictures_dir.join("AetherVault Media");
+    std::fs::create_dir_all(&target_dir).map_err(|e| e.to_string())?;
+    let file_name = format!(
+        "aethervault-{}.png",
+        chrono::Utc::now().format("%Y%m%d-%H%M%S%3f")
+    );
+    let target_path = target_dir.join(file_name);
+    std::fs::write(&target_path, bytes).map_err(|e| e.to_string())?;
+    Ok(target_path.to_string_lossy().to_string())
+}
+
+/// Prépare la lecture vidéo locale 100 % GPU (`<video>` directe ou remux HLS
+/// sans perte vidéo via ffmpeg), avec repli automatique vers `libmpv` si nécessaire.
+#[tauri::command]
+pub async fn player_prepare_local(
+    app: AppHandle,
+    manager: tauri::State<'_, crate::services::local_media_server::LocalMediaManager>,
+    path: String,
+    caps: crate::diffuser::plan::ClientCaps,
+    start: Option<f64>,
+    audio: Option<usize>,
+    session: Option<String>,
+) -> Result<crate::services::local_media_server::LocalPrepareResponse, String> {
+    let server = crate::services::local_media_server::get_or_start(&app, &manager).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        server.prepare(&app, &path, caps, start, audio, session)
+    })
+    .await
+    .map_err(|e| format!("Préparation interrompue : {e}"))?
+}
+
+/// Arrête une séance de remux HLS locale (ffmpeg) devenue inutile.
+#[tauri::command]
+pub async fn player_stop_local_session(
+    manager: tauri::State<'_, crate::services::local_media_server::LocalMediaManager>,
+    session: String,
+) -> Result<(), String> {
+    if let Some(server) = manager.0.lock().await.as_ref().cloned() {
+        server.play_ctx.stop(&session);
+    }
+    Ok(())
+}
+
 // ---- Rangée « Continuer à regarder » (Étape 8) -----------------------
 
 #[derive(serde::Serialize)]

@@ -10,6 +10,7 @@ import { getWindowLabel } from "./window/getWindowLabel";
 import { AuthGate } from "./auth/AuthGate";
 import { router } from "./router";
 import { AppBackdrop } from "./components/AppBackdrop";   // ← AJOUT
+import { DiffuserEntryGate } from "./features/diffuser/DiffuserEntryGate";
 import { applyPersistedTheme } from "./theme/persistedCustomTheme";
 import { I18nProvider } from "./i18n";
 
@@ -61,8 +62,10 @@ function App() {
             <AuthGate>
               <ActiveProfileProvider>
                 <PlayerProvider>
-                  <AppBackdrop />                 {/* ← AJOUT */}
-                  <RouterProvider router={router} />
+                  <DiffuserEntryGate>
+                    <AppBackdrop />                 {/* ← AJOUT */}
+                    <RouterProvider router={router} />
+                  </DiffuserEntryGate>
                 </PlayerProvider>
               </ActiveProfileProvider>
             </AuthGate>

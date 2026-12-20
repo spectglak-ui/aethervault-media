@@ -11,13 +11,13 @@
 //! - Patch 54 : serveur, appairage, interface et images. La lecture vidéo
 //!   (lecture directe, remux, transcodage H.264/H.265) arrive dans les patchs
 //!   suivants.
-mod auth;
+pub(crate) mod auth;
 mod dispatch;
-mod ffmpeg;
-mod media;
-mod plan;
-mod play;
-mod probe;
+pub(crate) mod ffmpeg;
+pub(crate) mod media;
+pub(crate) mod plan;
+pub(crate) mod play;
+pub(crate) mod probe;
 pub(crate) mod server;
 
 use std::net::SocketAddr;
@@ -39,6 +39,12 @@ const KEY_CUSTOM_URL: &str = "diffuser_custom_url";
 const MAX_PREF_VALUE_BYTES: usize = 1024 * 1024;
 const MAX_PREFS_TOTAL_BYTES: usize = 4 * 1024 * 1024;
 
+pub(crate) struct OnlineTarget {
+    pub url: String,
+    pub allowed_host: Option<String>,
+    pub created_at: std::time::Instant,
+}
+
 pub(crate) struct Shared {
     pub app: AppHandle,
     /// Séances de lecture : analyse, remux / transcodage HLS (ffmpeg).
@@ -49,6 +55,10 @@ pub(crate) struct Shared {
     pub prefs: Mutex<String>,
     /// Hôte personnalisé optionnel (tunnel/proxy) autorisé pour `Origin`.
     pub custom_origin: Mutex<Option<String>>,
+    /// Cache bref des racines autorisées pour `/_diffuser/file`.
+    pub roots_cache: Mutex<Option<(std::time::Instant, Vec<std::path::PathBuf>)>>,
+    /// Flux en ligne résolus côté PC (TV / AetherFy) accessibles via jeton dédié.
+    pub online_streams: Mutex<std::collections::HashMap<String, OnlineTarget>>,
     /// Passe à `true` à l'arrêt : coupe les requêtes et les WebSocket.
     pub stop_tx: watch::Sender<bool>,
 }
@@ -296,6 +306,8 @@ pub async fn start(app: &AppHandle) -> Result<DiffuserInfo, String> {
         events_tx: events_tx.clone(),
         prefs: Mutex::new("{}".to_string()),
         custom_origin: Mutex::new(initial_custom_origin),
+        roots_cache: Mutex::new(None),
+        online_streams: Mutex::new(std::collections::HashMap::new()),
         stop_tx,
     });
 
@@ -303,7 +315,11 @@ pub async fn start(app: &AppHandle) -> Result<DiffuserInfo, String> {
     for name in dispatch::FORWARDED_EVENTS {
         let tx = events_tx.clone();
         let event_name = (*name).to_string();
+        let shared_for_ev = shared.clone();
         listen_ids.push(app.listen(*name, move |event| {
+            if event_name == "library:updated" {
+                *shared_for_ev.roots_cache.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            }
             let payload: serde_json::Value =
                 serde_json::from_str(event.payload()).unwrap_or(serde_json::Value::Null);
             let message = serde_json::json!({ "event": event_name, "payload": payload });
@@ -326,6 +342,7 @@ pub async fn start(app: &AppHandle) -> Result<DiffuserInfo, String> {
     let running = Running { port, frontend_ok, task, shared, listen_ids };
     let info = info_of(&running);
     *guard = Some(running);
+    crate::services::mdns::publish_diffuser(Some(port));
     log::info!("[diffuser] activé sur le port {port}");
     Ok(info)
 }
@@ -335,6 +352,7 @@ pub async fn stop(app: &AppHandle) -> Result<(), String> {
     let manager = app.state::<DiffuserManager>();
     let mut guard = manager.0.lock().await;
     if let Some(running) = guard.take() {
+        crate::services::mdns::publish_diffuser(None);
         // Les connexions déjà ouvertes survivent à l'arrêt de la tâche du
         // serveur : le drapeau d'arrêt les fait répondre 503 / se fermer.
         let _ = running.shared.stop_tx.send(true);

@@ -60,6 +60,11 @@ export interface ReadingScanSummary {
   failed: number;
 }
 
+export interface ReadingPageFile {
+  index: number;
+  path: string;
+}
+
 export type ReadingLibraryKind = "manga" | "webtoon" | "bd" | "roman" | "custom";
 
 export const readingApi = {
@@ -73,6 +78,8 @@ export const readingApi = {
     invoke<void>("reading_delete_library", { libraryId }),
 
   // --- Dossiers sources ---
+  listFolders: (libraryId: number) =>
+    invoke<ReadingFolder[]>("reading_list_folders", { libraryId }),
   addFolder: (libraryId: number, path: string) =>
     invoke<ReadingScanSummary>("reading_add_folder", { libraryId, path }),
   removeFolder: (folderId: number) =>
@@ -88,10 +95,29 @@ export const readingApi = {
       convertFileSrc côté frontend pour obtenir une URL asset. */
   getPage: (bookId: number, pageIndex: number) =>
     invoke<string>("reading_get_page", { bookId, pageIndex }),
+  /** Extrait un lot de pages en une seule passe (archive ou dossier). */
+  getPageBatch: (bookId: number, indices: number[]) =>
+    invoke<ReadingPageFile[]>("reading_get_page_batch", { bookId, indices }),
+  /** Lit les octets bruts d'un livre (.pdf / .epub) en IPC binaire. */
+  readBinary: (bookId: number) =>
+    invoke<ArrayBuffer>("reading_read_binary", { bookId }),
+  /** Met à jour le nombre de pages et/ou la couverture JPEG depuis le lecteur. */
+  saveBookMeta: (
+    bookId: number,
+    pageCount?: number | null,
+    coverBase64?: string | null
+  ) =>
+    invoke<string | null>("reading_save_book_meta", {
+      bookId,
+      pageCount: pageCount ?? null,
+      coverBase64: coverBase64 ?? null,
+    }),
 
   // --- Progression / lecture ---
   getProgress: (bookId: number) =>
     invoke<ReadingProgress | null>("reading_get_progress", { bookId }),
+  listProgressByLibrary: (libraryId: number) =>
+    invoke<ReadingProgress[]>("reading_list_progress_by_library", { libraryId }),
   saveProgress: (
     bookId: number,
     currentPage: number,

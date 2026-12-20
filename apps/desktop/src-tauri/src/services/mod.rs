@@ -7,6 +7,8 @@ pub mod music;
 pub mod youtube_music;
 pub mod metadata;
 pub mod playback_engine;
+pub mod local_media_server;
+pub mod mdns;
 pub mod private_image_scanner;
 pub mod private_video_scanner;
 pub mod auto_scan;

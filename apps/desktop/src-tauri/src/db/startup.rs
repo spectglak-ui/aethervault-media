@@ -31,6 +31,10 @@ fn step<T, E: std::fmt::Display>(name: &str, result: Result<T, E>) -> Result<T, 
 }
 
 pub fn prepare_database(pool: &DbPool) -> Result<(), Box<dyn Error>> {
+    {
+        let conn = step("connexion à la base", pool.get())?;
+        let _ = conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
+    }
     step(
         "création des tables VaultTube",
         VaultTubeRepository::new(pool.clone()).create_tables(),

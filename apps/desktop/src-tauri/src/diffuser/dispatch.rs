@@ -71,7 +71,7 @@ pub const ALLOWED_COMMANDS: &[&str] = &[
     "set_media_watch_status",
     "set_title_watch_status",
     "get_media_segment_context",
-    // réglages d'affichage (lecture seule)
+    // réglages d'affichage, audio & segments (lecture / lecteur)
     "get_backdrop_video_enabled",
     "get_home_backdrop",
     "get_home_backdrop_video",
@@ -79,6 +79,59 @@ pub const ALLOWED_COMMANDS: &[&str] = &[
     "get_title_trailer",
     "get_typography_settings",
     "get_player_settings",
+    "get_episode_segments",
+    "get_watch_thresholds",
+    "get_audio_equalizer_state",
+    "get_audio_spatialization_level",
+    "get_audio_cinema_level",
+    // bandes-annonces & qualités en ligne
+    "player_find_trailer",
+    "player_search_trailers",
+    "player_list_qualities",
+    "player_set_preferred_quality",
+    // catégorie Lecture (consultation, pages, progression — sans gestion de dossiers)
+    "reading_list_libraries",
+    "reading_list_folders",
+    "reading_list_books",
+    "reading_get_book",
+    "reading_get_page",
+    "reading_get_page_batch",
+    "reading_read_binary",
+    "reading_save_book_meta",
+    "reading_get_progress",
+    "reading_list_progress_by_library",
+    "reading_save_progress",
+    "reading_list_continue",
+    "reading_get_settings",
+    "reading_save_settings",
+    "reading_reset_progress",
+    "reading_reset_all_progress",
+    // télévision en direct (chaînes en lecture seule)
+    "tv_list_channels",
+    // AetherFy Vidéo & Musique (catalogue, recherche, playlists, résolution)
+    "vaulttube_list_subscriptions",
+    "vaulttube_list_videos",
+    "vaulttube_list_playlists",
+    "vaulttube_preview_videos",
+    "vaulttube_search",
+    "vaulttube_list_user_playlists",
+    "vaulttube_list_user_playlist_items",
+    "vaulttube_get_comments",
+    "music_search",
+    "music_artist_albums",
+    "music_album_tracks",
+    "music_search_playlists",
+    "music_search_audiobooks",
+    "music_resolve_track",
+    "music_get_lyrics",
+    // amis / activité (lecture seule)
+    "list_friends",
+    "get_friends_activity",
+    "get_activity_visibility",
+    "friends_list_remote",
+    "friends_ping_all",
+    "friends_fetch_catalog",
+    "friends_list_requests",
 ];
 
 /// Événements du logiciel relayés vers les appareils (via WebSocket).
@@ -204,16 +257,39 @@ mod tests {
     #[test]
     fn allowlist_never_contains_admin_or_private_commands() {
         const FORBIDDEN_PREFIXES: &[&str] = &[
-            "private_", "vault", "security_", "pick_", "create_", "delete_", "remove_",
+            "private_", "security_", "pick_", "create_", "delete_", "remove_",
             "add_", "scan_", "login_", "quick_login", "logout_", "setup_", "recover_",
             "admin_", "switch_", "rename_", "update_", "clear_", "save_", "remote_",
-            "diffuser_", "friends_", "share_", "nas_", "window_", "player_", "visualizer_",
-            "reading_", "tv_", "detect_", "rematch_", "match_", "generate_", "change_",
+            "diffuser_", "share_", "nas_", "window_", "visualizer_",
+            "detect_", "rematch_", "match_", "generate_", "change_",
+            "reading_add_", "reading_remove_", "reading_create_", "reading_rename_", "reading_delete_",
+            "tv_add_", "tv_remove_", "tv_import_",
+            "vaulttube_add_", "vaulttube_remove_", "vaulttube_create_", "vaulttube_delete_",
+            "vaulttube_download_", "vaulttube_auto_sync_", "vaulttube_sync_", "vaulttube_set_",
         ];
-        // Écritures légitimes d'un spectateur sur SES données de visionnage.
-        const VIEWER_WRITES: &[&str] = &["save_playback_progress"];
+        // Commandes du lecteur autorisées (non destructives, sans contrôle de fenêtre PC).
+        const ALLOWED_PLAYER_CMDS: &[&str] = &[
+            "player_find_trailer",
+            "player_search_trailers",
+            "player_list_qualities",
+            "player_set_preferred_quality",
+        ];
+        // Écritures légitimes d'un spectateur sur SES propres données de lecture/visionnage.
+        const VIEWER_WRITES: &[&str] = &[
+            "save_playback_progress",
+            "reading_save_progress",
+            "reading_save_settings",
+            "reading_save_book_meta",
+        ];
         for name in ALLOWED_COMMANDS {
             if VIEWER_WRITES.contains(name) {
+                continue;
+            }
+            if name.starts_with("player_") {
+                assert!(
+                    ALLOWED_PLAYER_CMDS.contains(name),
+                    "« {name} » ne devrait pas exposer de contrôle libmpv/PC sur Diffuser"
+                );
                 continue;
             }
             for prefix in FORBIDDEN_PREFIXES {
@@ -223,7 +299,7 @@ mod tests {
                 );
             }
             assert!(!name.contains("private"), "« {name} » touche au coffre privé");
-            assert!(!name.contains("vault"), "« {name} » touche au coffre");
+            assert!(!name.contains("_vault") && !name.starts_with("vault_"), "« {name} » touche au coffre");
         }
     }
 

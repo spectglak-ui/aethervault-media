@@ -10,7 +10,7 @@
 .rbk-stage {
   position: fixed;
   inset: 0;
-  background: #000;
+  background: #07090f;
   z-index: 2500;
   overflow: hidden;
   display: flex;
@@ -20,6 +20,21 @@
   font-family: inherit;
   user-select: none;
   cursor: default;
+  transition: background-color 200ms ease;
+}
+.rbk-stage--bg-dark {
+  background: #07090f;
+}
+.rbk-stage--bg-black {
+  background: #000000;
+}
+.rbk-stage--bg-paper {
+  background: #f4ecd8;
+  color: #2d2417;
+}
+.rbk-stage--bg-light {
+  background: #f8fafc;
+  color: #18181b;
 }
 .rbk-stage--loading,
 .rbk-stage--error {
@@ -142,12 +157,25 @@
 .rbk-vertical__item {
   display: flex;
   justify-content: center;
+  width: 100%;
 }
 .rbk-vertical__item .rbk-img {
-  max-width: min(900px, 95vw);
+  max-width: min(920px, 95vw);
   width: auto;
   height: auto;
   display: block;
+}
+.rbk-vertical__placeholder {
+  width: min(760px, 90vw);
+  min-height: 70vh;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px dashed rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-muted, #9a9aa3);
+  font-size: 13px;
 }
 .rbk-placeholder {
   width: 320px;
@@ -462,6 +490,7 @@
 }
 .rbk-segmented {
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
   padding: 3px;
   background: rgba(255, 255, 255, 0.04);
@@ -528,34 +557,163 @@
   cursor: pointer;
 }
 
-/* ==========================================================================
-   0.7.2 — KILL-SWITCH FOND BLANC : page-flip peint ses feuilles en blanc
-   (styles internes/inline). Tout fond non-ombre devient transparent,
-   canvas compris — seules les images flottent sur le fond de l'app.
-   ========================================================================== */
-.rbk-stage,
-.avm-reading-book {
-  background: transparent !important;
+.rbk-zoom-reset {
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
 }
-.rbk-stage [class*="stf__"]:not([class*="shadow"]),
-.avm-reading-book [class*="stf__"]:not([class*="shadow"]) {
+.rbk-zoom-reset:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+/* ==========================================================================
+   Page-Flip transparent sheets (sans casser les fonds des thèmes/réglages)
+   ========================================================================== */
+.rbk-spread [class*="stf__"]:not([class*="shadow"]) {
   background: transparent !important;
   background-color: transparent !important;
 }
-.rbk-stage [class*="stf__"] img,
-.avm-reading-book [class*="stf__"] img {
+.rbk-spread [class*="stf__"] img {
   background: transparent !important;
   object-fit: contain;
 }
-/* La page vierge appairée à la couverture ne doit montrer aucune feuille. */
-.rbk-stage [class*="stf__"]:empty {
+.rbk-spread [class*="stf__"]:empty {
   background: transparent !important;
   box-shadow: none !important;
 }
-.rbk-viewport,
-.rbk-viewport :not([class*="shadow"]) {
-  background: transparent !important;
-  background-color: transparent !important;
+
+/* ==========================================================================
+   PDF & EPUB Readers
+   ========================================================================== */
+.rbk-pdf-stage {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 80ms ease-out;
+}
+.rbk-pdf-spread {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  max-width: 100%;
+  max-height: 100%;
+}
+.rbk-pdf-spread--double .rbk-pdf-canvas {
+  max-width: 48vw;
+  max-height: calc(100vh - 36px);
+  width: auto !important;
+  height: auto !important;
+}
+.rbk-pdf-canvas {
+  display: block;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+  border-radius: 3px;
+  background: #fff;
+  opacity: 0.4;
+  transition: opacity 150ms ease;
+}
+.rbk-pdf-canvas--ready {
+  opacity: 1;
+}
+.rbk-pdf-scroll-item {
+  padding: 6px 0;
+}
+
+.rbk-epub-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 56px 24px 64px;
+  box-sizing: border-box;
+}
+.rbk-epub-container {
+  width: 100%;
+  max-width: 1120px;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 8px;
+}
+.rbk-toc-drawer {
+  position: absolute;
+  top: 66px;
+  left: 20px;
+  bottom: 74px;
+  width: min(340px, 85vw);
+  background: rgba(18, 20, 28, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  backdrop-filter: blur(18px);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  z-index: 12;
+  color: #f2f2f5;
+}
+.rbk-toc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 13px;
+  font-weight: 700;
+}
+.rbk-toc-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.rbk-toc-item {
+  width: 100%;
+  text-align: left;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.rbk-toc-item:hover {
+  background: rgba(124, 92, 255, 0.18);
+  color: #fff;
+}
+.rbk-toc-empty {
+  padding: 20px;
+  text-align: center;
+  color: #9a9aa3;
+  font-size: 13px;
+}
+
+.rbk-spread-hydrating {
+  position: absolute;
+  bottom: 78px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(18, 20, 28, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 12px;
+  color: #cbd5e1;
+  z-index: 6;
+  pointer-events: none;
 }
 
 /* ==========================================================================

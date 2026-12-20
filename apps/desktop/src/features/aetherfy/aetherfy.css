@@ -1606,12 +1606,44 @@
   gap: 6px;
   background: linear-gradient(to top, rgba(0, 0, 0, 0.78), rgba(0, 0, 0, 0));
   opacity: 0;
-  transition: opacity 200ms ease;
+  transition: opacity 200ms ease, transform 200ms ease;
   z-index: 4;
 }
 .afy-player-wrap:hover .afy-controls,
 .afy-controls--visible {
   opacity: 1;
+}
+.afy-controls.afy-controls--lowered,
+.afy-player-wrap:hover .afy-controls.afy-controls--lowered {
+  opacity: 0;
+  transform: translateY(20px);
+  pointer-events: none;
+}
+
+.afy-controls-reveal {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(12, 14, 22, 0.55);
+  backdrop-filter: blur(8px);
+  color: rgba(255, 255, 255, 0.85);
+  cursor: pointer;
+  opacity: 0.45;
+  transition: opacity 160ms ease, background 160ms ease, transform 160ms ease;
+}
+.afy-controls-reveal:hover {
+  opacity: 1;
+  background: rgba(18, 22, 34, 0.86);
+  transform: translateX(-50%) translateY(-1px);
 }
 
 .afy-controls__row {

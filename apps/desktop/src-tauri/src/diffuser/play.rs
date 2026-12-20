@@ -58,6 +58,18 @@ pub struct AudioTrack {
 }
 
 #[derive(Debug, Serialize)]
+pub struct SubtitleTrack {
+    pub id: usize,
+    pub stream_index: u32,
+    pub lang: Option<String>,
+    pub title: Option<String>,
+    pub codec: String,
+    pub text: bool,
+    pub forced: bool,
+    pub default: bool,
+}
+
+#[derive(Debug, Serialize)]
 pub struct PlayResponse {
     /// `"direct"` (fichier tel quel) ou `"hls"` (flux produit par ffmpeg).
     pub mode: &'static str,
@@ -68,6 +80,7 @@ pub struct PlayResponse {
     pub duration: f64,
     pub transcode: bool,
     pub audio: Vec<AudioTrack>,
+    pub subtitles: Vec<SubtitleTrack>,
     pub reasons: Vec<String>,
     /// Pourquoi on se rabat sur la lecture directe sans conversion (`ffmpeg-missing`…).
     pub degraded: Option<String>,
@@ -129,6 +142,7 @@ pub struct PlayCtx {
     is_allowed: Box<dyn Fn(&str) -> bool + Send + Sync>,
     ffmpeg: Mutex<(Option<Arc<FfmpegCtx>>, Option<Instant>)>,
     probes: Mutex<HashMap<String, (u64, u64, Arc<MediaInfo>)>>,
+    subtitles: Mutex<HashMap<(String, u32), Vec<u8>>>,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     epoch: Instant,
     /// Transcodages vidéo simultanés autorisés (les remux ne comptent pas).
@@ -180,6 +194,7 @@ impl PlayCtx {
             is_allowed,
             ffmpeg: Mutex::new((None, None)),
             probes: Mutex::new(HashMap::new()),
+            subtitles: Mutex::new(HashMap::new()),
             sessions: Mutex::new(HashMap::new()),
             epoch: Instant::now(),
             max_transcodes: 2,
@@ -213,6 +228,68 @@ impl PlayCtx {
     /// Oublie l'état mémorisé (après une installation de ffmpeg).
     pub fn refresh_ffmpeg(&self) {
         *self.ffmpeg.lock().unwrap_or_else(|p| p.into_inner()) = (None, None);
+    }
+
+    pub fn probe_cached(&self, ff: &FfmpegCtx, path: &str) -> Result<Arc<MediaInfo>, String> {
+        self.probe(ff, path)
+    }
+
+    pub fn extract_subtitle_vtt(&self, path: &str, stream_index: u32) -> Result<Vec<u8>, String> {
+        if !(self.is_allowed)(path) {
+            return Err("Accès refusé à ce média.".into());
+        }
+        let key = (path.to_string(), stream_index);
+        if let Some(cached) = self.subtitles.lock().unwrap_or_else(|p| p.into_inner()).get(&key).cloned() {
+            return Ok(cached);
+        }
+        let ff = self
+            .ffmpeg()
+            .ok_or_else(|| "ffmpeg indisponible pour extraire les sous-titres.".to_string())?;
+        let mut cmd = Command::new(&ff.paths.ffmpeg);
+        cmd.args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-i",
+            path,
+            "-map",
+            &format!("0:{stream_index}"),
+            "-f",
+            "webvtt",
+            "pipe:1",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+        ffmpeg::hide_window(&mut cmd);
+        let child = cmd
+            .spawn()
+            .map_err(|e| format!("Échec lancement ffmpeg (sous-titres) : {e}"))?;
+        let out = ffmpeg::wait_with_timeout(child, Duration::from_secs(20))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("Extraction sous-titres échouée : {}", err.trim()));
+        }
+        let mut cache = self.subtitles.lock().unwrap_or_else(|p| p.into_inner());
+        if cache.len() >= 24 {
+            cache.clear();
+        }
+        cache.insert(key, out.stdout.clone());
+        Ok(out.stdout)
+    }
+
+    pub fn extract_subtitle_vtt_offset(
+        &self,
+        path: &str,
+        stream_index: u32,
+        offset_secs: f64,
+    ) -> Result<Vec<u8>, String> {
+        let raw = self.extract_subtitle_vtt(path, stream_index)?;
+        if offset_secs <= 0.1 {
+            return Ok(raw);
+        }
+        Ok(shift_vtt_bytes(&raw, offset_secs))
     }
 
     fn probe(&self, ff: &FfmpegCtx, path: &str) -> Result<Arc<MediaInfo>, String> {
@@ -293,7 +370,32 @@ impl PlayCtx {
             .collect()
     }
 
-    fn direct_response(path: &str, duration: f64, audio: Vec<AudioTrack>, reasons: Vec<String>, degraded: Option<String>) -> PlayResponse {
+    fn subtitle_tracks(info: &MediaInfo) -> Vec<SubtitleTrack> {
+        info.subtitles
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.text)
+            .map(|(rank, s)| SubtitleTrack {
+                id: rank,
+                stream_index: s.index,
+                lang: s.lang.clone(),
+                title: s.title.clone(),
+                codec: s.codec.clone(),
+                text: s.text,
+                forced: s.forced,
+                default: s.default,
+            })
+            .collect()
+    }
+
+    fn direct_response(
+        path: &str,
+        duration: f64,
+        audio: Vec<AudioTrack>,
+        subtitles: Vec<SubtitleTrack>,
+        reasons: Vec<String>,
+        degraded: Option<String>,
+    ) -> PlayResponse {
         PlayResponse {
             mode: "direct",
             url: format!("/_diffuser/media?p={}", encode_component(path)),
@@ -302,6 +404,7 @@ impl PlayCtx {
             duration,
             transcode: false,
             audio,
+            subtitles,
             reasons,
             degraded,
         }
@@ -317,26 +420,31 @@ impl PlayCtx {
         let ext = Path::new(&req.path).extension().and_then(|e| e.to_str()).unwrap_or("").to_string();
         // Musique : lue telle quelle.
         if super::media::media_mime(&ext).map(|m| m.starts_with("audio/")).unwrap_or(false) {
-            return Ok(Self::direct_response(&req.path, 0.0, vec![], vec![], None));
+            return Ok(Self::direct_response(&req.path, 0.0, vec![], vec![], vec![], None));
         }
         let Some(ff) = self.ffmpeg() else {
-            return Ok(Self::direct_response(&req.path, 0.0, vec![], vec![], Some("ffmpeg-missing".into())));
+            return Ok(Self::direct_response(&req.path, 0.0, vec![], vec![], vec![], Some("ffmpeg-missing".into())));
         };
         let info = match self.probe(&ff, &req.path) {
             Ok(i) => i,
             Err(e) => {
                 log::warn!("[diffuser] analyse impossible ({e}) : lecture directe");
-                return Ok(Self::direct_response(&req.path, 0.0, vec![], vec![], Some("probe-failed".into())));
+                return Ok(Self::direct_response(&req.path, 0.0, vec![], vec![], vec![], Some("probe-failed".into())));
             }
         };
         let force = Force::parse(req.force.as_deref());
         let audio_rank = plan::pick_audio(&info, req.audio);
         let plan = plan::decide(&info, &req.caps, &ext, req.audio, force);
         let tracks = Self::tracks(&info, audio_rank);
+        let subtitles = Self::subtitle_tracks(&info);
         if plan.direct {
-            return Ok(Self::direct_response(&req.path, info.duration, tracks, plan.reasons, None));
+            return Ok(Self::direct_response(&req.path, info.duration, tracks, subtitles, plan.reasons, None));
         }
-        self.start_session(&ff, &info, &plan, req, audio_rank, tracks)
+        self.start_session(&ff, &info, &plan, req, audio_rank, tracks, subtitles)
+    }
+
+    pub fn decide_direct_container(ext: &str) -> bool {
+        plan::direct_container(ext)
     }
 
     fn start_session(
@@ -347,6 +455,7 @@ impl PlayCtx {
         req: &PlayRequest,
         audio_rank: Option<usize>,
         tracks: Vec<AudioTrack>,
+        subtitles: Vec<SubtitleTrack>,
     ) -> Result<PlayResponse, PlayError> {
         let transcode = plan.video == VideoAction::Transcode;
         if transcode && self.active_transcodes() >= self.max_transcodes {
@@ -417,6 +526,7 @@ impl PlayCtx {
             duration: info.duration,
             transcode,
             audio: tracks,
+            subtitles,
             reasons: plan.reasons.clone(),
             degraded: None,
         })
@@ -446,6 +556,7 @@ impl PlayCtx {
         session.last_access_ms.store(self.epoch.elapsed().as_millis() as u64, Ordering::Relaxed);
         let path = session.dir.join(name);
         let deadline = Instant::now() + Duration::from_secs(if is_playlist { 40 } else { 30 });
+        let mut polls = 0u32;
         loop {
             let running = session.running();
             if let Ok(bytes) = fs::read(&path) {
@@ -464,9 +575,96 @@ impl PlayCtx {
             if Instant::now() > deadline {
                 return Err(HlsError::Timeout);
             }
-            std::thread::sleep(Duration::from_millis(40));
+            let sleep_ms = if polls < 10 { 20 } else { 45 };
+            polls = polls.saturating_add(1);
+            std::thread::sleep(Duration::from_millis(sleep_ms));
         }
     }
+}
+
+fn parse_vtt_secs(ts: &str) -> Option<f64> {
+    let trimmed = ts.trim().replace(',', ".");
+    let parts: Vec<&str> = trimmed.split(':').collect();
+    match parts.as_slice() {
+        [mm, ss] => {
+            let m: f64 = mm.parse().ok()?;
+            let s: f64 = ss.parse().ok()?;
+            Some(m * 60.0 + s)
+        }
+        [hh, mm, ss] => {
+            let h: f64 = hh.parse().ok()?;
+            let m: f64 = mm.parse().ok()?;
+            let s: f64 = ss.parse().ok()?;
+            Some(h * 3600.0 + m * 60.0 + s)
+        }
+        _ => None,
+    }
+}
+
+fn format_vtt_secs(secs: f64) -> String {
+    let clamped = secs.max(0.0);
+    let total_ms = (clamped * 1000.0).round() as u64;
+    let ms = total_ms % 1000;
+    let s_tot = total_ms / 1000;
+    let s = s_tot % 60;
+    let m_tot = s_tot / 60;
+    let m = m_tot % 60;
+    let h = m_tot / 60;
+    format!("{h:02}:{m:02}:{s:02}.{ms:03}")
+}
+
+fn shift_vtt_bytes(raw: &[u8], offset_secs: f64) -> Vec<u8> {
+    let text = String::from_utf8_lossy(raw);
+    let mut out = String::from("WEBVTT\n\n");
+    let blocks = text.replace("\r\n", "\n");
+    for block in blocks.split("\n\n") {
+        let mut lines = block.lines();
+        let Some(first) = lines.next() else { continue };
+        if first.trim().starts_with("WEBVTT") || first.trim().starts_with("NOTE") {
+            continue;
+        }
+        let (cue_id, time_line) = if first.contains("-->") {
+            (None, first)
+        } else if let Some(second) = lines.next() {
+            if second.contains("-->") {
+                (Some(first), second)
+            } else {
+                continue;
+            }
+        } else {
+            continue;
+        };
+        let Some((start_raw, rest)) = time_line.split_once("-->") else { continue };
+        let mut end_parts = rest.trim().splitn(2, ' ');
+        let Some(end_raw) = end_parts.next() else { continue };
+        let cue_settings = end_parts.next().unwrap_or("");
+        let (Some(start), Some(end)) = (parse_vtt_secs(start_raw), parse_vtt_secs(end_raw)) else {
+            continue;
+        };
+        if end <= offset_secs {
+            continue;
+        }
+        let s_adj = (start - offset_secs).max(0.0);
+        let e_adj = (end - offset_secs).max(0.05);
+        if let Some(id) = cue_id {
+            out.push_str(id);
+            out.push('\n');
+        }
+        out.push_str(&format_vtt_secs(s_adj));
+        out.push_str(" --> ");
+        out.push_str(&format_vtt_secs(e_adj));
+        if !cue_settings.is_empty() {
+            out.push(' ');
+            out.push_str(cue_settings);
+        }
+        out.push('\n');
+        for body_line in lines {
+            out.push_str(body_line);
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    out.into_bytes()
 }
 
 // ------------------------------------------------------------ gestionnaires HTTP

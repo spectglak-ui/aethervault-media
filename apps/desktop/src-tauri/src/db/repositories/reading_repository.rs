@@ -280,9 +280,16 @@ pub fn upsert_book(
     match existing {
         Some(id) => {
             conn.execute(
-                "UPDATE reading_books SET page_count = ?1, cover_path = ?2, size_bytes = ?3,
-                 modified_at = ?4, is_available = 1, updated_at = ?5 WHERE id = ?6",
-                params![data.page_count, data.cover_path, data.size_bytes, data.modified_at, now, id],
+                "UPDATE reading_books
+                 SET page_count = CASE WHEN ?1 > 0 THEN ?1 ELSE page_count END,
+                     cover_path = COALESCE(?2, cover_path),
+                     size_bytes = ?3,
+                     modified_at = ?4,
+                     title = ?5,
+                     is_available = 1,
+                     updated_at = ?6
+                 WHERE id = ?7",
+                params![data.page_count, data.cover_path, data.size_bytes, data.modified_at, data.title, now, id],
             )?;
             Ok((id, false))
         }
@@ -314,19 +321,84 @@ pub fn get_book(conn: &Connection, book_id: i64) -> rusqlite::Result<Option<Read
     conn.query_row(&format!("SELECT {BOOK_COLUMNS} FROM reading_books WHERE id = ?1"), params![book_id], map_book).optional()
 }
 
-pub fn mark_missing_books(conn: &Connection, folder_id: i64, seen_paths: &std::collections::HashSet<String>) -> rusqlite::Result<u64> {
+pub fn mark_missing_books(conn: &Connection, folder_id: i64, seen_paths: &std::collections::HashSet<String>) -> rusqlite::Result<Vec<i64>> {
     let mut stmt = conn.prepare("SELECT id, path FROM reading_books WHERE folder_id = ?1")?;
     let known: Vec<(i64, String)> = stmt
         .query_map(params![folder_id], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    let mut removed = 0u64;
+    let mut removed_ids = Vec::new();
     for (id, path) in known {
         if !seen_paths.contains(&path) {
             conn.execute("DELETE FROM reading_books WHERE id = ?1", params![id])?;
-            removed += 1;
+            removed_ids.push(id);
         }
     }
-    Ok(removed)
+    Ok(removed_ids)
+}
+
+pub fn get_existing_book_meta(
+    conn: &Connection,
+    path: &str,
+) -> rusqlite::Result<Option<(i64, String, i64, Option<String>, i64)>> {
+    conn.query_row(
+        "SELECT id, modified_at, size_bytes, cover_path, page_count FROM reading_books WHERE path = ?1",
+        params![path],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+    )
+    .optional()
+}
+
+pub fn list_book_ids_by_library(conn: &Connection, library_id: i64) -> rusqlite::Result<Vec<i64>> {
+    let mut stmt = conn.prepare("SELECT id FROM reading_books WHERE library_id = ?1")?;
+    let rows = stmt.query_map(params![library_id], |r| r.get(0))?;
+    rows.collect()
+}
+
+pub fn list_book_ids_by_folder(conn: &Connection, folder_id: i64) -> rusqlite::Result<Vec<i64>> {
+    let mut stmt = conn.prepare("SELECT id FROM reading_books WHERE folder_id = ?1")?;
+    let rows = stmt.query_map(params![folder_id], |r| r.get(0))?;
+    rows.collect()
+}
+
+pub fn update_book_runtime_meta(
+    conn: &Connection,
+    book_id: i64,
+    page_count: Option<i64>,
+    cover_path: Option<&str>,
+) -> rusqlite::Result<()> {
+    let now = chrono::Utc::now().to_rfc3339();
+    conn.execute(
+        "UPDATE reading_books
+         SET page_count = CASE WHEN ?1 IS NOT NULL AND ?1 > 0 THEN ?1 ELSE page_count END,
+             cover_path = COALESCE(?2, cover_path),
+             updated_at = ?3
+         WHERE id = ?4",
+        params![page_count, cover_path, now, book_id],
+    )?;
+    Ok(())
+}
+
+pub fn list_progress_by_library(
+    conn: &Connection,
+    profile_id: i64,
+    library_id: i64,
+) -> rusqlite::Result<Vec<ReadingProgressRecord>> {
+    let mut stmt = conn.prepare(
+        "SELECT p.book_id, p.current_page, p.total_pages, p.completed, p.updated_at
+         FROM reading_progress p
+         JOIN reading_books b ON b.id = p.book_id
+         WHERE p.profile_id = ?1 AND b.library_id = ?2",
+    )?;
+    let rows = stmt.query_map(params![profile_id, library_id], |r| {
+        Ok(ReadingProgressRecord {
+            book_id: r.get(0)?,
+            current_page: r.get(1)?,
+            total_pages: r.get(2)?,
+            completed: r.get(3)?,
+            updated_at: r.get(4)?,
+        })
+    })?;
+    rows.collect()
 }
 
 // --- Progression & réglages ---------------------------------------------

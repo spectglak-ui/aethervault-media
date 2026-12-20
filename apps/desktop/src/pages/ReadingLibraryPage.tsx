@@ -2,20 +2,25 @@ import { useCallback, useEffect, useMemo, useState, type MouseEvent } from "reac
 import { ModernPageHeader } from "../components/ModernPageHeader";
 import "./reading-modern.css";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import {
   ArrowLeft,
   BookOpen,
+  Folder,
   FolderPlus,
   Pencil,
   RefreshCw,
+  Search,
   Trash2,
+  X,
 } from "lucide-react";
 import {
   readingApi,
   type ReadingBook,
+  type ReadingFolder,
   type ReadingLibrary,
   type ReadingLibraryKind,
+  type ReadingProgress,
   type ReadingScanSummary,
 } from "../features/reading/api";
 import { translate, useI18n } from "../i18n";
@@ -50,22 +55,37 @@ export function ReadingLibraryPage() {
 
   const [library, setLibrary] = useState<ReadingLibrary | null>(null);
   const [books, setBooks] = useState<ReadingBook[]>([]);
+  const [folders, setFolders] = useState<ReadingFolder[]>([]);
+  const [progressMap, setProgressMap] = useState<Map<number, ReadingProgress>>(new Map());
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastSummary, setLastSummary] = useState<string | null>(null);
 
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "reading" | "unread" | "completed">("all");
+  const [sortBy, setSortBy] = useState<"title" | "recent" | "pages">("title");
+  const [foldersModalOpen, setFoldersModalOpen] = useState(false);
+
   const refresh = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [libs, bookList] = await Promise.all([
+      const [libs, bookList, folderList, progList] = await Promise.all([
         readingApi.listLibraries(),
         readingApi.listBooks(libraryId),
+        readingApi.listFolders(libraryId),
+        readingApi.listProgressByLibrary(libraryId).catch(() => []),
       ]);
       const found = libs.find((l) => l.id === libraryId) ?? null;
       setLibrary(found);
       setBooks(bookList);
+      setFolders(folderList);
+      const map = new Map<number, ReadingProgress>();
+      for (const p of progList) {
+        map.set(p.book_id, p);
+      }
+      setProgressMap(map);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("privateReading.reading.loadErr"));
     } finally {
@@ -83,7 +103,6 @@ export function ReadingLibraryPage() {
     setBusy(true);
     setError(null);
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
       const path = (await invoke<string | null>("pick_folder")) ?? null;
       if (!path) {
         setBusy(false);
@@ -147,10 +166,49 @@ export function ReadingLibraryPage() {
     }
   };
 
+  const handleRemoveFolder = async (folder: ReadingFolder) => {
+    if (!window.confirm(t("privateReading.reading.removeFolderConfirm", { path: folder.path }))) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await readingApi.removeFolder(folder.id);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("privateReading.reading.deleteErr"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const availableBooks = useMemo(
     () => books.filter((b) => b.is_available),
     [books]
   );
+
+  const filteredBooks = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = books.filter((b) => {
+      if (q && !b.title.toLowerCase().includes(q) && !b.file_name.toLowerCase().includes(q)) {
+        return false;
+      }
+      const prog = progressMap.get(b.id);
+      if (statusFilter === "reading") return Boolean(prog && !prog.completed);
+      if (statusFilter === "completed") return Boolean(prog?.completed);
+      if (statusFilter === "unread") return !prog;
+      return true;
+    });
+    const sorted = [...list];
+    if (sortBy === "recent") {
+      sorted.sort((a, b) => b.discovered_at.localeCompare(a.discovered_at));
+    } else if (sortBy === "pages") {
+      sorted.sort((a, b) => b.page_count - a.page_count);
+    } else {
+      sorted.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: "base" }));
+    }
+    return sorted;
+  }, [books, search, statusFilter, sortBy, progressMap]);
 
   if (loading) {
     return <div style={styles.page}><p style={styles.muted}>{t("privateReading.reading.loading")}</p></div>;
@@ -192,6 +250,10 @@ export function ReadingLibraryPage() {
         )}
         actions={
           <div style={styles.headActions}>
+            <button type="button" style={styles.ghostBtn} onClick={() => setFoldersModalOpen(true)} disabled={busy}>
+              <Folder size={15} />
+              {t("privateReading.reading.foldersBtn")} ({folders.length})
+            </button>
             <button type="button" style={styles.ghostBtn} onClick={handleAddFolder} disabled={busy}>
               <FolderPlus size={15} />
               {t("privateReading.reading.addFolderBtn")}
@@ -213,6 +275,57 @@ export function ReadingLibraryPage() {
       {error && <p style={styles.error}>{error}</p>}
       {lastSummary && !error && <p style={styles.summary}>{lastSummary}</p>}
 
+      {books.length > 0 && (
+        <div style={styles.toolbar}>
+          <div style={styles.searchWrap}>
+            <Search size={15} style={styles.searchIcon} />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={t("privateReading.reading.searchBooksPlaceholder")}
+              style={styles.searchInput}
+            />
+            {search && (
+              <button type="button" style={styles.searchClear} onClick={() => setSearch("")}>
+                <X size={14} />
+              </button>
+            )}
+          </div>
+          <div style={styles.filterPills}>
+            {(
+              [
+                ["all", "privateReading.reading.filterAllBooks"],
+                ["reading", "privateReading.reading.filterInProgress"],
+                ["unread", "privateReading.reading.filterUnread"],
+                ["completed", "privateReading.reading.filterCompleted"],
+              ] as const
+            ).map(([key, labelKey]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setStatusFilter(key)}
+                style={{
+                  ...styles.filterPill,
+                  ...(statusFilter === key ? styles.filterPillActive : {}),
+                }}
+              >
+                {t(labelKey)}
+              </button>
+            ))}
+          </div>
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as "title" | "recent" | "pages")}
+            style={styles.sortSelect}
+          >
+            <option value="title">{t("privateReading.reading.sortTitleAsc")}</option>
+            <option value="recent">{t("privateReading.reading.sortRecentDesc")}</option>
+            <option value="pages">{t("privateReading.reading.sortPagesDesc")}</option>
+          </select>
+        </div>
+      )}
+
       {/* Grille */}
       {books.length === 0 ? (
         <div style={styles.empty}>
@@ -222,8 +335,9 @@ export function ReadingLibraryPage() {
           <h3 style={styles.emptyTitle}>{t("privateReading.reading.noBooksTitle")}</h3>
           <p style={styles.emptyDesc}>
             {t("privateReading.reading.noBooksDescBefore")}{" "}
-            <code style={styles.code}>.cbz</code> {t("privateReading.reading.noBooksDescOr")}{" "}
-            <code style={styles.code}>.zip</code> {t("privateReading.reading.noBooksDescAfter")}
+            <code style={styles.code}>.cbz</code> / <code style={styles.code}>.zip</code> /{" "}
+            <code style={styles.code}>.epub</code> / <code style={styles.code}>.pdf</code>{" "}
+            {t("privateReading.reading.noBooksDescAfter")}
           </p>
           <button type="button" style={styles.primaryBtn} onClick={handleAddFolder} disabled={busy}>
             <FolderPlus size={15} />
@@ -232,9 +346,54 @@ export function ReadingLibraryPage() {
         </div>
       ) : (
         <div style={styles.bookGrid}>
-          {books.map((book) => (
-            <BookCard key={book.id} book={book} onOpen={() => navigate(`/reading/book/${book.id}`)} />
+          {filteredBooks.map((book) => (
+            <BookCard
+              key={book.id}
+              book={book}
+              progress={progressMap.get(book.id)}
+              onOpen={() => navigate(`/reading/book/${book.id}`)}
+            />
           ))}
+        </div>
+      )}
+
+      {foldersModalOpen && (
+        <div style={styles.modalOverlay} onClick={() => setFoldersModalOpen(false)}>
+          <div style={styles.modalBox} onClick={(e) => e.stopPropagation()}>
+            <div style={styles.modalHead}>
+              <h3 style={styles.modalTitle}>{t("privateReading.reading.foldersModalTitle")}</h3>
+              <button type="button" style={styles.iconBtn} onClick={() => setFoldersModalOpen(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div style={styles.folderList}>
+              {folders.length === 0 ? (
+                <p style={styles.muted}>{t("privateReading.reading.foldersEmpty")}</p>
+              ) : (
+                folders.map((folder) => (
+                  <div key={folder.id} style={styles.folderRow}>
+                    <Folder size={16} style={{ flexShrink: 0, opacity: 0.7 }} />
+                    <span style={styles.folderPath} title={folder.path}>{folder.path}</span>
+                    <button
+                      type="button"
+                      style={styles.iconBtnDanger}
+                      title={t("privateReading.reading.removeFolderTitle")}
+                      onClick={() => void handleRemoveFolder(folder)}
+                      disabled={busy}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+            <div style={styles.modalFoot}>
+              <button type="button" style={styles.primaryBtn} onClick={handleAddFolder} disabled={busy}>
+                <FolderPlus size={15} />
+                {t("privateReading.reading.addFolderBtn")}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -249,9 +408,21 @@ function hexToTint(hex: string): string {
   return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
 }
 
-function BookCard({ book, onOpen }: { book: ReadingBook; onOpen: () => void }) {
+function BookCard({
+  book,
+  progress,
+  onOpen,
+}: {
+  book: ReadingBook;
+  progress?: ReadingProgress;
+  onOpen: () => void;
+}) {
   const { t } = useI18n();
   const cover = book.cover_path ? convertFileSrc(book.cover_path) : null;
+  const pct =
+    progress && progress.total_pages > 0
+      ? Math.min(100, Math.max(0, Math.round(((progress.current_page + 1) / progress.total_pages) * 100)))
+      : 0;
   return (
     <button type="button" className="avm-hxr-card" style={styles.bookCard} onClick={onOpen}>
       <div style={styles.bookCoverWrap}>
@@ -264,6 +435,27 @@ function BookCard({ book, onOpen }: { book: ReadingBook; onOpen: () => void }) {
           </div>
         )}
         {!book.is_available && <span style={styles.unavailableBadge}>{t("privateReading.reading.unavailable")}</span>}
+        {progress && (
+          <span
+            style={{
+              ...styles.progressPill,
+              background: progress.completed ? "rgba(16, 185, 129, 0.9)" : "rgba(124, 92, 255, 0.9)",
+            }}
+          >
+            {progress.completed ? t("privateReading.reading.completedBadge") : `${pct}%`}
+          </span>
+        )}
+        {progress && (
+          <div style={styles.progressTrack}>
+            <div
+              style={{
+                ...styles.progressFill,
+                width: `${progress.completed ? 100 : pct}%`,
+                background: progress.completed ? "#10b981" : "#7c5cff",
+              }}
+            />
+          </div>
+        )}
       </div>
       <div style={styles.bookMeta}>
         <span style={styles.bookTitle} title={book.title}>
@@ -567,5 +759,161 @@ const styles: Record<string, React.CSSProperties> = {
   bookSub: {
     fontSize: 11,
     color: "var(--color-text-muted, #9a9aa3)",
+  },
+  toolbar: {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 12,
+  },
+  searchWrap: {
+    position: "relative",
+    flex: "1 1 240px",
+    maxWidth: 380,
+    display: "flex",
+    alignItems: "center",
+  },
+  searchIcon: {
+    position: "absolute",
+    left: 12,
+    color: "var(--color-text-muted, #9a9aa3)",
+    pointerEvents: "none",
+  },
+  searchInput: {
+    width: "100%",
+    padding: "8px 32px 8px 34px",
+    borderRadius: 10,
+    border: "1px solid var(--color-border, #2c2c33)",
+    background: "rgba(255,255,255,0.03)",
+    color: "var(--color-text, #f2f2f5)",
+    fontSize: 13,
+    fontFamily: "inherit",
+    outline: "none",
+  },
+  searchClear: {
+    position: "absolute",
+    right: 8,
+    background: "transparent",
+    border: "none",
+    color: "var(--color-text-muted, #9a9aa3)",
+    cursor: "pointer",
+    display: "inline-flex",
+    padding: 4,
+  },
+  filterPills: {
+    display: "flex",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  filterPill: {
+    padding: "6px 12px",
+    borderRadius: 999,
+    border: "1px solid var(--color-border, #2c2c33)",
+    background: "transparent",
+    color: "var(--color-text-soft, #cbd5e1)",
+    fontSize: 12,
+    fontWeight: 600,
+    cursor: "pointer",
+    fontFamily: "inherit",
+  },
+  filterPillActive: {
+    background: "rgba(124, 92, 255, 0.22)",
+    borderColor: "rgba(124, 92, 255, 0.5)",
+    color: "#fff",
+  },
+  sortSelect: {
+    padding: "7px 12px",
+    borderRadius: 10,
+    border: "1px solid var(--color-border, #2c2c33)",
+    background: "#13131a",
+    color: "var(--color-text-soft, #cbd5e1)",
+    fontSize: 12,
+    fontFamily: "inherit",
+    cursor: "pointer",
+  },
+  progressPill: {
+    position: "absolute",
+    top: 8,
+    right: 8,
+    padding: "2px 8px",
+    borderRadius: 999,
+    fontSize: 10,
+    fontWeight: 700,
+    color: "#fff",
+    boxShadow: "0 2px 8px rgba(0,0,0,0.45)",
+  },
+  progressTrack: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 4,
+    background: "rgba(0,0,0,0.55)",
+  },
+  progressFill: {
+    height: "100%",
+    transition: "width 180ms ease",
+  },
+  modalOverlay: {
+    position: "fixed",
+    inset: 0,
+    background: "rgba(0,0,0,0.65)",
+    backdropFilter: "blur(6px)",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 1200,
+    padding: 20,
+  },
+  modalBox: {
+    width: "100%",
+    maxWidth: 540,
+    borderRadius: 16,
+    background: "#16161d",
+    border: "1px solid rgba(255,255,255,0.1)",
+    padding: 20,
+    display: "flex",
+    flexDirection: "column",
+    gap: 16,
+    boxShadow: "0 24px 60px rgba(0,0,0,0.65)",
+  },
+  modalHead: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  modalTitle: {
+    margin: 0,
+    fontSize: 16,
+    fontWeight: 700,
+    color: "#f2f2f5",
+  },
+  folderList: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 8,
+    maxHeight: 280,
+    overflowY: "auto",
+  },
+  folderRow: {
+    display: "flex",
+    alignItems: "center",
+    gap: 10,
+    padding: "8px 10px",
+    borderRadius: 10,
+    background: "rgba(255,255,255,0.03)",
+    border: "1px solid rgba(255,255,255,0.06)",
+  },
+  folderPath: {
+    flex: 1,
+    fontSize: 12,
+    color: "#cbd5e1",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  modalFoot: {
+    display: "flex",
+    justifyContent: "flex-end",
   },
 };

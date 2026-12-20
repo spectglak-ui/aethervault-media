@@ -18,12 +18,11 @@
     return 0;
   }
   function autoScale() {
-    // Le logiciel est dessiné pour une fenêtre d'environ 1280 × 780 px : sur un grand écran de
-    // télé, on grossit l'ensemble (comme la mise à l'échelle de Windows) SANS dépasser ce que
-    // la hauteur permet, sinon la barre latérale ne tient plus à l'écran.
     var w = window.innerWidth || 1280;
     var h = window.innerHeight || 780;
-    return w >= 1700 ? Math.max(1, Math.min(2, w / 1280, h / 780)) : 1;
+    // Sur smartphone/tablette étroite, on garde scale = 1 (pas de zoom TV) pour éviter le flou et préserver le tactile.
+    if (w < 1700) return 1;
+    return Math.max(1, Math.min(2, w / 1280, h / 780));
   }
   // Hauteur de la fenêtre exprimée dans l'unité zoomée : `--avm-vh` remplace `100vh`, que
   // Chrome / Edge / Brave multiplient par le zoom (la coquille dépasserait alors de l'écran).
@@ -57,7 +56,9 @@
     "html[data-diffuser] .avm-topbar__filters-panel{max-height:calc(var(--avm-vh) - 100px)!important}" +
     "html[data-diffuser] .avm-filtered-layout__filters{max-height:calc(var(--avm-vh) - 140px)!important}" +
     "html[data-diffuser] .avm-mh-rail{max-height:calc(var(--avm-vh) - 92px)!important}" +
-    "html[data-diffuser] .afq__panel{max-height:calc(var(--avm-vh) - 64px)!important}";
+    "html[data-diffuser] .afq__panel{max-height:calc(var(--avm-vh) - 64px)!important}" +
+    "@media (max-width:820px){html[data-diffuser] .avm-sidebar{width:68px!important;min-width:68px!important}" +
+    "html[data-diffuser] .avm-sidebar__brandwrap span,html[data-diffuser] .avm-sidebar .avm-nav-label{display:none!important}}";
   (doc.head || root).appendChild(style);
 
   var focused = null;

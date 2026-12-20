@@ -78,6 +78,9 @@ export const fr = {
       suggested: "Suggérée",
       continue: "Continuer · Continue",
     },
+    splash: {
+      clickLogoHint: "Cliquez sur le logo pour continuer",
+    },
     login: {
       whoAreYou: "Qui êtes-vous ?",
       profilesBack: "Profils",
@@ -217,6 +220,9 @@ export const fr = {
     hideFallbackIp: "Masquer l'IP directe",
     copyFallbackIp: "Copier l'IP de secours",
     maskedLinkLabel: "Lien protégé prêt pour le QR code et la copie",
+    recheckFirewallBtn: "Autoriser dans le pare-feu Windows",
+    androidHttpsHint:
+      "Sur navigateur, « Connexion non sécurisée » vient du HTTP local : renseignez une URL https:// (ex. Tailscale HTTPS ou tunnel) ci-dessous pour obtenir un cadenas valide. Si Android ne résout pas « .local » sur cette box, activez l'IP directe (secours) pour basculer aussi le QR code.",
   },
   diffuser: {
     title: "Diffuser",
@@ -282,6 +288,19 @@ export const fr = {
     showDeviceIps: "Afficher les IP",
     hideDeviceIps: "Masquer les IP",
     maskedIp: "IP masquée",
+    recheckFirewallBtn: "Autoriser dans le pare-feu Windows",
+    androidHttpsHint:
+      "Sur navigateur, « Connexion non sécurisée » vient du HTTP local : renseignez une URL https:// (ex. Tailscale HTTPS ou tunnel) ci-dessous pour obtenir un cadenas valide. Si Android ne résout pas « .local » sur cette box, affichez l'IP de secours pour basculer le QR code, ou utilisez l'application Android Diffuser.",
+    entryTitle: "Choisissez votre mode d'affichage",
+    entrySubtitle: "Sélectionnez l'apparence adaptée à votre appareil avant d'entrer dans AetherVault Media.",
+    entryEnterBtn: "Accéder à l'interface",
+    entryHint: "Vous pourrez changer de mode lors de votre prochaine visite ou après déconnexion.",
+    modeCloneTitle: "Clone",
+    modeCloneDesc: "Interface identique à celle de votre PC (thème et fond d'origine conservés).",
+    modeModerateTitle: "Modéré",
+    modeModerateDesc: "Active automatiquement le fond animé « Ciel de carrés » par-dessus l'interface.",
+    modeEcoTitle: "Économie de données simple",
+    modeEcoDesc: "Désactive le fond animé, applique l'image « Voie lactée » et règle l'opacité des panneaux et cartes sur 100 %.",
   },
   settings: {
     pageTitle: "Paramètres",
@@ -344,6 +363,8 @@ export const fr = {
     queue: "File de lecture",
     noMedia: "Aucune lecture en cours",
     buffering: "Mise en mémoire tampon…",
+    lowerBar: "Baisser la barre de lecture",
+    showBar: "Afficher la barre de lecture",
     close: "Fermer le lecteur",
   },
   pages: {

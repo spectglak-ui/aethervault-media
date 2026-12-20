@@ -145,7 +145,7 @@ fn audio_copy_ok(a: &AudioInfo, caps: &ClientCaps) -> bool {
 }
 
 /// Extensions que le navigateur peut ouvrir directement (conteneurs web).
-fn direct_container(ext: &str) -> bool {
+pub fn direct_container(ext: &str) -> bool {
     matches!(ext.to_ascii_lowercase().as_str(), "mp4" | "m4v" | "mov" | "webm")
 }
 

@@ -1,25 +1,18 @@
+import { lazy, Suspense, type ReactNode } from "react";
 import { TvPage } from "./pages/TvPage";
-import { TvWatchPage } from "./pages/TvWatchPage";
 import { createHashRouter, Navigate, useLocation } from "react-router-dom";
 import { AppShell } from "./layout/AppShell";
 import { HomePage } from "./pages/HomePage";
 import { CategoryPage } from "./pages/CategoryPage";
 import { TitleDetailPage } from "./pages/TitleDetailPage";
 import { SeasonEpisodesPage } from "./pages/SeasonEpisodesPage";
-import { PrivatePage } from "./pages/PrivatePage";
-import { PrivateAlbumPage } from "./pages/PrivateAlbumPage";
-import { PrivateImageLibraryPage } from "./pages/PrivateImageLibraryPage";
-import { PrivateVideoLibraryPage } from "./pages/PrivateVideoLibraryPage";
 import { LibraryPage } from "./pages/LibraryPage";
 import { LibraryDetailPage } from "./pages/LibraryDetailPage";
 import { SearchPage } from "./pages/SearchPage";
 import { CollectionsPage } from "./pages/CollectionsPage";
 import { WatchlistPage } from "./pages/WatchlistPage";
 import { SharePage } from "./pages/SharePage";
-import { StatsPage } from "./pages/StatsPage";
 import { ProfilesPage } from "./pages/ProfilesPage";
-import { SettingsPage } from "./pages/SettingsPage";
-import { ExperimentalPlayerPage } from "./pages/ExperimentalPlayerPage";
 import { VaultTubePage } from "./pages/VaultTubePage";
 import { AetherFyGatewayPage } from "./pages/AetherFyGatewayPage";
 import { VaultTubeVideosPage } from "./pages/VaultTubeVideosPage";
@@ -29,10 +22,8 @@ import { VaultTubeUserPlaylistPage } from "./pages/VaultTubeUserPlaylistPage";
 import { PersonPage } from "./pages/PersonPage";
 import { ReadingHomePage } from "./pages/ReadingHomePage";
 import { ReadingLibraryPage } from "./pages/ReadingLibraryPage";
-import { ReadingBookPage } from "./pages/ReadingBookPage";
 import { AetherFyShell } from "./features/aetherfy/AetherFyShell";
 import { AetherFyHomePage } from "./features/aetherfy/AetherFyHomePage";
-import { AetherFyWatchPage } from "./features/aetherfy/AetherFyWatchPage";
 import { AetherFySubscriptionPage } from "./features/aetherfy/AetherFySubscriptionPage";
 import { AetherFyChannelPlaylistPage } from "./features/aetherfy/AetherFyChannelPlaylistPage";
 import { MusicSearchTabs } from "./features/music/MusicSearchTabs";
@@ -51,6 +42,41 @@ import {
   AetherFyLikedPage,
 } from "./features/aetherfy/AetherFyPages";
 import "./features/aetherfy/aetherfy.css";
+
+const TvWatchPage = lazy(() =>
+  import("./pages/TvWatchPage").then((m) => ({ default: m.TvWatchPage })),
+);
+const PrivatePage = lazy(() =>
+  import("./pages/PrivatePage").then((m) => ({ default: m.PrivatePage })),
+);
+const PrivateAlbumPage = lazy(() =>
+  import("./pages/PrivateAlbumPage").then((m) => ({ default: m.PrivateAlbumPage })),
+);
+const PrivateImageLibraryPage = lazy(() =>
+  import("./pages/PrivateImageLibraryPage").then((m) => ({ default: m.PrivateImageLibraryPage })),
+);
+const PrivateVideoLibraryPage = lazy(() =>
+  import("./pages/PrivateVideoLibraryPage").then((m) => ({ default: m.PrivateVideoLibraryPage })),
+);
+const StatsPage = lazy(() =>
+  import("./pages/StatsPage").then((m) => ({ default: m.StatsPage })),
+);
+const SettingsPage = lazy(() =>
+  import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage })),
+);
+const ExperimentalPlayerPage = lazy(() =>
+  import("./pages/ExperimentalPlayerPage").then((m) => ({ default: m.ExperimentalPlayerPage })),
+);
+const ReadingBookPage = lazy(() =>
+  import("./pages/ReadingBookPage").then((m) => ({ default: m.ReadingBookPage })),
+);
+const AetherFyWatchPage = lazy(() =>
+  import("./features/aetherfy/AetherFyWatchPage").then((m) => ({ default: m.AetherFyWatchPage })),
+);
+
+function withSuspense(node: ReactNode) {
+  return <Suspense fallback={null}>{node}</Suspense>;
+}
 
 /**
 Routeur "hash" (#/...) plutôt que "browser" : évite d'avoir à configurer
@@ -79,7 +105,7 @@ export const router = createHashRouter([
     element: <AppShell />,
     children: [
 	  { path: "/tv", element: <TvPage /> },
-      { path: "/tv/watch/:id", element: <TvWatchPage /> },
+      { path: "/tv/watch/:id", element: withSuspense(<TvWatchPage />) },
       { path: "/", element: <HomePage /> },
       { path: "/reading", element: <ReadingHomePage /> },
       { path: "/reading/library/:id", element: <ReadingLibraryPage /> },
@@ -89,9 +115,9 @@ export const router = createHashRouter([
         path: "/category/:key/title/:titleId/season/:seasonId",
         element: <SeasonEpisodesPage />,
       },
-      { path: "/private", element: <PrivatePage /> },
-      { path: "/private/videos/:id", element: <PrivateVideoLibraryPage /> },
-      { path: "/private/images/:id", element: <PrivateImageLibraryPage /> },
+      { path: "/private", element: withSuspense(<PrivatePage />) },
+      { path: "/private/videos/:id", element: withSuspense(<PrivateVideoLibraryPage />) },
+      { path: "/private/images/:id", element: withSuspense(<PrivateImageLibraryPage />) },
       // Tuile « AetherFy » de l'accueil : page de transition Vidéo / Musique.
       // `VaultTubePage` reste utilisée par `/vaulttube/video` et `/vaulttube/music`.
       { path: "/vaulttube", element: <AetherFyGatewayPage /> },
@@ -106,7 +132,7 @@ export const router = createHashRouter([
 	  { path: "/providers", element: <ProvidersPage /> },
       {
         path: "/private/images/:libraryId/albums/:folderId",
-        element: <PrivateAlbumPage />,
+        element: withSuspense(<PrivateAlbumPage />),
       },
       { path: "/libraries", element: <LibraryPage /> },
       { path: "/libraries/:id", element: <LibraryDetailPage /> },
@@ -116,20 +142,20 @@ export const router = createHashRouter([
       { path: "/collections", element: <CollectionsPage /> },
       { path: "/watchlist", element: <WatchlistPage /> },
       { path: "/share", element: <SharePage /> },
-      { path: "/stats", element: <StatsPage /> },
+      { path: "/stats", element: withSuspense(<StatsPage />) },
       { path: "/profiles", element: <ProfilesPage /> },
-      { path: "/settings", element: <SettingsPage /> },
+      { path: "/settings", element: withSuspense(<SettingsPage />) },
       { path: "/person/:personId", element: <PersonPage /> },
       {
         path: "/experimental-player",
-        element: <ExperimentalPlayerPage />,
+        element: withSuspense(<ExperimentalPlayerPage />),
       },
       {
         path: "/aetherfy",
         element: <AetherFyShell />,
         children: [
           { index: true, element: <AetherFyHomePage /> },
-          { path: "watch/:videoId", element: <AetherFyWatchPage /> },
+          { path: "watch/:videoId", element: withSuspense(<AetherFyWatchPage />) },
           { path: "subscription/:id", element: <AetherFySubscriptionPage /> },
           { path: "yt-playlist/:ytId", element: <AetherFyChannelPlaylistPage /> },
           { path: "playlist-preview", element: <AetherFyChannelPlaylistPage /> },
@@ -152,5 +178,5 @@ export const router = createHashRouter([
   // 0.7.2 : lecteur de livre immersif — rendu HORS AppShell : ni sidebar,
   // ni TopBar, ni aucun élément de l'interface générale ne transparaît
   // sous la scène de lecture transparente.
-  { path: "/reading/book/:id", element: <ReadingBookPage /> },
+  { path: "/reading/book/:id", element: withSuspense(<ReadingBookPage />) },
 ]);

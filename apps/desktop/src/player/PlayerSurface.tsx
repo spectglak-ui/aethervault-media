@@ -1,9 +1,10 @@
-import { useEffect, useRef, type MutableRefObject } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { playerApi } from "../features/player/api";
 import { usePlayerCore, usePlayerProgress } from "./PlayerContext";
 import { useI18n } from "../i18n";
+import { hybridNativeVideo } from "./hybridNativeVideo";
 
 interface PlayerSurfaceProps {
   className?: string;
@@ -125,6 +126,8 @@ export function PlayerSurface({ className }: PlayerSurfaceProps) {
   // 0.8.x — Diffuser : sur la télé, la vidéo est un <video> (pas de canvas WebGL).
   const isWebClient = webPlayer() !== null;
   const webHostRef = useRef<HTMLDivElement>(null);
+  const [nativeActive, setNativeActive] = useState(() => hybridNativeVideo.isActive());
+  const nativeHostRef = useRef<HTMLDivElement>(null);
   const shaderModeRef = useRef(0);
   // 0.7.9 : mode d'affichage courant, lu par l'effet de rendu qui le transmet à mpv.
   const displayModeRef = useRef(displayMode);
@@ -135,18 +138,24 @@ export function PlayerSurface({ className }: PlayerSurfaceProps) {
   // 0.5.5 (B) : ancre d'horloge média — mise à jour par PlayerSurfaceProgressBridge.
   const mediaAnchorRef = useRef({ posMs: 0, wall: 0 });
 
+  useEffect(() => hybridNativeVideo.subscribe(setNativeActive), []);
+
   useEffect(() => {
     let disposed = false;
     playerApi
       .getPostShader()
       .then((preset) => {
-        if (!disposed) shaderModeRef.current = SHADER_MODES[preset] ?? 0;
+        if (!disposed) {
+          shaderModeRef.current = SHADER_MODES[preset] ?? 0;
+          hybridNativeVideo.setPostShader(preset);
+        }
       })
       .catch(() => {});
     let unlisten: (() => void) | undefined;
     let shaderDisposed = false;
     void listen<string>("post-shader-changed", (event) => {
       shaderModeRef.current = SHADER_MODES[event.payload] ?? 0;
+      hybridNativeVideo.setPostShader(event.payload);
     }).then((fn) => {
       if (shaderDisposed) fn();
       else unlisten = fn;
@@ -159,14 +168,21 @@ export function PlayerSurface({ className }: PlayerSurfaceProps) {
   }, []);
 
   // 0.7.9 : « Ajuster / Remplir / Étirer / Taille originale » sont réglés DANS mpv
-  // (voir `display_mode.rs`). mpv dessine déjà la vidéo avec ses bandes noires
-  // dans une image de la taille de la zone : un `object-fit` CSS sur cette image
-  // ne changeait rien (et forçait « Taille originale » à se comporter comme
-  // « Ajuster »). Un changement de mode est donc transmis au moteur.
+  // (voir `display_mode.rs`), ou via `object-fit` sur le lecteur GPU natif.
   useEffect(() => {
     applyDisplayModeRef.current?.();
     webPlayer()?.setFit(displayMode);
+    hybridNativeVideo.setDisplayMode(displayMode);
   }, [displayMode]);
+
+  // Piste B : monte le lecteur GPU natif `<video>` quand actif.
+  useEffect(() => {
+    if (!nativeActive || isWebClient) return;
+    const host = nativeHostRef.current;
+    if (!host) return;
+    hybridNativeVideo.setDisplayMode(displayModeRef.current);
+    return hybridNativeVideo.attach(host);
+  }, [nativeActive, isWebClient, mediaKey]);
 
   // 0.8.x — Diffuser : monte l'élément <video> du lecteur web dans la surface.
   useEffect(() => {
@@ -180,7 +196,7 @@ export function PlayerSurface({ className }: PlayerSurfaceProps) {
   }, [mediaKey]);
 
   useEffect(() => {
-    if (!mediaKey) return;
+    if (!mediaKey || isWebClient || nativeActive) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     canvas.style.width = "100%";
@@ -683,14 +699,55 @@ export function PlayerSurface({ className }: PlayerSurfaceProps) {
       gl.deleteShader(vertexShader);
       gl.deleteShader(fragmentShader);
     };
-  }, [mediaKey]);
+  }, [mediaKey, isWebClient, nativeActive]);
+
+  const { t } = useI18n();
 
   return (
     <div style={{ position: "relative", width: "100%", height: "100%" }}>
       <style>{`@keyframes avm-spin { to { transform: rotate(360deg); } }`}</style>
+      {/* Filtres GPU SVG pour les presets post-traitement du lecteur <video>. */}
+      <svg
+        width="0"
+        height="0"
+        style={{ position: "absolute", pointerEvents: "none" }}
+        aria-hidden="true"
+      >
+        <defs>
+          <filter id="avm-post-sharp">
+            <feConvolveMatrix
+              order="3"
+              kernelMatrix="0 -0.35 0 -0.35 2.4 -0.35 0 -0.35 0"
+              preserveAlpha="true"
+            />
+          </filter>
+          <filter id="avm-post-vivid">
+            <feColorMatrix type="saturate" values="1.28" />
+            <feComponentTransfer>
+              <feFuncR type="linear" slope="1.08" intercept="-0.04" />
+              <feFuncG type="linear" slope="1.08" intercept="-0.04" />
+              <feFuncB type="linear" slope="1.08" intercept="-0.04" />
+            </feComponentTransfer>
+          </filter>
+          <filter id="avm-post-anime">
+            <feConvolveMatrix
+              order="3"
+              kernelMatrix="0 -0.25 0 -0.25 2.0 -0.25 0 -0.25 0"
+              preserveAlpha="true"
+            />
+            <feColorMatrix type="saturate" values="1.18" />
+          </filter>
+        </defs>
+      </svg>
       {isWebClient ? (
         <div
           ref={webHostRef}
+          className={className}
+          style={{ width: "100%", height: "100%", background: "#000" }}
+        />
+      ) : nativeActive ? (
+        <div
+          ref={nativeHostRef}
           className={className}
           style={{ width: "100%", height: "100%", background: "#000" }}
         />
@@ -700,11 +757,43 @@ export function PlayerSurface({ className }: PlayerSurfaceProps) {
           className={className}
         />
       )}
-      <PlayerSurfaceProgressBridge
-        anchorRef={mediaAnchorRef}
-        isPlaying={isPlaying}
-        isBuffering={isBuffering}
-      />
+      {nativeActive && isPlaying && isBuffering && (
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            background: "rgba(0,0,0,.45)",
+            color: "#fff",
+            fontSize: 14,
+            zIndex: 10,
+            pointerEvents: "none",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div
+              style={{
+                width: 20,
+                height: 20,
+                border: "2px solid rgba(255,255,255,.3)",
+                borderTopColor: "#fff",
+                borderRadius: "50%",
+                animation: "avm-spin .8s linear infinite",
+              }}
+            />
+            {t("player.buffering")}
+          </div>
+        </div>
+      )}
+      {!nativeActive && (
+        <PlayerSurfaceProgressBridge
+          anchorRef={mediaAnchorRef}
+          isPlaying={isPlaying}
+          isBuffering={isBuffering}
+        />
+      )}
     </div>
   );
 }

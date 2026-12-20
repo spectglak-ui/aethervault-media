@@ -1,13 +1,11 @@
 /* « Diffuser » — lecteur web : reproduit côté navigateur les commandes `player_*`
- * du moteur libmpv (et ses événements `player-state`) avec un élément <video>.
- * L'interface du lecteur (barre de contrôle, file de lecture, reprise, « Vu »,
- * choix de la piste audio…) est donc EXACTEMENT celle du logiciel : elle ne sait pas
- * qu'elle parle à un navigateur.
+ * du moteur libmpv (et ses événements `player-state`) avec <video> / hls.js.
  *
- * Pour chaque fichier, le PC décide (d'après ce que CE navigateur sait décoder) :
- *   - lecture directe : le fichier tel quel (MP4 / WebM compatibles) ;
- *   - remux HLS : vidéo recopiée, audio converti en AAC si besoin (MKV, AC3, DTS…) ;
- *   - transcodage HLS : vidéo ré-encodée en H.264 (H.265 sans décodeur, HDR → SDR…). */
+ * Prend en charge :
+ *   - Fichiers locaux (lecture directe, remux HLS, transcodage H.264/SDR) ;
+ *   - Sous-titres texte extraits à la volée en WebVTT (synchronisés avec HLS offset) ;
+ *   - Chaînes TV en direct & flux AetherFy Vidéo / Musique via /_diffuser/online_play ;
+ *   - Égaliseur 10 bandes Web Audio API et filtres d'image (shaders). */
 (function () {
   "use strict";
   var D = window.__DIFFUSER__;
@@ -16,12 +14,22 @@
   var video = document.createElement("video");
   video.setAttribute("playsinline", "");
   video.setAttribute("webkit-playsinline", "");
+  video.crossOrigin = "anonymous";
   video.preload = "auto";
   video.controls = false;
   video.style.cssText = "width:100%;height:100%;display:block;background:#000;object-fit:contain";
 
+  var audioEl = null; // Élément <audio> secondaire (flux en ligne split 1080p)
+
   var FIT = { contain: "contain", cover: "cover", stretch: "fill", original: "none" };
+  var SHADER_CSS = {
+    off: "none",
+    sharp: "contrast(1.1) saturate(1.06)",
+    vivid: "saturate(1.28) contrast(1.08) brightness(1.02)",
+    anime: "contrast(1.14) saturate(1.32)"
+  };
   var VIDEO_EXT = /\.(mp4|m4v|mkv|webm|mov|avi|ts|m2ts|mts|mpg|mpeg|ogv)$/i;
+  var ONLINE_RE = /^https?:\/\//i;
   var UNSUPPORTED = "Cette fonction n'est pas disponible sur la télé pour l'instant.";
   var OK = function () { return Promise.resolve(null); };
 
@@ -30,6 +38,9 @@
   var hasSource = false;
   var wantPlay = false;
   var isVideoFile = false;
+  var isOnline = false;
+  var onlineAudioOnly = false;
+  var onlinePreferredHeight = null;
   var path = "";
   var mode = "direct";      // "direct" | "hls"
   var session = null;       // identifiant de la séance ffmpeg côté PC
@@ -37,9 +48,11 @@
   var duration = 0;         // durée totale du film (annoncée par le PC)
   var audioTracks = [];     // pistes audio annoncées par le PC
   var audioRank = null;     // piste audio choisie
+  var subtitleTracks = [];  // pistes de sous-titres texte annoncées par le PC
+  var subtitleId = null;    // piste de sous-titres sélectionnée
   var hls = null;
   var startAt = 0;          // position de départ demandée (reprise de lecture)
-  var coalescing = false;   // petite attente : la reprise de lecture arrive juste après `player_load`
+  var coalescing = false;   // attente brève : la reprise de lecture suit `player_load`
   var coalesceTimer = 0;
   var pendingSeek = null;   // saut à faire dès que le flux est prêt (temps local à l'élément)
   var restartTimer = 0;
@@ -50,6 +63,84 @@
   var degradedReason = null;
   var forceOverride = null;
   var hlsRetries = { network: 0, media: 0 };
+  var currentShader = "off";
+
+  /* --- Égaliseur Web Audio API ----------------------------------------------------------- */
+  var EQ_FREQS = [62, 115, 250, 450, 630, 1250, 2700, 5300, 7500, 13000];
+  var eqState = null;
+  var eqNodes = null;
+  var eqLoaded = false;
+
+  function ensureEqGraph() {
+    if (eqNodes) return eqNodes;
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    try {
+      var ctx = new AC();
+      var src = ctx.createMediaElementSource(video);
+      var bass = ctx.createBiquadFilter();
+      bass.type = "lowshelf";
+      bass.frequency.value = 85;
+      var clarity = ctx.createBiquadFilter();
+      clarity.type = "highshelf";
+      clarity.frequency.value = 4200;
+      var bands = EQ_FREQS.map(function (f) {
+        var b = ctx.createBiquadFilter();
+        b.type = "peaking";
+        b.frequency.value = f;
+        b.Q.value = 1.4;
+        return b;
+      });
+      var prev = src;
+      prev.connect(bass);
+      prev = bass;
+      bands.forEach(function (b) { prev.connect(b); prev = b; });
+      prev.connect(clarity);
+      clarity.connect(ctx.destination);
+      eqNodes = { ctx: ctx, bass: bass, clarity: clarity, bands: bands };
+      return eqNodes;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function applyEqConfig(cfg) {
+    if (!cfg) return;
+    var active = !!cfg.enabled && (
+      (cfg.bands && cfg.bands.some(function (g) { return Math.abs(g) > 0.05; })) ||
+      Number(cfg.bass_boost) > 0 || Number(cfg.clarity) > 0
+    );
+    if (!eqNodes && !active) return;
+    var g = ensureEqGraph();
+    if (!g) return;
+    if (g.ctx.state === "suspended") {
+      try { g.ctx.resume(); } catch (e) {}
+    }
+    var on = !!cfg.enabled;
+    g.bass.gain.value = on ? (Number(cfg.bass_boost) || 0) * 0.9 : 0;
+    g.clarity.gain.value = on ? (Number(cfg.clarity) || 0) * 0.8 : 0;
+    g.bands.forEach(function (node, idx) {
+      node.gain.value = on && cfg.bands ? (Number(cfg.bands[idx]) || 0) : 0;
+    });
+  }
+
+  function initEqAndShader() {
+    if (eqLoaded) return;
+    eqLoaded = true;
+    if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+      window.__TAURI_INTERNALS__.invoke("get_audio_equalizer_state", {})
+        .then(function (st) { eqState = st; if (st && st.config) applyEqConfig(st.config); })
+        .catch(function () {});
+      window.__TAURI_INTERNALS__.invoke("get_post_shader", {})
+        .then(function (sh) {
+          if (typeof sh === "string" && SHADER_CSS[sh]) {
+            currentShader = sh;
+            video.style.filter = SHADER_CSS[sh];
+          }
+        })
+        .catch(function () {});
+    }
+  }
 
   function emit(partial) {
     partial.ended = !!partial.ended;
@@ -57,6 +148,74 @@
   }
 
   function position() { return offset + (video.currentTime || 0); }
+
+  /* --- Sous-titres WebVTT --------------------------------------------------------------- */
+  function clearSubtitles() {
+    var existing = video.querySelectorAll("track");
+    for (var i = 0; i < existing.length; i++) existing[i].remove();
+  }
+
+  function applySubtitle(id) {
+    clearSubtitles();
+    subtitleId = id;
+    if (id === null || id === undefined || isOnline) return;
+    var track = null;
+    for (var i = 0; i < subtitleTracks.length; i++) {
+      if (subtitleTracks[i].id === id) { track = subtitleTracks[i]; break; }
+    }
+    if (!track || !track.text) return;
+    var el = document.createElement("track");
+    el.kind = "subtitles";
+    el.label = track.title || track.lang || ("Sous-titres " + (track.id + 1));
+    if (track.lang) el.srclang = track.lang;
+    el.src = "/_diffuser/subtitle?p=" + encodeURIComponent(path) +
+      "&stream=" + encodeURIComponent(track.stream_index) +
+      "&offset=" + encodeURIComponent(offset || 0);
+    el.default = true;
+    video.appendChild(el);
+    window.requestAnimationFrame(function () {
+      for (var j = 0; j < video.textTracks.length; j++) {
+        video.textTracks[j].mode = "showing";
+      }
+    });
+  }
+
+  /* --- Synchronisation audio secondaire (flux split 1080p) ------------------------------ */
+  function stopSplitAudio() {
+    if (!audioEl) return;
+    try { audioEl.pause(); } catch (e) {}
+    audioEl.removeAttribute("src");
+    try { audioEl.load(); } catch (e) {}
+  }
+
+  function ensureSplitAudio(src) {
+    if (!audioEl) {
+      audioEl = document.createElement("audio");
+      audioEl.preload = "auto";
+    }
+    audioEl.volume = video.volume;
+    audioEl.muted = video.muted;
+    audioEl.playbackRate = video.playbackRate;
+    audioEl.src = src;
+    try { audioEl.load(); } catch (e) {}
+  }
+
+  function syncSplitPlay() {
+    if (!audioEl || !audioEl.src) return;
+    if (Math.abs((audioEl.currentTime || 0) - (video.currentTime || 0)) > 0.25) {
+      try { audioEl.currentTime = video.currentTime || 0; } catch (e) {}
+    }
+    try {
+      var p = audioEl.play();
+      if (p && p.catch) p.catch(function () {});
+    } catch (e) {}
+  }
+
+  function syncSplitPause() {
+    if (audioEl && !audioEl.paused) {
+      try { audioEl.pause(); } catch (e) {}
+    }
+  }
 
   /* --- Ce que ce navigateur sait décoder (envoyé au PC avec chaque demande) ------------- */
   var caps = null;
@@ -89,7 +248,7 @@
     return caps;
   }
 
-  /* --- hls.js : chargé à la demande (navigateurs sans HLS natif) ------------------------ */
+  /* --- hls.js : chargé à la demande ------------------------------------------------------ */
   var hlsLoading = null;
   function ensureHlsJs() {
     if (window.Hls) return Promise.resolve(window.Hls);
@@ -139,6 +298,12 @@
     return 0;
   }
   video.addEventListener("timeupdate", function () {
+    if (audioEl && audioEl.src && !video.paused) {
+      var diff = Math.abs((audioEl.currentTime || 0) - (video.currentTime || 0));
+      if (diff > 0.35) {
+        try { audioEl.currentTime = video.currentTime || 0; } catch (e) {}
+      }
+    }
     var now = Date.now();
     if (now - lastTick < 250) return;
     lastTick = now;
@@ -151,19 +316,40 @@
     var buffered = bufferedEnd();
     if (buffered !== lastBuffered) { lastBuffered = buffered; emit({ buffered_seconds: buffered }); }
   });
-  video.addEventListener("play", function () { emit({ playing: true }); });
-  video.addEventListener("pause", function () { if (!video.ended && hasSource) emit({ playing: false }); });
-  video.addEventListener("waiting", function () { emit({ buffering: true }); });
-  video.addEventListener("playing", function () { emit({ buffering: false, playing: true }); });
+  video.addEventListener("play", function () {
+    if (eqNodes && eqNodes.ctx.state === "suspended") {
+      try { eqNodes.ctx.resume(); } catch (e) {}
+    }
+    syncSplitPlay();
+    emit({ playing: true });
+  });
+  video.addEventListener("pause", function () {
+    syncSplitPause();
+    if (!video.ended && hasSource) emit({ playing: false });
+  });
+  video.addEventListener("waiting", function () {
+    syncSplitPause();
+    emit({ buffering: true });
+  });
+  video.addEventListener("playing", function () {
+    syncSplitPlay();
+    emit({ buffering: false, playing: true });
+  });
   video.addEventListener("canplay", function () { emit({ buffering: false }); });
-  video.addEventListener("seeked", function () { emit({ position_seconds: position() }); });
+  video.addEventListener("seeked", function () {
+    if (audioEl && audioEl.src) {
+      try { audioEl.currentTime = video.currentTime || 0; } catch (e) {}
+    }
+    emit({ position_seconds: position() });
+  });
   video.addEventListener("ended", function () {
+    syncSplitPause();
     emit({ ended: true, playing: false, position_seconds: duration > 0 ? duration : position() });
   });
   video.addEventListener("error", function () {
-    if (!hasSource || hls) return; // avec hls.js, les erreurs passent par son gestionnaire
+    if (!hasSource || hls) return;
     var code = video.error && video.error.code;
-    if (mode === "direct" && (code === 3 || code === 4) && !degradedReason && !forceOverride) {
+    if (!isOnline && mode === "direct" && (code === 3 || code === 4) && !degradedReason && !forceOverride) {
       forceOverride = "transcode";
       begin(position());
       return;
@@ -177,8 +363,6 @@
     try { p = video.play(); } catch (e) { return; }
     if (p && p.catch) {
       p.catch(function (err) {
-        // Lecture automatique refusée (aucune touche pressée sur cette page) : l'interface
-        // affiche « pause », un appui sur OK relance la lecture.
         if (err && err.name === "NotAllowedError") emit({ playing: false });
       });
     }
@@ -200,6 +384,8 @@
 
   function resetVideo() {
     destroyHls();
+    stopSplitAudio();
+    clearSubtitles();
     try { video.pause(); } catch (e) { /* rien */ }
     video.removeAttribute("src");
     try { video.load(); } catch (e) { /* rien */ }
@@ -215,6 +401,8 @@
     wantPlay = false;
     hasSource = false;
     isVideoFile = false;
+    isOnline = false;
+    onlineAudioOnly = false;
     warnedAudio = false;
     warnedVideo = false;
     degradedReason = null;
@@ -225,6 +413,8 @@
     duration = 0;
     audioTracks = [];
     audioRank = null;
+    subtitleTracks = [];
+    subtitleId = null;
     hlsRetries = { network: 0, media: 0 };
     resetVideo();
   }
@@ -245,7 +435,7 @@
       } else {
         var detail = data.details ? " (" + data.details + ")" : "";
         destroyHls();
-        fail("Lecture impossible : le flux converti n'a pas pu être lu" + detail + ".");
+        fail("Lecture impossible : le flux n'a pas pu être lu" + detail + ".");
       }
     };
   }
@@ -270,7 +460,7 @@
         hls.loadSource(url);
         hls.attachMedia(video);
       } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-        video.src = url; // HLS natif (Safari, certaines télés)
+        video.src = url;
       } else {
         fail("Ce navigateur ne sait pas lire le flux HLS.");
         return;
@@ -290,8 +480,55 @@
     }
   }
 
-  // Demande au PC comment lire le fichier, puis démarre le flux.
+  function beginOnline(start) {
+    var myToken = ++token;
+    emit({ buffering: true });
+    destroyHls();
+    stopSplitAudio();
+    fetch("/_diffuser/online_play", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        url: path,
+        audio_only: onlineAudioOnly,
+        height: onlinePreferredHeight
+      })
+    }).then(function (res) {
+      return res.json().then(function (data) { return { ok: res.ok, status: res.status, data: data }; });
+    }).then(function (r) {
+      if (myToken !== token) return;
+      if (!r.ok) {
+        fail((r.data && r.data.message) || "Impossible de lire ce flux en ligne.");
+        return;
+      }
+      var d = r.data || {};
+      mode = d.is_hls ? "hls" : "direct";
+      offset = 0;
+      pendingSeek = start > 0.3 ? start : null;
+      if (d.is_hls || d.kind === "hls") {
+        attachHls(d.url, myToken);
+      } else if (d.kind === "split" && d.audio_url) {
+        ensureSplitAudio(d.audio_url);
+        video.src = d.url;
+        try { video.load(); } catch (e) {}
+        tryPlay();
+      } else {
+        video.src = d.url;
+        try { video.load(); } catch (e) {}
+        tryPlay();
+      }
+    }, function () {
+      if (myToken === token) fail("Connexion au PC perdue.");
+    });
+  }
+
   function begin(start, opts) {
+    initEqAndShader();
+    if (isOnline) {
+      beginOnline(start || 0);
+      return;
+    }
     opts = opts || {};
     var myToken = ++token;
     emit({ buffering: true });
@@ -329,6 +566,8 @@
     audioTracks = resp.audio || [];
     audioRank = null;
     for (var i = 0; i < audioTracks.length; i++) if (audioTracks[i].selected) audioRank = audioTracks[i].id;
+    subtitleTracks = resp.subtitles || [];
+    if (subtitleId !== null) applySubtitle(subtitleId);
     describe(resp);
     reportDuration();
     var local = requestedStart - offset;
@@ -342,27 +581,25 @@
     }
   }
 
-  function load(p) {
+  function load(p, mediaMode) {
     unload();
     hasSource = true;
     wantPlay = true;
     path = p;
-    isVideoFile = VIDEO_EXT.test(p);
+    isOnline = ONLINE_RE.test(p);
+    onlineAudioOnly = mediaMode === "audio";
+    isVideoFile = !onlineAudioOnly && (isOnline || VIDEO_EXT.test(p));
     startAt = 0;
-    // La reprise de lecture (`player_seek`) suit `player_load` de quelques ms : on attend un
-    // instant pour démarrer directement à la bonne position (une seule séance ffmpeg).
     coalescing = true;
     var myToken = token;
     coalesceTimer = window.setTimeout(function () {
       if (myToken !== token) return;
       coalescing = false;
       begin(startAt);
-    }, 180);
-    // Une vidéo démarrée sans surface d'affichage = interface du PC antérieure à ce lecteur
-    // (build non reconstruit) : on le dit au lieu de laisser un écran noir.
+    }, 240);
     window.setTimeout(function () {
       if (myToken === token && hasSource && isVideoFile && !video.parentNode && D.stale) D.stale();
-    }, 4000);
+    }, 4500);
   }
 
   function seekableEnd() {
@@ -373,9 +610,10 @@
     var target = Math.max(0, Number(seconds) || 0);
     if (duration > 0) target = Math.min(target, duration);
     if (coalescing) { startAt = target; return; }
-    if (mode === "direct") {
+    if (isOnline || mode === "direct") {
       if (video.readyState === 0) { pendingSeek = target; return; }
       try { video.currentTime = target; } catch (e) { pendingSeek = target; }
+      if (audioEl && audioEl.src) { try { audioEl.currentTime = target; } catch (e) {} }
       emit({ position_seconds: target });
       return;
     }
@@ -385,7 +623,6 @@
       emit({ position_seconds: target });
       return;
     }
-    // Hors de ce qui est déjà produit (ou avant le début de ce flux) : nouvelle séance à cet instant.
     emit({ position_seconds: target, buffering: true });
     window.clearTimeout(restartTimer);
     var myToken = token;
@@ -402,66 +639,131 @@
     });
   }
 
+  function subtitleTrackList() {
+    return subtitleTracks.map(function (s) {
+      var label = s.title || (s.lang ? s.lang.toUpperCase() : ("Piste " + (s.id + 1)));
+      if (s.forced) label += " (Forcé)";
+      return { id: s.id, lang: s.lang || null, title: label, selected: s.id === subtitleId };
+    });
+  }
+
   function command(cmd, a) {
     switch (cmd) {
-      case "player_load":
-      case "player_load_mode": load(String(a.path || "")); return OK();
+      case "player_load": load(String(a.path || ""), null); return OK();
+      case "player_load_mode": load(String(a.path || ""), String(a.mode || "")); return OK();
+      case "player_load_url": load(String(a.url || ""), null); return OK();
+      case "player_load_url_audio": load(String(a.url || ""), "audio"); return OK();
+      case "player_load_url_quality":
+        onlinePreferredHeight = (a && a.height !== undefined && a.height !== null) ? Number(a.height) : null;
+        if (a && a.url) path = String(a.url);
+        if (hasSource && isOnline) {
+          wantPlay = !video.paused || wantPlay;
+          begin(position());
+        }
+        return OK();
+      case "player_set_preferred_quality":
+        onlinePreferredHeight = (a && a.height !== undefined && a.height !== null) ? Number(a.height) : null;
+        return undefined; // aussi mémorisé sur le PC
       case "player_stop":
       case "player_unload": unload(); emit({ playing: false, buffering: false }); return OK();
       case "player_set_paused":
         wantPlay = !a.paused;
-        if (a.paused) { try { video.pause(); } catch (e) { /* rien */ } } else tryPlay();
+        if (a.paused) {
+          try { video.pause(); } catch (e) {}
+          syncSplitPause();
+        } else {
+          tryPlay();
+        }
         return OK();
       case "player_seek": seekTo(a.seconds); return OK();
       case "player_set_volume": {
         var v = Number(a.volume);
         if (v > 1) v = v / 100;
-        video.volume = Math.min(1, Math.max(0, isNaN(v) ? 1 : v));
+        var clamped = Math.min(1, Math.max(0, isNaN(v) ? 1 : v));
+        video.volume = clamped;
+        if (audioEl) audioEl.volume = clamped;
         return OK();
       }
-      case "player_set_muted": video.muted = !!a.muted; return OK();
-      case "player_set_rate": video.playbackRate = Math.min(4, Math.max(0.25, Number(a.rate) || 1)); return OK();
+      case "player_set_muted":
+        video.muted = !!a.muted;
+        if (audioEl) audioEl.muted = !!a.muted;
+        return OK();
+      case "player_set_rate": {
+        var rt = Math.min(4, Math.max(0.25, Number(a.rate) || 1));
+        video.playbackRate = rt;
+        if (audioEl) audioEl.playbackRate = rt;
+        return OK();
+      }
       case "player_set_display_mode": video.style.objectFit = FIT[a.mode] || "contain"; return OK();
-      case "player_list_tracks": return Promise.resolve({ audio: trackList(), subtitles: [] });
+      case "player_list_tracks": return Promise.resolve({ audio: trackList(), subtitles: subtitleTrackList() });
       case "player_set_audio_track": {
         var rank = Number(a.trackId);
-        if (mode === "hls" && hasSource && rank !== audioRank && audioTracks.some(function (t) { return t.id === rank; })) {
+        if (!isOnline && mode === "hls" && hasSource && rank !== audioRank && audioTracks.some(function (t) { return t.id === rank; })) {
           wantPlay = !video.paused || wantPlay;
           begin(position(), { audio: rank });
         }
         return OK();
       }
       case "player_set_subtitle_track":
+        applySubtitle(a.trackId === undefined || a.trackId === null ? null : Number(a.trackId));
+        return OK();
       case "player_attach_surface":
       case "player_resize_surface":
       case "player_ack_frame":
       case "player_redraw":
       case "player_set_render_scale":
       case "player_preview_audio_effects":
-      case "player_prefetch":
-      case "player_set_preferred_quality": return OK();
-      case "player_list_qualities": return Promise.resolve([]);
-      case "player_find_trailer": return Promise.resolve(null);
+      case "player_prefetch": return OK();
+      case "player_list_qualities":
+      case "player_find_trailer":
+      case "player_search_trailers": return undefined; // transmis au PC
       case "player_capture_screenshot":
       case "player_pull_frame":
-      case "player_extract_media":
-      case "player_load_url":
-      case "player_load_url_quality": return Promise.reject(UNSUPPORTED);
+      case "player_extract_media": return Promise.reject(UNSUPPORTED);
       default: return undefined;
     }
   }
 
-  // Sans objet sur une télé : fenêtre flottante du lecteur, « activité » partagée avec les amis.
-  var NO_OP = { close_player_window: 1, update_activity: 1, clear_activity: 1 };
+  var NO_OP = { close_player_window: 1, update_activity: 1, clear_activity: 1, player_set_paused: 0 };
 
   D.register(function (cmd, args) {
-    if (NO_OP[cmd]) return OK();
+    if (NO_OP[cmd] === 1) return OK();
+    if (cmd === "get_post_shader") return Promise.resolve(currentShader);
+    if (cmd === "set_post_shader") {
+      var preset = String((args && args.preset) || "off");
+      currentShader = SHADER_CSS[preset] ? preset : "off";
+      video.style.filter = SHADER_CSS[currentShader];
+      D.emit("post-shader-changed", currentShader);
+      return OK();
+    }
+    if (cmd === "apply_audio_equalizer" && args && args.config) {
+      applyEqConfig(args.config);
+      if (eqState) {
+        eqState = Object.assign({}, eqState, {
+          active_profile_id: args.activeProfileId || eqState.active_profile_id,
+          config: args.config
+        });
+        D.emit("audio-equalizer-changed", eqState);
+        return Promise.resolve(eqState);
+      }
+      return OK();
+    }
+    if (cmd === "select_audio_equalizer_profile" && eqState && args && args.profileId) {
+      var allProfiles = (eqState.builtin_presets || []).concat(eqState.custom_profiles || []);
+      var found = allProfiles.find(function (p) { return p.id === args.profileId; });
+      if (found) {
+        applyEqConfig(found.config);
+        eqState = Object.assign({}, eqState, { active_profile_id: found.id, config: found.config });
+        D.emit("audio-equalizer-changed", eqState);
+      }
+      return Promise.resolve(eqState);
+    }
     return cmd.indexOf("player_") === 0 ? command(cmd, args) : undefined;
   });
 
-  // Diagnostic (lecture directe) : le navigateur ouvre le fichier mais n'en décode qu'une partie.
+  // Diagnostic (lecture directe) : piste audio muette ou vidéo illisible.
   window.setInterval(function () {
-    if (!hasSource || video.paused || video.currentTime < 2 || mode !== "direct") return;
+    if (!hasSource || video.paused || video.currentTime < 2 || mode !== "direct" || isOnline) return;
     if (!warnedAudio && !video.muted && video.volume > 0 &&
         typeof video.webkitAudioDecodedByteCount === "number" && video.webkitAudioDecodedByteCount === 0) {
       warnedAudio = true;
@@ -483,10 +785,8 @@
   /* --- Pont avec l'interface (PlayerSurface) et la navigation ---------------------------- */
   window.__DIFFUSER_PLAYER__ = {
     element: video,
-    // Insère la vidéo dans le conteneur fourni ; renvoie la fonction de retrait.
     attach: function (host) {
       host.appendChild(video);
-      // Retirer un <video> du document le met en pause : on reprend si la lecture était voulue.
       if (hasSource && wantPlay && video.src) tryPlay();
       return function () { if (video.parentNode === host) host.removeChild(video); };
     },

@@ -245,12 +245,18 @@ const AetherFyPlayerControls = memo(function AetherFyPlayerControls({
 }: ControlsProps) {
   const { t } = useI18n();
   const { position, duration, buffered } = usePlayerProgress();
+  const [barLowered, setBarLowered] = useState(false);
   positionRef.current = position;
   const aheadSeconds = Math.max(0, buffered - position);
   const aheadLevel = aheadSeconds < 3 ? "low" : aheadSeconds < 10 ? "mid" : "ok";
 
   return (
-    <div className={`afy-controls${!isPlaying || isBuffering ? " afy-controls--visible" : ""}`}>
+    <>
+      <div
+        className={`afy-controls${
+          !isPlaying || isBuffering ? " afy-controls--visible" : ""
+        }${barLowered ? " afy-controls--lowered" : ""}`}
+      >
       <div
         className="afy-seek"
         title={
@@ -368,6 +374,14 @@ const AetherFyPlayerControls = memo(function AetherFyPlayerControls({
         <button
           type="button"
           className="afy-controls__btn"
+          onClick={() => setBarLowered(true)}
+          title={t("player.lowerBar")}
+        >
+          <ChevronDown size={16} />
+        </button>
+        <button
+          type="button"
+          className="afy-controls__btn"
           onClick={toggleLocalFs}
           title={t("aetherfy.watch.fullscreen")}
         >
@@ -391,6 +405,18 @@ const AetherFyPlayerControls = memo(function AetherFyPlayerControls({
         </button>
       </div>
     </div>
+    {barLowered && (
+      <button
+        type="button"
+        className="afy-controls-reveal"
+        onClick={() => setBarLowered(false)}
+        title={t("player.showBar")}
+        aria-label={t("player.showBar")}
+      >
+        <ChevronUp size={15} />
+      </button>
+    )}
+    </>
   );
 });
 
@@ -691,7 +717,18 @@ export function AetherFyWatchPage() {
       channel: v.channel ?? subscription?.name ?? undefined,
     }));
     const index = playlist.findIndex((v) => v.youtube_id === video.youtube_id);
-    playQueueBackgroundRef.current(items, index === -1 ? 0 : index);
+    let savedQuality: number | null = null;
+    try {
+      const v = localStorage.getItem(QUALITY_STORAGE_KEY);
+      savedQuality = v ? Number(v) : null;
+    } catch {
+      savedQuality = null;
+    }
+    void invoke("player_set_preferred_quality", { height: savedQuality })
+      .catch(() => {})
+      .finally(() => {
+        playQueueBackgroundRef.current(items, index === -1 ? 0 : index);
+      });
   }, [video, playlist, subscription?.name]);
 
   useEffect(() => {

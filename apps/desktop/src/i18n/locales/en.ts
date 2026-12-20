@@ -79,6 +79,9 @@ export const en = {
       suggested: "Suggested",
       continue: "Continue",
     },
+    splash: {
+      clickLogoHint: "Click the logo to continue",
+    },
     login: {
       whoAreYou: "Who are you?",
       profilesBack: "Profiles",
@@ -218,6 +221,9 @@ export const en = {
     hideFallbackIp: "Hide fallback IP",
     copyFallbackIp: "Copy fallback IP",
     maskedLinkLabel: "Protected link ready for QR code and copy",
+    recheckFirewallBtn: "Allow in Windows Firewall",
+    androidHttpsHint:
+      "Browsers show \"Not secure\" on plain LAN HTTP: enter an https:// URL (e.g. Tailscale HTTPS or tunnel) below for a trusted padlock. If Android fails to resolve \".local\" on this router, show the fallback IP to switch the QR code as well.",
   },
   diffuser: {
     title: "Cast (Diffuser)",
@@ -283,6 +289,19 @@ export const en = {
     showDeviceIps: "Show IPs",
     hideDeviceIps: "Hide IPs",
     maskedIp: "Hidden IP",
+    recheckFirewallBtn: "Allow in Windows Firewall",
+    androidHttpsHint:
+      "Browsers show \"Not secure\" on plain LAN HTTP: enter an https:// URL (e.g. Tailscale HTTPS or tunnel) below for a trusted padlock. If Android cannot resolve \".local\" on this router, show the fallback IP to switch the QR code too, or use the Android Diffuser app.",
+    entryTitle: "Choose your display mode",
+    entrySubtitle: "Select the interface preset best suited to your device before entering AetherVault Media.",
+    entryEnterBtn: "Enter interface",
+    entryHint: "You can switch modes on your next visit or after signing out.",
+    modeCloneTitle: "Clone",
+    modeCloneDesc: "Identical to your PC interface (keeps original theme and backdrop).",
+    modeModerateTitle: "Moderate",
+    modeModerateDesc: "Automatically enables the animated \"Square Sky\" backdrop.",
+    modeEcoTitle: "Simple data saver",
+    modeEcoDesc: "Disables the animated backdrop, applies the \"Milky Way\" image, and sets Panels & cards opacity to 100%.",
   },
   settings: {
     pageTitle: "Settings",
@@ -345,6 +364,8 @@ export const en = {
     queue: "Playback queue",
     noMedia: "Nothing playing",
     buffering: "Buffering…",
+    lowerBar: "Hide playback bar",
+    showBar: "Show playback bar",
     close: "Close player",
   },
   pages: {

@@ -7,31 +7,22 @@ import { useCallback, useEffect, useRef, useState } from "react";
 const HIDE_DELAY_MS = 3000;
 
 /**
- * Masquage automatique de la barre de contrôle du lecteur — correctif :
- * jusqu'ici, aucune logique de masquage n'existait, la barre restait
- * affichée en permanence, y compris en mode étendu/plein écran où elle
- * recouvre alors une partie de l'image en continu.
- *
- * Règles (toutes explicitement demandées) :
- * - apparition immédiate au moindre mouvement de souris (`onActivity`) ;
+ * Masquage automatique et manuel de la barre de contrôle du lecteur :
+ * - apparition immédiate au moindre mouvement de souris (`onActivity`), sauf
+ *   si l'utilisateur a explicitement baissé la barre via `lowerControls` ;
  * - disparition après `HIDE_DELAY_MS` d'inactivité ;
- * - toujours visible si la vidéo est en pause (`isPlaying` faux) ;
+ * - toujours visible si la vidéo est en pause (`isPlaying` faux), sauf si
+ *   baissée manuellement ;
  * - toujours visible tant que la souris survole la barre elle-même
  *   (`controlsHoverHandlers`, à poser sur le conteneur des contrôles).
  *
  * `active` permet à l'appelant de désactiver entièrement le masquage
- * (ex. mode "docké" réduit, où les contrôles sont dans le flux normal de
- * la mise en page plutôt qu'en recouvrement de la vidéo — les masquer y
- * laisserait un vide plutôt que de révéler l'image, voir `PlayerDock`) :
- * les contrôles restent alors toujours visibles, sans minuteur.
- *
- * Volontairement un hook autonome, sans dépendance à `PlayerContext` : il
- * ne fait que dériver une visibilité d'affichage à partir d'événements DOM
- * locaux et de deux booléens fournis par l'appelant — aucun état de
- * lecture n'est dupliqué ici.
+ * automatique : les contrôles restent alors visibles tant que l'utilisateur
+ * ne les baisse pas manuellement.
  */
 export function useControlsAutoHide(active: boolean, isPlaying: boolean) {
-  const [visible, setVisible] = useState(true);
+  const [autoVisible, setAutoVisible] = useState(true);
+  const [manuallyLowered, setManuallyLowered] = useState(false);
   const hideTimerRef = useRef<number | null>(null);
   const hoveringControlsRef = useRef(false);
 
@@ -47,12 +38,12 @@ export function useControlsAutoHide(active: boolean, isPlaying: boolean) {
     // Ni en pause, ni si la souris est sur la barre elle-même, ni si le
     // masquage est désactivé pour ce mode d'affichage.
     if (!active || !isPlaying || hoveringControlsRef.current) return;
-    hideTimerRef.current = window.setTimeout(() => setVisible(false), HIDE_DELAY_MS);
+    hideTimerRef.current = window.setTimeout(() => setAutoVisible(false), HIDE_DELAY_MS);
   }, [active, isPlaying, clearHideTimer]);
 
   /** À poser sur `onMouseMove` (et assimilés) de la zone du lecteur. */
   const onActivity = useCallback(() => {
-    setVisible(true);
+    setAutoVisible(true);
     scheduleHide();
   }, [scheduleHide]);
 
@@ -61,7 +52,7 @@ export function useControlsAutoHide(active: boolean, isPlaying: boolean) {
   // annulation du minuteur, sans attendre un mouvement de souris).
   useEffect(() => {
     if (!active || !isPlaying) {
-      setVisible(true);
+      setAutoVisible(true);
       clearHideTimer();
       return clearHideTimer;
     }
@@ -72,7 +63,7 @@ export function useControlsAutoHide(active: boolean, isPlaying: boolean) {
   const onControlsMouseEnter = useCallback(() => {
     hoveringControlsRef.current = true;
     clearHideTimer();
-    setVisible(true);
+    setAutoVisible(true);
   }, [clearHideTimer]);
 
   const onControlsMouseLeave = useCallback(() => {
@@ -80,9 +71,28 @@ export function useControlsAutoHide(active: boolean, isPlaying: boolean) {
     scheduleHide();
   }, [scheduleHide]);
 
+  /** Baisse manuellement la barre de lecture jusqu'à réouverture explicite. */
+  const lowerControls = useCallback(() => {
+    clearHideTimer();
+    hoveringControlsRef.current = false;
+    setManuallyLowered(true);
+    setAutoVisible(false);
+  }, [clearHideTimer]);
+
+  /** Remonte manuellement la barre de lecture après un masquage manuel. */
+  const raiseControls = useCallback(() => {
+    setManuallyLowered(false);
+    setAutoVisible(true);
+    scheduleHide();
+  }, [scheduleHide]);
+
   return {
     /** `true` : la barre de contrôle doit être affichée. */
-    visible,
+    visible: !manuallyLowered && autoVisible,
+    /** `true` : l'utilisateur a baissé manuellement la barre. */
+    manuallyLowered,
+    lowerControls,
+    raiseControls,
     /** À poser sur `onMouseMove` du conteneur englobant (vidéo + contrôles). */
     onActivity,
     /** À poser sur la barre de contrôle elle-même. */

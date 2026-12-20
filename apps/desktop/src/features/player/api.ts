@@ -13,6 +13,51 @@ export interface ExtractedMedia {
   audio_url: string | null;
 }
 
+export interface ClientCaps {
+  h264: boolean;
+  hevc: boolean;
+  hevc10: boolean;
+  av1: boolean;
+  vp9: boolean;
+  aac: boolean;
+  ac3: boolean;
+  eac3: boolean;
+  opus: boolean;
+  mp3: boolean;
+  flac: boolean;
+  hdr: boolean;
+  max_height: number | null;
+}
+
+export interface LocalAudioTrack {
+  id: number;
+  lang: string | null;
+  title: string | null;
+  codec: string;
+  channels: number;
+  selected: boolean;
+}
+
+export interface LocalSubtitleTrack {
+  id: number;
+  lang: string | null;
+  title: string | null;
+  text: boolean;
+  vttUrl: string | null;
+}
+
+export interface LocalPrepareResponse {
+  engine: "native" | "mpv";
+  mode: "direct" | "hls" | null;
+  url: string | null;
+  session: string | null;
+  offset: number;
+  duration: number;
+  audio: LocalAudioTrack[];
+  subtitles: LocalSubtitleTrack[];
+  reasons: string[];
+}
+
 export const playerApi = {
   load: (path: string) => invoke<void>("player_load", { path }),
   loadMode: (path: string, mode: string) => invoke("player_load_mode", { path, mode }),
@@ -46,6 +91,24 @@ export const playerApi = {
       physicalHeight,
     }),
   captureScreenshot: () => invoke<string>("player_capture_screenshot"),
+  saveScreenshotPng: (bytes: number[]) =>
+    invoke<string>("player_save_screenshot_png", { bytes }),
+  prepareLocal: (
+    path: string,
+    caps: ClientCaps,
+    start?: number | null,
+    audio?: number | null,
+    session?: string | null
+  ) =>
+    invoke<LocalPrepareResponse>("player_prepare_local", {
+      path,
+      caps,
+      start: start ?? null,
+      audio: audio ?? null,
+      session: session ?? null,
+    }),
+  stopLocalSession: (session: string) =>
+    invoke<void>("player_stop_local_session", { session }),
   listTracks: () =>
     invoke<{ audio: PlayerTrack[]; subtitles: PlayerTrack[] }>("player_list_tracks"),
   setAudioTrack: (id: number) => invoke<void>("player_set_audio_track", { trackId: id }),

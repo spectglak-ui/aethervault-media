@@ -79,6 +79,27 @@ pub fn run() {
         .manage(remote::RemoteManager::default())
         // 0.8.x — Diffuser : manager du serveur web (interface vers télé / navigateur).
         .manage(diffuser::DiffuserManager::default())
+        // Piste B — serveur loopback 127.0.0.1 pour lecture vidéo GPU <video> + remux HLS.
+        .manage(services::local_media_server::LocalMediaManager::default())
+        .on_window_event(|window, event| {
+            // Fermer la fenêtre principale met fin à tout processus/WebView2 secondaire
+            // afin qu'aucune instance fantôme ne reste résidente en mémoire.
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(state) = window.try_state::<AppState>() {
+                    if let Ok(engine) = state.playback_engine.handle() {
+                        let _ = engine.stop();
+                    }
+                }
+                if let Some(local) = window.try_state::<services::local_media_server::LocalMediaManager>() {
+                    if let Ok(guard) = local.0.try_lock() {
+                        if let Some(server) = guard.as_ref() {
+                            server.shutdown();
+                        }
+                    }
+                }
+                window.app_handle().exit(0);
+            }
+        })
         .setup(|app| {
             let handle = app.handle().clone();
             // Répertoire de données de l'application (ex. %APPDATA%\com.aethervault.media
@@ -352,12 +373,17 @@ pub fn run() {
             commands::reading::reading_create_library,
             commands::reading::reading_rename_library,
             commands::reading::reading_delete_library,
+            commands::reading::reading_list_folders,
             commands::reading::reading_add_folder,
             commands::reading::reading_remove_folder,
             commands::reading::reading_scan_library,
             commands::reading::reading_list_books,
             commands::reading::reading_get_book,
             commands::reading::reading_get_page,
+            commands::reading::reading_get_page_batch,
+            commands::reading::reading_read_binary,
+            commands::reading::reading_save_book_meta,
+            commands::reading::reading_list_progress_by_library,
             commands::reading::reading_get_progress,
             commands::reading::reading_save_progress,
             commands::reading::reading_list_continue,
@@ -441,6 +467,9 @@ pub fn run() {
             commands::playback::player_resize_surface,
             commands::playback::player_ack_frame,
             commands::playback::player_capture_screenshot,
+            commands::playback::player_save_screenshot_png,
+            commands::playback::player_prepare_local,
+            commands::playback::player_stop_local_session,
             commands::playback::player_list_tracks,
             commands::playback::player_set_audio_track,
             commands::playback::player_set_subtitle_track,
