@@ -109,6 +109,10 @@ fn video_copy_issue(v: &VideoInfo, caps: &ClientCaps) -> Option<String> {
                 Some("H.264 non lu par ce navigateur".into())
             } else if v.bit_depth > 8 {
                 Some(format!("H.264 {} bits non lu par la plupart des navigateurs", v.bit_depth))
+            } else if !v.pix_fmt.is_empty()
+                && !matches!(v.pix_fmt.as_str(), "yuv420p" | "yuvj420p" | "nv12")
+            {
+                Some(format!("format pixel {} non lu par ce navigateur → H.264", v.pix_fmt))
             } else if hdr_unsupported {
                 Some("HDR sur un écran SDR → conversion des couleurs".into())
             } else {
@@ -120,6 +124,13 @@ fn video_copy_issue(v: &VideoInfo, caps: &ClientCaps) -> Option<String> {
                 Some("H.265 non décodé par ce navigateur → H.264".into())
             } else if v.bit_depth > 8 && !caps.hevc10 {
                 Some("H.265 10 bits non décodé par ce navigateur → H.264".into())
+            } else if !v.pix_fmt.is_empty()
+                && !matches!(
+                    v.pix_fmt.as_str(),
+                    "yuv420p" | "yuvj420p" | "nv12" | "yuv420p10le" | "p010le"
+                )
+            {
+                Some(format!("format pixel {} non lu par ce navigateur → H.264", v.pix_fmt))
             } else if hdr_unsupported {
                 Some("HDR sur un écran SDR → conversion des couleurs".into())
             } else {
@@ -276,6 +287,9 @@ pub fn ffmpeg_args(plan: &Plan, info: &MediaInfo, audio_rank: Option<usize>, cx:
     let transcode = plan.video == VideoAction::Transcode;
     if transcode {
         a.extend(["-hwaccel".into(), "auto".into()]);
+    } else {
+        // Assainit les horodatages manquants/irréguliers de certains MKV avant fragmentation fMP4.
+        a.extend(["-fflags".into(), "+genpts".into()]);
     }
     if cx.start > 0.05 {
         a.extend(["-ss".into(), format!("{:.3}", cx.start)]);
@@ -540,6 +554,16 @@ mod tests {
         let plan = decide(&info, &caps(), "mkv", Some(1), Force::Auto);
         let a = args_for(H264_AC3_MKV, &plan, Some(1), 0.0, Encoder::X264).join(" ");
         assert!(a.contains("-map 0:2"), "flux 2 = piste AAC anglaise : {a}");
+        assert!(a.contains("-fflags +genpts"));
         let _ = info;
+    }
+
+    #[test]
+    fn h264_422_pix_fmt_triggers_transcode_to_yuv420p() {
+        let mut info = parse_ffprobe(H264_AAC_MP4).unwrap();
+        info.video.as_mut().unwrap().pix_fmt = "yuv422p".into();
+        let plan = decide(&info, &caps(), "mp4", None, Force::Auto);
+        assert_eq!(plan.video, VideoAction::Transcode);
+        assert!(!plan.direct);
     }
 }

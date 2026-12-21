@@ -136,22 +136,10 @@ pub fn run() {
                 "AetherVault Media démarre — base de données : {:?}",
                 database_path
             );
-            // 0.3.0 : fenêtre « quasi-max » dès le démarrage — inset de 4 px de
-            // la zone de travail : jamais l'état « maximisé » (artefacts DWM
-            // après les transitions plein écran), jamais en contact avec les
-            // bords de l'écran ni la barre des tâches.
+            // 0.3.0+ : fenêtre ajustée bord-à-bord à la zone de travail (bords de l'écran
+            // + barre des tâches respectés au pixel près, sans état « maximisé » DWM).
             if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unmaximize();
-                if let Ok(Some(monitor)) = window.primary_monitor() {
-                    let work_area = monitor.work_area();
-                    let margin = 4i32;
-                    let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize {
-                        width: (work_area.size.width as i32 - 2 * margin).max(800) as u32,
-                        height: (work_area.size.height as i32 - 2 * margin).max(600) as u32,
-                    }));
-                    // 0.3.0 : centrage explicite — garantit des marges symétriques.
-                    let _ = window.center();
-                }
+                let _ = commands::window::snap_window_to_work_area(&window);
             }
                         let scanning_libraries = std::sync::Arc::new(std::sync::Mutex::new(
                 std::collections::HashSet::new(),
@@ -486,6 +474,9 @@ pub fn run() {
             commands::window::toggle_floating_player,
             commands::window::mark_player_ready,
             commands::window::close_player_window,
+            commands::window::fit_window_to_work_area,
+            commands::window::is_window_work_area_fitted,
+            commands::window::toggle_window_work_area,
             commands::share::share_start,
             commands::share::share_stop,
             commands::share::share_receive,

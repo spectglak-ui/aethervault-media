@@ -230,6 +230,9 @@
     try { hdr = !!(window.matchMedia && window.matchMedia("(dynamic-range: high)").matches); } catch (e) { /* rien */ }
     var dpr = window.devicePixelRatio || 1;
     var h = Math.round(Math.min(window.screen.width || 1920, window.screen.height || 1080) * dpr);
+    // Sur TV connectées (Samsung Tizen, LG webOS), MSE rejette souvent AC-3 / E-AC-3 / FLAC
+    // dans les segments fMP4 (bufferAppendError) bien que isTypeSupported réponde true.
+    var isSmartTv = /\b(tizen|smart-tv|web0s|webos)\b/i.test(navigator.userAgent || "");
     caps = {
       h264: supported('video/mp4; codecs="avc1.640028"'),
       hevc: supported('video/mp4; codecs="hvc1.1.6.L120.B0"') || supported('video/mp4; codecs="hev1.1.6.L120.B0"'),
@@ -237,15 +240,33 @@
       av1: supported('video/mp4; codecs="av01.0.08M.08"'),
       vp9: supported('video/mp4; codecs="vp09.00.10.08"'),
       aac: supported('audio/mp4; codecs="mp4a.40.2"'),
-      ac3: supported('audio/mp4; codecs="ac-3"'),
-      eac3: supported('audio/mp4; codecs="ec-3"'),
+      ac3: !isSmartTv && supported('audio/mp4; codecs="ac-3"'),
+      eac3: !isSmartTv && supported('audio/mp4; codecs="ec-3"'),
       opus: supported('audio/mp4; codecs="opus"'),
       mp3: supported('audio/mp4; codecs="mp4a.6B"') || supported('audio/mp4; codecs="mp4a.69"') || supported('audio/mp4; codecs="mp3"'),
-      flac: supported('audio/mp4; codecs="fLaC"') || supported('audio/mp4; codecs="flac"'),
+      flac: !isSmartTv && (supported('audio/mp4; codecs="fLaC"') || supported('audio/mp4; codecs="flac"')),
       hdr: hdr,
       max_height: Math.max(480, Math.min(2160, h))
     };
     return caps;
+  }
+  function safeBaselineCaps() {
+    var c = detectCaps();
+    return {
+      h264: true,
+      hevc: false,
+      hevc10: false,
+      av1: false,
+      vp9: false,
+      aac: true,
+      ac3: false,
+      eac3: false,
+      opus: false,
+      mp3: c.mp3,
+      flac: false,
+      hdr: false,
+      max_height: c.max_height
+    };
   }
 
   /* --- hls.js : chargé à la demande ------------------------------------------------------ */
@@ -429,13 +450,24 @@
       if (data.type === Hls.ErrorTypes.NETWORK_ERROR && hlsRetries.network < 3) {
         hlsRetries.network++;
         window.setTimeout(function () { if (hls && myToken === token) hls.startLoad(); }, 800);
-      } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && hlsRetries.media < 2) {
+      } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && hlsRetries.media < 1) {
         hlsRetries.media++;
         if (hls) hls.recoverMediaError();
+      } else if (
+        data.type === Hls.ErrorTypes.MEDIA_ERROR &&
+        !isOnline &&
+        !degradedReason &&
+        forceOverride !== "transcode"
+      ) {
+        forceOverride = "transcode";
+        if (D.notice) {
+          D.notice("Flux incompatible avec le décodeur TV : conversion automatique en cours…", 5000);
+        }
+        begin(position());
       } else {
         var detail = data.details ? " (" + data.details + ")" : "";
         destroyHls();
-        fail("Lecture impossible : le flux n'a pas pu être lu" + detail + ".");
+        fail("Le flux n'a pas pu être lu" + detail + ".");
       }
     };
   }
@@ -535,7 +567,8 @@
     var previous = session;
     session = null;
     destroyHls();
-    var body = { path: path, caps: detectCaps(), start: start > 0.5 ? start : 0, session: previous || undefined };
+    var reqCaps = forceOverride === "transcode" ? safeBaselineCaps() : detectCaps();
+    var body = { path: path, caps: reqCaps, start: start > 0.5 ? start : 0, session: previous || undefined };
     var wanted = opts.audio !== undefined ? opts.audio : audioRank;
     if (wanted !== null && wanted !== undefined) body.audio = wanted;
     var force = forceOverride || new URLSearchParams(window.location.search).get("force");

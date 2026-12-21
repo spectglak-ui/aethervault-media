@@ -1,34 +1,50 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Copy, Minus, Square, X } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { IconButton } from "@aethervault/ui-kit";
 import { useI18n } from "../i18n";
+import { isFittedToWorkArea, toggleWorkAreaMaximize } from "../window/nearMax";
 
 /**
- * Boutons réduire / agrandir / fermer de la fenêtre principale frameless
- * (Étape 7) — remplacent la barre de titre native une fois
- * `"decorations": false` activé dans tauri.conf.json. L'état « agrandi »
- * est resynchronisé à chaque redimensionnement pour basculer l'icône.
+ * Boutons réduire / ajuster à l'écran / fermer de la fenêtre principale frameless
+ * (`"decorations": false` dans tauri.conf.json). L'agrandissement épouse
+ * strictement la zone de travail (bords d'écran + barre des tâches) sans
+ * déclencher les artefacts DWM du mode maximisé natif.
  */
 export function WindowControls() {
   const { t } = useI18n();
-  const [maximized, setMaximized] = useState(false);
+  const [maximized, setMaximized] = useState(true);
+
+  const syncState = useCallback(() => {
+    void isFittedToWorkArea().then(setMaximized).catch(() => {});
+  }, []);
 
   useEffect(() => {
     const win = getCurrentWindow();
-    win.isMaximized().then(setMaximized).catch(() => {});
-    let unlisten: (() => void) | undefined;
-    win
-      .onResized(() => {
-        win.isMaximized().then(setMaximized).catch(() => {});
-      })
+    syncState();
+    let unlistenResize: (() => void) | undefined;
+    let unlistenMove: (() => void) | undefined;
+    void win
+      .onResized(() => syncState())
       .then((fn) => {
-        unlisten = fn;
+        unlistenResize = fn;
       });
-    return () => unlisten?.();
-  }, []);
+    void win
+      .onMoved(() => syncState())
+      .then((fn) => {
+        unlistenMove = fn;
+      });
+    return () => {
+      unlistenResize?.();
+      unlistenMove?.();
+    };
+  }, [syncState]);
 
   const win = getCurrentWindow();
+
+  const handleToggleMaximize = () => {
+    void toggleWorkAreaMaximize().then(setMaximized).catch(() => syncState());
+  };
 
   return (
     <div className="avm-window-controls">
@@ -37,7 +53,7 @@ export function WindowControls() {
       </IconButton>
       <IconButton
         label={maximized ? t("window.restore") : t("window.maximize")}
-        onClick={() => void win.toggleMaximize()}
+        onClick={handleToggleMaximize}
       >
         {maximized ? <Copy size={13} /> : <Square size={13} />}
       </IconButton>

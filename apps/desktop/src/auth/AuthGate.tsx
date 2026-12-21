@@ -895,10 +895,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [loginState, setLoginState] = useState<LoginState | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // 0.3.0 : fenêtre « quasi-max » dès le démarrage (l'écran de connexion
-  // s'affiche avant l'AppShell — l'effet doit donc vivre ici).
+  // Fenêtre ajustée bord-à-bord à la zone de travail dès le démarrage (l'écran
+  // de connexion s'affiche avant l'AppShell — une resynchro brève suit le premier rendu DWM).
   useEffect(() => {
     void applyNearMax();
+    const timer = window.setTimeout(() => void applyNearMax(), 120);
+    return () => window.clearTimeout(timer);
   }, []);
 
   useEffect(() => {
