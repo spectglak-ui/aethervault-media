@@ -1,188 +1,289 @@
-# AetherVault Media
-
 <div align="center">
 
 ![AetherVault Media](https://github.com/user-attachments/assets/7e06c1df-64e5-432f-8955-c7d7f95c328f)
 
-**Votre médiathèque personnelle, locale et sous votre contrôle**
+# AetherVault Media
 
-[![Dernière version](https://img.shields.io/github/v/release/spectglak-ui/aethervault-media?label=version&color=7c5cff)](https://github.com/spectglak-ui/aethervault-media/releases/latest)
-[![Licence MIT](https://img.shields.io/badge/Licence-MIT-yellow.svg)](LICENSE.txt)
-![Plateformes](https://img.shields.io/badge/Plateformes-Windows%20%7C%20macOS%20%7C%20Linux-informational)
-[![Rust](https://img.shields.io/badge/Backend-Rust-CE422B?logo=rust)](https://www.rust-lang.org/)
-[![TypeScript](https://img.shields.io/badge/Frontend-TypeScript-3178C6?logo=typescript)](https://www.typescriptlang.org/)
-[![Tauri](https://img.shields.io/badge/Framework-Tauri%202-FFC131?logo=tauri)](https://tauri.app/)
+**Le centre multimédia personnel local-first : cinéma, séries, anime, musique, TV en direct, lecture numérique, diffusion sur TV et coffre chiffré — réunis dans une seule application.**
 
-[Télécharger](#télécharger) · [Fonctionnalités](#fonctionnalités) · [Développement](#développement) · [Contribuer](#contribuer)
+[![Site officiel](https://img.shields.io/badge/Site%20officiel-aethervault-7c5cff?style=for-the-badge)](https://spectglak-ui.github.io/aethervault-website/#/)
+[![Dernière version](https://img.shields.io/github/v/release/spectglak-ui/aethervault-media?style=for-the-badge&label=release&color=5b6cff)](https://github.com/spectglak-ui/aethervault-media/releases/latest)
+[![Licence MIT](https://img.shields.io/badge/Licence-MIT-f5b841?style=for-the-badge)](LICENSE.txt)
+![Plateformes](https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-1f2937?style=for-the-badge)
+
+[![Rust](https://img.shields.io/badge/Backend-Rust%20%2B%20Tauri%202-CE422B?logo=rust&logoColor=white)](https://tauri.app/)
+[![React](https://img.shields.io/badge/Frontend-React%2018%20%2B%20TypeScript-3178C6?logo=react&logoColor=white)](https://react.dev/)
+[![SQLite](https://img.shields.io/badge/Base%20locale-SQLite%20WAL-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
+
+[Présentation](#-présentation) · [Téléchargement](#-téléchargement--écosystème) · [Fonctionnalités complètes](#-fonctionnalités-complètes) · [Architecture](#️-architecture--stack-technique) · [Développement](#-développement) · [Licence](#-licence)
 
 </div>
 
 ---
 
-## Présentation
+## ✨ Présentation
 
-**AetherVault Media** est une application de bureau qui réunit films, séries, anime, documentaires, musique, TV en direct et lecture numérique dans une seule interface moderne. Votre bibliothèque reste sur votre machine : pas de compte obligatoire, pas de cloud imposé.
+**AetherVault Media** est une application de bureau conçue selon une philosophie **100 % local-first** : vos films, séries, animés, documentaires, musiques, chaînes TV, livres/mangas et archives privées restent sur votre machine, sans compte obligatoire ni dépendance au cloud.
 
-- **Local d'abord** : base SQLite embarquée, aucune inscription requise
-- **Tout-en-un** : bibliothèque, lecteurs vidéo / audio / lecture numérique, TV en direct, musique et vidéos en ligne
-- **Pensée pour plusieurs personnes** : profils avec mot de passe ou PIN, progression et notes par profil
-- **Confidentialité** : coffre privé chiffré (Argon2id + AES-256-GCM)
-- **Se pilote de partout** : télécommande sur téléphone, diffusion de l'interface sur la télé
-- **Multiplateforme** : Windows, macOS et Linux, interface en français et en anglais
+Propulsée par **Rust + Tauri 2** en backend et **React + TypeScript** en frontend, l'application combine la fluidité d'un lecteur natif accéléré au GPU, la richesse d'un serveur multimédia domestique avec transcodage à la volée, et un niveau avancé de personnalisation et de confidentialité.
+
+### Pourquoi AetherVault Media ?
+
+- 🔒 **Souveraineté des données** : base SQLite locale (mode WAL), aucun traçage, aucune inscription imposée.
+- 🎬 **Médiathèque unifiée** : Films, Séries, Animés, Documentaires, Musique & Vidéos en ligne, IPTV, Lecture numérique et Coffre privé chiffré.
+- 🚀 **Moteur de lecture hybride** : lecture GPU HTML5/HLS avec bascule transparente vers **libmpv** (`hwdec`) et égaliseur audio 10 bandes intégré.
+- 📺 **Serveur « Diffuser » intégré** : affichez et pilotez votre médiathèque depuis le navigateur d'une Smart TV, d'un smartphone ou de l'application Android compagnon, avec remux/transcodage **ffmpeg** automatique.
+- 👥 **Multi-profils & Coffre chiffré** : sessions séparées par mot de passe ou code PIN, et coffre fort Argon2id + AES-256-GCM pour les photos et vidéos sensibles.
+- 🎨 **Identité visuelle soignée** : écran d'accueil 3D interactif (Three.js), thèmes transparents configurables, fonds animés intégrés, sons d'interface synthétisés et support bilingue **Français / Anglais**.
+
+<div align="center">
 
 <img width="1914" height="1032" alt="Capture d'écran d'AetherVault Media : page d'accueil avec la bibliothèque" src="https://github.com/user-attachments/assets/5f57929d-74e4-4baf-8b9d-9108865f2f29" />
 
-## Télécharger
+</div>
 
-Les installateurs sont publiés pour chaque version sur la page des [**Releases**](https://github.com/spectglak-ui/aethervault-media/releases/latest).
+---
 
-| Système | Installateur |
-|---|---|
-| Windows | `.exe` (NSIS) |
-| macOS | `.dmg` (universel : Intel et Apple Silicon) |
-| Linux | `.deb` ou `.AppImage` |
+## 📦 Téléchargement & Écosystème
 
-Nous avons un autre projet en lien direct avec AetherVault Média : il s'agit de sa version « Diffusion » adaptée pour Android. https://github.com/spectglak-ui/aethervault-diffusion-android
+### Installateurs Desktop
 
-<img width="6912" height="1659" alt="vault" src="https://github.com/user-attachments/assets/8553bb9b-df3f-4db4-b7be-3d08f04d8f39" />
+Les paquets prêts à l'emploi sont publiés à chaque version sur la page [**Releases**](https://github.com/spectglak-ui/aethervault-media/releases/latest) et depuis le [**site officiel**](https://spectglak-ui.github.io/aethervault-website/#/).
 
-Pour la lecture vidéo complète, l'application s'appuie sur **libmpv** (voir [Prérequis](#prérequis)). Les nouveautés de chaque version sont détaillées dans le [changelog](CHANGELOG.md).
+| Plateforme | Format | Détails |
+|---|---|---|
+| **Windows** | `.exe` (NSIS) | Installateur complet + mise à jour intégrée |
+| **macOS** | `.dmg` | Binaire universel (Apple Silicon & Intel) |
+| **Linux** | `.deb` / `.AppImage` | Paquet Debian/Ubuntu & binaire portable |
 
-## Fonctionnalités
+### Écosystème & Prérequis runtime
 
-### Bibliothèque et découverte
+- **Application compagnon Android** : [**AetherVault Diffusion Android**](https://github.com/spectglak-ui/aethervault-diffusion-android) permet d'utiliser la fonction **Diffuser** directement depuis un appareil Android ou Android TV.
+- **libmpv** : requis pour le décodage matériel complet des formats complexes (H.265 10-bit, sous-titres PGS/ASS, audio multicanal).
+- **ffmpeg / ffprobe** *(optionnel, installable en un clic sous Windows dans Paramètres → Diffuser)* : active le remux HLS, la conversion HDR → SDR et le transcodage à la volée vers les navigateurs et téléviseurs.
 
-- Catégories Films, Séries, Animés, Documentaires, avec détection des saisons, épisodes, tomes et chapitres
-- Importation et surveillance des dossiers : les nouveaux fichiers sont repérés automatiquement
-- Métadonnées, affiches et illustrations issues de sources en ligne ou locales (certaines fonctions, comme les sagas, demandent une clé API TMDB)
-- **Recherche avancée** : filtres par type, genre, année ou décennie, acteur, réalisateur, saga, résolution, codec et langue audio, avec compteurs en direct
-- **Collections intelligentes** créées et tenues à jour automatiquement (saga, genre, réalisateur, acteur, studio, décennie, qualité d'image, mieux notés)
+<div align="center">
 
-### Suivi de visionnage
+<img width="6912" height="1659" alt="AetherVault Vault Banner" src="https://github.com/user-attachments/assets/8553bb9b-df3f-4db4-b7be-3d08f04d8f39" />
 
-- Statuts automatiques **À voir / En cours / Vu**, par profil, avec reprise à la position exacte
-- Détection du générique de fin pour décider intelligemment quand un épisode est « Vu »
-- **Watchlist** et **notes de 0,5 à 5 étoiles** par profil
-- **Time Capsule** : statistiques de visionnage (heures regardées, top annuel, comparaison avec l'an dernier)
+</div>
 
-### Lecture
+---
 
-- Lecture vidéo avec **libmpv** et accélération matérielle lorsqu'elle est disponible
-- Lecture audio avec **spatialisation à quatre niveaux** et **ambiance cinéma** (graves, voix, réverbération), comparables en A/B
-- Fenêtre de lecteur séparée et mode image dans l'image (PiP)
-- Lecture numérique (dont CBZ) avec reprise et suivi de progression
-- Préchargement du média suivant, enchaînement automatique, barre de progression
+## 🚀 Fonctionnalités complètes
 
-> **Conseil audio (Windows)** : pour une expérience sonore optimale, essayez [FxSound](https://github.com/fxsound2/fxsound-app), un égaliseur et amplificateur audio open-source.
+<details open>
+<summary><strong>1. Bibliothèque locale, métadonnées & découverte intelligente</strong></summary>
 
-### AetherFy : vidéos et musique en ligne
+- **Organisation multi-catégories** : **Films**, **Séries**, **Animés** et **Documentaires**, avec reconnaissance automatique des saisons, épisodes, vignettes en grille ou liste et fiches détaillées.
+- **Importation & surveillance temps réel** : ajout de dossiers locaux ou de partages réseau **NAS SMB/CIFS** (stockage sécurisé des identifiants via le Gestionnaire d'identification Windows), scan automatique au démarrage/changement de fichiers (`notify`).
+- **Booster de fin de scan** : présentation interactive des nouveaux films, séries, animés ou documentaires ajoutés sous forme de boosters / tickets à collectionner dès la fin d'une analyse.
+- **Enrichissement TMDB & personnalisation** :
+  - Récupération des synopsis, distributions, réalisateurs, notes et sagas.
+  - **Sélecteur d'affiche TMDB** : remplacez librement l'affiche d'un titre parmi les visuels disponibles.
+  - **Sélecteur de bande-annonce YouTube** : choisissez la bande-annonce associée à chaque œuvre (et activez leur lecture en arrière-plan dans le Héro d'accueil).
+- **Recherche avancée à facettes** : filtrage multicritère en direct avec compteurs (type, genre, année ou décennie, acteur, réalisateur, saga, résolution, codec vidéo, langue audio) + recherche instantanée dans la barre globale.
+- **Collections & Collections intelligentes** : création de collections manuelles + collections dynamiques générées automatiquement par **saga, genre, réalisateur, acteur, studio, décennie, qualité d'image et mieux notés**.
 
-- Navigation par chaînes (vidéos, Shorts, playlists), recherche et abonnements
-- Playlists locales, file de lecture, mode PiP, barre de préchargement
-- Lecteur musique dédié avec suivi de playlist
+</details>
 
-### TV en direct
+<details open>
+<summary><strong>2. Suivi de visionnage, profils & Time Capsule</strong></summary>
 
-- Chaînes IPTV à partir de listes M3U, avec grille de chaînes et lecteur dédié
+- **Multi-profils isolés** : chaque utilisateur dispose de sa propre progression, ses favoris, sa Watchlist, ses notes et ses statistiques, avec protection optionnelle par **mot de passe** ou **code PIN**.
+- **Statuts intelligents (`À voir` / `En cours` / `Vu`)** :
+  - Reprise exacte à la seconde près (bouton adaptatif *Lecture / Reprendre / Épisode suivant*).
+  - **Détection intelligente de fin** (`intro_detector`) : bascule automatiquement en « Vu » à l'approche du générique de fin ou en fin de lecture, sans jamais rétrograder un média déjà vu.
+  - Bascule manuelle *Marquer comme vu / non vu* sur un film, un épisode ou une saison/série complète.
+- **Watchlist & Notation** : liste « À regarder » filtrable et notes de **0,5 à 5 étoiles** par profil.
+- **Time Capsule (Statistiques)** : heures regardées, top annuel, genres préférés, comparatifs historiques et sessions de lecture.
+- **Amis locaux** : ajout de profils en amis et suivi de l'activité de visionnage récente.
 
-### Partage, télécommande et diffusion
+</details>
 
-- **Partage par code** : sélectionnez un film ou un épisode, envoyez le code `AVM-…` à un ami (valable 10 minutes, usage unique, flux chiffré AES-256-GCM). Le transfert se fait en pair à pair, avec une option « LAN uniquement » qui n'expose rien sur Internet.
-- **Télécommande mobile** : appairage par QR code, pilotage depuis le téléphone sur le réseau local.
-- **Diffuser** : affichez l'interface sur le navigateur de votre télé et pilotez la lecture à distance. ffmpeg convertit à la volée les formats que la télé ne sait pas lire.
+<details open>
+<summary><strong>3. Lecteur Vidéo & Audio haute performance</strong></summary>
 
-> Sous Windows, un réseau Wi-Fi classé « Public » peut bloquer la télé et la télécommande à cause du pare-feu. Un diagnostic réseau est intégré aux Paramètres.
+- **Architecture hybride GPU + `libmpv`** :
+  - Lecture native HTML5/HLS accélérée matériellement lorsque le flux est compatible pour minimiser la charge CPU/RAM.
+  - Bascule automatique et transparente vers **libmpv** (`hwdec`) si le conteneur, le codec ou un sous-titre image (PGS/VobSub) l'exige.
+- **Contrôles de lecture complets** :
+  - Fenêtre de lecteur indépendante ou intégrée, **mode Picture-in-Picture (PiP)**, bouton manuel pour réduire/abaisser la barre de contrôle.
+  - Sélection des pistes audio et sous-titres (dont extraction WebVTT à la volée), modes d'affichage (*Contenir*, *Couvrir*, *Étirer*, *Original*), vitesse de lecture, capture d'écran, filtres image post-traitement (*shaders*).
+  - **Préchargement du média suivant** (configurable par type de contenu) et enchaînement automatique d'épisodes.
+- **Suite Audio & Égaliseur 10 bandes intégré** :
+  - **Égaliseur 10 bandes** (`62 Hz` à `13 kHz`) + réglages **Clarté**, **Ambiance**, **Son surround**, **Boost dynamique** et **Amplification des basses**.
+  - Création, sauvegarde et suppression de profils audio personnalisés dans les Paramètres, avec **raccourci direct dans les lecteurs** vidéo et musique pour changer de profil en un clic.
+  - **Spatialisation à 4 niveaux** et **Ambiance cinéma** avec comparaison instantanée **A/B** en cours d'écoute.
 
-### Personnalisation
+</details>
 
-- Thème Transparent entièrement configurable : couleur d'accentuation, teinte et opacité, 7 ambiances prêtes à l'emploi, aperçu en direct
-- Fonds intégrés (« Voie lactée », « Ciel de carrés » animé) ou vos propres fonds
-- Sons d'interface synthétisés (19 effets), réglables ou désactivables
-- Bandes-annonces dans le héro de l'accueil (optionnel)
+<details open>
+<summary><strong>4. AetherFy (Vidéo & Musique) et TV en direct</strong></summary>
 
-### Confidentialité et sécurité
+- **AetherFy Vidéo** :
+  - Espace streaming inspiré de YouTube intégré à l'esthétique transparente d'AetherVault : *Accueil*, *Tendances*, *Abonnements*, *À regarder plus tard*, *Historique*, *Vidéos aimées* et *Playlists* locales.
+  - Pages de chaînes organisées en onglets (**Vidéos**, **Shorts**, **Playlists**), sélection de qualité jusqu'à **1080p**, file de lecture fenêtrée performante pour plusieurs milliers d'éléments, barre de préchargement avec indicateur d'avance du tampon et mode PiP.
+  - Résolution accélérée des flux avec cache qualité/flux et chargement asynchrone non bloquant.
+- **AetherFy Musique** :
+  - Lecteur audio dédié avec recherche multi-onglets (*Titres*, *Artistes*, *Albums*, *Playlists*), fiches **Artiste** et **Album**, gestion des abonnements et suppression en un clic des playlists/abonnements.
+  - Lecture continue en arrière-plan avec barre mini-lecteur persistante et raccourci égaliseur.
+- **TV en direct (IPTV)** :
+  - Importation asynchrone de listes **M3U** (URL distante ou fichier local), grille de chaînes dédiée et lecteur TV proxyfié avec gestion propre des flux HLS.
 
-- Application de bureau locale, sans compte de service obligatoire
-- Profils protégés par mot de passe ou PIN
-- **Coffre privé** chiffré avec Argon2id et AES-256-GCM (albums, images et vidéos)
-- Métadonnées EXIF GPS exclues lors du traitement des images
-- Les services de métadonnées en ligne ne nécessitent une connexion que lorsqu'ils sont utilisés
+</details>
 
-## Développement
+<details open>
+<summary><strong>5. Lecture numérique (Livres, Mangas & BD)</strong></summary>
 
-### Prérequis
+- **Formats pris en charge** : archives **CBZ / ZIP**, livres **EPUB**, documents **PDF** (`pdfjs-dist`), sous-dossiers d'images et images en vrac (`JPG`, `PNG`, `WebP`, `GIF`, `BMP`, `AVIF`).
+- **Lecteur immersif plein écran** : scène dédiée hors barre latérale conservant uniquement le fond visuel choisi, modes d'affichage adaptés (simple page, double page, effet tourne-page `page-flip`, défilement vertical/manga), navigation clavier/souris.
+- **Performances & Cache intelligent** :
+  - Extraction des pages à la demande par fenêtre glissante pour ouvrir instantanément de très gros volumes.
+  - **Cache disque auto-régulé (LRU plafonné à 1,5 Go)** afin d'éviter toute saturation du stockage, avec suivi de progression *Continuer la lecture*.
 
-- **Rust** 1.85 ou plus récent
-- **Node.js** 20 LTS ou plus récent
-- **pnpm** 9 (`corepack enable` permet de l'activer)
-- Les outils de compilation natifs requis par Tauri pour votre système : [Windows](https://v2.tauri.app/start/prerequisites/#windows), [macOS](https://v2.tauri.app/start/prerequisites/#macos) ou [Linux](https://v2.tauri.app/start/prerequisites/#linux)
+</details>
 
-Pour la lecture vidéo complète, installez une version compatible de **libmpv**. En développement, placez le binaire dans `apps/desktop/src-tauri/libs/` : `libmpv-2.dll` sous Windows, `libmpv.dylib` sous macOS ou `libmpv.so` sous Linux.
+<details open>
+<summary><strong>6. Mode « Diffuser », Télécommande mobile & Partage P2P</strong></summary>
 
-### Lancer et compiler
+- **Diffuser (Streaming sur TV & Navigateurs)** :
+  - Diffuse l'interface d'AetherVault Media sur votre réseau local (ou via tunnel HTTPS / domaine personnalisé) vers n'importe quel téléviseur (**Samsung Tizen**, **LG webOS**, **Android TV**, **Fire TV**), smartphone, tablette ou l'application Android dédiée.
+  - **Sécurité & Confidentialité** :
+    - Code d'appairage à **6 chiffres** (limitation anti-bruteforce), session liée au profil actif du PC (révoquée si le profil change), **catégorie Privé et administration strictement bloquées**.
+    - **Protection de l'adresse IP** : présentation prioritaire d'une adresse masquée (**mDNS `.local`** ou **URL/tunnel personnalisé** type reverse-proxy HTTPS / Tailscale, éliminant l'avertissement de connexion non sécurisée), l'IP directe restant cachée par défaut.
+  - **3 modes d'affichage au choix à l'entrée** :
+    1. **Clone** : interface strictement identique au PC.
+    2. **Modéré** : active automatiquement le fond animé léger *Ciel de carrés*.
+    3. **Économie de données simple** : désactive les animations de fond, applique le fond statique *Voie lactée* et passe l'opacité des panneaux à 100 % pour maximiser la fluidité sur TV d'entrée de gamme.
+  - **Adaptation automatique `ffmpeg` (HLS fMP4)** :
+    - Décision en temps réel par flux selon les capacités du navigateur : **Lecture directe** → **Remux HLS** (vidéo recopiée, audio converti en AAC) → **Transcodage H.264 8-bit SDR** (matériel **NVENC / Quick Sync / AMF / VideoToolbox** ou logiciel `x264` avec tonemapping HDR → SDR).
+    - **Auto-guérison sur TV** : en cas d'erreur de décodeur MSE (`bufferAppendError`), bascule automatiquement vers un flux universel H.264 + AAC sans couper l'utilisateur.
+    - Prise en charge sur TV des **Bibliothèques**, **Sous-titres WebVTT**, **Bandes-annonces**, **Égaliseur Web Audio**, **TV en direct**, **AetherFy Vidéo & Musique** et **Lecture numérique**.
+- **Télécommande mobile** :
+  - Appairage instantané par **QR code** (WebSocket temps réel), URL protégée sans exposer l'IP si configurée, bascule directe de cible entre le **PC** et chaque **TV connectée via Diffuser**.
+  - **Diagnostic & correctif pare-feu Windows** intégré (détection des réseaux Wi-Fi « Public » et création automatique de règle réseau avec élévation).
+- **Partage chiffré entre amis** :
+  - Partagez un film ou épisode via un code éphémère `AVM-…` (valable 10 min, usage unique, transfert chiffré **AES-256-GCM**, mode *LAN uniquement* disponible).
 
-À la racine du dépôt :
+</details>
 
-```bash
-pnpm install
-pnpm dev     # application Tauri en mode développement, avec rechargement du frontend
-pnpm build   # compile l'application et produit les installateurs de votre plateforme
-```
+<details open>
+<summary><strong>7. Coffre Privé chiffré, Sécurité & Personnalisation</strong></summary>
 
-Les artefacts sont générés sous `apps/desktop/src-tauri/target/release/bundle/`.
+- **Coffre Privé haute sécurité** :
+  - Chiffrement authentifié **Argon2id + AES-256-GCM** de bout en bout pour vos **albums, images et vidéos privées**.
+  - Système de **tags privés**, scanner dédié, suppression des métadonnées **EXIF GPS** et verrouillage automatique indépendant du profil principal.
+- **Personnalisation avancée** :
+  - **Thème Transparent** : personnalisation de la couleur d'accentuation, de la teinte et de l'opacité globale/panneaux/sidebar, **7 ambiances prêtes à l'emploi**, contrôle de lisibilité, import/export JSON et réglages typographiques.
+  - **Fonds d'écran & animations** : fonds intégrés (*Voie lactée*, *Ciel de carrés* animé en CSS/WebGL économe) + bibliothèque personnelle de fonds vidéo/animés.
+  - **Ambiance sonore** : 19 effets sonores synthétisés en pur Web Audio (atténués automatiquement pendant la lecture d'un média).
+  - **Mises à jour intégrées** : détection automatique des nouvelles versions GitHub Releases, aperçu des notes de version dans un pop-up dédié, téléchargement et lancement de l'installateur.
 
-### Publier une version
+</details>
 
-Pousser un tag `vX.Y.Z` déclenche le workflow [Release](.github/workflows/release.yml) : il compile l'application sur Windows, Linux et macOS, puis crée la release GitHub avec les installateurs.
+---
 
-### Architecture
+## 🛠️ Architecture & Stack technique
 
-Le dépôt est un monorepo pnpm :
+Le projet est structuré en monorepo **pnpm workspaces** autour d'un noyau **Rust / Tauri 2** et d'une interface **React / TypeScript** :
 
 ```text
 aethervault-media/
 ├── apps/
 │   └── desktop/
-│       ├── src/                 # Interface React et TypeScript
-│       └── src-tauri/           # Application et backend Rust/Tauri
+│       ├── src/                        # Application React 18 + TypeScript + Vite 5
+│       │   ├── auth/                   # Écran de démarrage 3D Three.js & connexion profil
+│       │   ├── features/               # Modules métier (aetherfy, music, diffuser, remote,
+│       │   │                           # reading, tv, player, playerSettings, privacy, share, updater...)
+│       │   ├── pages/                  # Routes principales & lecteurs (code-splitting React.lazy)
+│       │   ├── player/                 # Pont de lecture hybride GPU + libmpv & file d'attente
+│       │   └── theme/                  # Moteur de thèmes transparents & fonds dynamiques
+│       └── src-tauri/                  # Backend natif Rust (Edition 2021, MSRV 1.85)
+│           ├── src/commands/           # Commandes IPC Tauri (auth, library, music, reading, vault...)
+│           ├── src/db/                 # Pool SQLite WAL + migrations & repositories
+│           ├── src/diffuser/           # Serveur HTTP/WS Axum, auth, probe, plan & séances ffmpeg HLS
+│           ├── src/security/           # Argon2id, AES-256-GCM, gestion du coffre & anti-bruteforce
+│           ├── src/services/           # Scanners, watcher, intro_detector, playback_engine, TMDB, mDNS
+│           ├── src/remote.rs           # Serveur WebSocket télécommande mobile & diagnostic pare-feu
+│           └── src/updater.rs          # Vérification & téléchargement des mises à jour GitHub
 ├── packages/
-│   ├── shared-types/            # Types partagés
-│   ├── ui-kit/                  # Composants d'interface réutilisables
-│   └── plugin-sdk/              # Futur SDK de plugins (réservé)
-├── assets/branding/             # Logo et sources graphiques
-├── docs/                        # Documentation technique
-└── pnpm-workspace.yaml
+│   ├── shared-types/                   # Contrats TypeScript partagés
+│   ├── ui-kit/                         # Bibliothèque de composants UI réutilisables
+│   └── plugin-sdk/                     # Socle réservé aux futures extensions
+├── assets/branding/                    # Identité visuelle, icônes et logo
+├── docs/                               # Documentation technique détaillée
+└── .github/workflows/                  # CI & publication automatisée des releases multi-OS
 ```
 
-| Partie | Technologies |
+### Tableau des technologies
+
+| Couche | Technologies clés |
 |---|---|
-| Interface | React 18, TypeScript 5, Vite 5 |
-| Application de bureau | Tauri 2, Rust 2021 |
-| Lecture vidéo | libmpv |
-| Données | SQLite embarqué |
-| Gestion des dépendances | pnpm 9 workspaces |
+| **Application Bureau** | Tauri 2, Rust 2021 (`1.85+`), Tokio, Axum 0.8 (HTTP + WebSocket) |
+| **Interface Utilisateur** | React 18, TypeScript 5, Vite 5 (manualChunks + `React.lazy`), Framer Motion, Three.js |
+| **Base de données** | SQLite embarqué (`rusqlite` + `r2d2`), mode WAL, migrations incrémentales |
+| **Vidéo & Audio** | `libmpv`, `hls.js`, `ffmpeg` / `ffprobe`, `symphonia`, `rustfft`, Web Audio API |
+| **Lecture Numérique** | `pdfjs-dist` (PDF), `epubjs` (EPUB), `page-flip`, `zip`, `avif-decode`, `image` |
+| **Sécurité & Réseau** | `argon2`, `aes-gcm`, `sha2`, `kamadak-exif`, `igd`, mDNS |
 
-La [documentation technique](docs/AetherVault-Media-Documentation-Technique.md) détaille l'architecture, les choix techniques et la feuille de route.
+---
 
-## Feuille de route
+## 💻 Développement
 
-- Stabilisation des scans et de la surveillance des dossiers
-- Enrichissement des fournisseurs de métadonnées et cache local
-- Extensibilité par plugins
-- Amélioration du système de partage
+### Prérequis
 
-## Contribuer
+- **Rust** `1.85` ou supérieur (`rustup`)
+- **Node.js** `20 LTS` ou supérieur
+- **pnpm** `9` (`corepack enable`)
+- Dépendances système Tauri 2 pour votre OS : [Windows](https://v2.tauri.app/start/prerequisites/#windows) · [macOS](https://v2.tauri.app/start/prerequisites/#macos) · [Linux](https://v2.tauri.app/start/prerequisites/#linux)
+- *(Pour la lecture vidéo complète)* Placez la bibliothèque dynamique **libmpv** correspondante dans `apps/desktop/src-tauri/libs/` :
+  - Windows : `libmpv-2.dll`
+  - macOS : `libmpv.dylib`
+  - Linux : `libmpv.so`
 
-Les contributions, rapports de bugs et suggestions sont bienvenus. Avant de proposer un changement, consultez la documentation technique et ouvrez une [issue](https://github.com/spectglak-ui/aethervault-media/issues) pour discuter des changements importants.
+### Installation & lancement
 
-## Licence
+À la racine du dépôt :
 
-AetherVault Media est distribué sous licence [MIT](LICENSE.txt). Certaines dépendances, notamment libmpv, peuvent être soumises à leurs propres licences ; consultez la documentation technique pour les détails.
+```bash
+# 1. Installer les dépendances JS/TS
+pnpm install
+
+# 2. Lancer en mode développement (Tauri + Vite HMR)
+pnpm dev
+
+# 3. Compiler le frontend uniquement
+pnpm --filter @aethervault/desktop build
+
+# 4. Générer les installateurs de production
+pnpm build
+```
+
+### Tests & vérifications
+
+```bash
+# Tests unitaires Rust (dont la suite diffuser avec remux/transcodage)
+cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
+
+# Vérification rapide sans édition de liens complète
+cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --tests
+```
+
+Les binaires et installateurs compilés sont générés dans `apps/desktop/src-tauri/target/release/bundle/`.
+
+---
+
+## 📜 Licence
+
+**AetherVault Media** est distribué sous licence **MIT** (voir [LICENSE.txt](LICENSE.txt)).  
+Les bibliothèques tierces intégrées ou appelées à l'exécution (`libmpv`, `ffmpeg`, `hls.js`, etc.) restent soumises à leurs licences respectives — consultez la [documentation technique](docs/AetherVault-Media-Documentation-Technique.md) pour plus de détails.
+
+---
 
 <div align="center">
 
-**Fabriqué avec Rust, TypeScript et ❤️**
-
+**Conçu avec Rust, TypeScript et passion**  
 Maintenu par [@spectglak-ui](https://github.com/spectglak-ui)
 
 </div>
