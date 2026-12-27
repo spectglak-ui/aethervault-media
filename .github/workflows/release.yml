@@ -4,9 +4,36 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag de release (ex. v0.9.1 — vide = version de tauri.conf.json)"
+        required: false
+        default: ""
+        type: string
+      macos_runner:
+        description: "Runner macOS à utiliser"
+        required: false
+        default: "macos-15-intel"
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-15
+          - macos-latest
+          - macos-14
+      mode:
+        description: "Cibles à compiler"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - skip_macos
+          - macos_only
 
 jobs:
   build:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.mode != 'macos_only' }}
     strategy:
       fail-fast: false
       matrix:
@@ -15,8 +42,6 @@ jobs:
             args: ""
           - platform: ubuntu-22.04
             args: ""
-          - platform: macos-latest
-            args: "--target universal-apple-darwin"
 
     runs-on: ${{ matrix.platform }}
 
@@ -37,8 +62,6 @@ jobs:
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - name: Cache Rust
         uses: swatinem/rust-cache@v2
@@ -62,25 +85,6 @@ jobs:
             libayatana-appindicator3-dev \
             librsvg2-dev \
             patchelf
-
-      - name: Install NASM 2.16.03 macOS
-        if: matrix.platform == 'macos-latest'
-        run: |
-          curl -L --fail --silent --show-error \
-            https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/nasm-2.16.03.tar.xz \
-            -o /tmp/nasm-2.16.03.tar.xz
-
-          tar -xf /tmp/nasm-2.16.03.tar.xz -C /tmp
-
-          cd /tmp/nasm-2.16.03
-          ./configure --prefix="$HOME/nasm-2.16.03"
-          make -j"$(sysctl -n hw.ncpu)"
-          make install
-
-          echo "$HOME/nasm-2.16.03/bin" >> "$GITHUB_PATH"
-
-          export PATH="$HOME/nasm-2.16.03/bin:$PATH"
-          nasm -v
 
       - name: Vérification libmpv Windows
         if: matrix.platform == 'windows-latest'
@@ -114,22 +118,115 @@ jobs:
           name: installers-${{ matrix.platform }}
           path: dist/*
 
+  build_macos:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.mode != 'skip_macos' }}
+    runs-on: ${{ inputs.macos_runner || 'macos-15-intel' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          lfs: true
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache Rust
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+
+      - name: Install NASM 2.16.03 macOS
+        run: |
+          curl -L --fail --silent --show-error \
+            https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/nasm-2.16.03.tar.xz \
+            -o /tmp/nasm-2.16.03.tar.xz
+
+          tar -xf /tmp/nasm-2.16.03.tar.xz -C /tmp
+
+          cd /tmp/nasm-2.16.03
+          ./configure --prefix="$HOME/nasm-2.16.03"
+          make -j"$(sysctl -n hw.ncpu)"
+          make install
+
+          echo "$HOME/nasm-2.16.03/bin" >> "$GITHUB_PATH"
+
+          export PATH="$HOME/nasm-2.16.03/bin:$PATH"
+          nasm -v
+
+      - name: Dépendances frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Build + bundle Tauri (Universal macOS)
+        run: pnpm --filter @aethervault/desktop exec tauri build --target universal-apple-darwin
+
+      - name: Collecte des artefacts
+        shell: bash
+        run: |
+          mkdir -p dist
+          find apps/desktop/src-tauri/target -path "*release/bundle*" \
+            -name "*.dmg" \
+            -exec cp {} dist/ \;
+          ls -la dist
+
+      - name: Upload artefacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-macos
+          path: dist/*
+
   release:
-    needs: build
+    needs: [build, build_macos]
+    if: ${{ !cancelled() && (needs.build.result == 'success' || (inputs.mode == 'macos_only' && needs.build_macos.result == 'success')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
 
     steps:
+      - name: Checkout (métadonnées version)
+        uses: actions/checkout@v5
+
+      - name: Résout le tag de release
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+            if [ -z "$TAG" ]; then
+              VER=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+              TAG="v${VER}"
+            fi
+          else
+            TAG="${{ github.ref_name }}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Tag sélectionné : ${TAG}"
+
       - name: Télécharge les artefacts
         uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
 
-      - name: Crée la release GitHub
+      - name: Vérifie les artefacts collectés
+        shell: bash
+        run: ls -la dist
+
+      - name: Crée / met à jour la release GitHub
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.meta.outputs.tag }}
           files: dist/*
           prerelease: false
           generate_release_notes: true
