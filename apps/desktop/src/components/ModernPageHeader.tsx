@@ -24,6 +24,8 @@ export const PAGE_TINTS = {
   share: "56, 189, 248",
   collections: "168, 85, 247",
   watchlist: "236, 72, 153",
+  roulette: "249, 115, 22",
+  torrentProviders: "16, 185, 129",
   explore: "46, 196, 182",
 } as const;
 

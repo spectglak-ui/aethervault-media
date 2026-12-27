@@ -73,6 +73,12 @@ const ReadingBookPage = lazy(() =>
 const AetherFyWatchPage = lazy(() =>
   import("./features/aetherfy/AetherFyWatchPage").then((m) => ({ default: m.AetherFyWatchPage })),
 );
+const RoulettePage = lazy(() =>
+  import("./pages/RoulettePage").then((m) => ({ default: m.RoulettePage })),
+);
+const TorrentProvidersPage = lazy(() =>
+  import("./pages/TorrentProvidersPage").then((m) => ({ default: m.TorrentProvidersPage })),
+);
 
 function withSuspense(node: ReactNode) {
   return <Suspense fallback={null}>{node}</Suspense>;
@@ -141,6 +147,8 @@ export const router = createHashRouter([
       { path: "/explore", element: <ExploreRedirect /> },
       { path: "/collections", element: <CollectionsPage /> },
       { path: "/watchlist", element: <WatchlistPage /> },
+      { path: "/roulette", element: withSuspense(<RoulettePage />) },
+      { path: "/torrent-providers", element: withSuspense(<TorrentProvidersPage />) },
       { path: "/share", element: <SharePage /> },
       { path: "/stats", element: withSuspense(<StatsPage />) },
       { path: "/profiles", element: <ProfilesPage /> },

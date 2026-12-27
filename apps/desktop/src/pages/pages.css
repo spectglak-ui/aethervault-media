@@ -1693,6 +1693,138 @@
   background: rgba(0, 0, 0, 0.6);
   color: #fff;
 }
+.avm-collections__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+.avm-collections__head-title {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+}
+.avm-collections__head-title h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+/* ---- Catégorie Roulette sur-mesure ------------------------------------ */
+.avm-roulette-page__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  margin-bottom: 0.85rem;
+}
+.avm-roulette-page__searchwrap {
+  position: relative;
+  flex: 1 1 260px;
+  min-width: 220px;
+}
+.avm-roulette-page__searchicon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+.avm-roulette-page__search {
+  width: 100%;
+  padding: 0.52rem 0.8rem 0.52rem 2.2rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+}
+.avm-roulette-page__sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+  color: var(--color-text-muted);
+}
+.avm-roulette-page__subbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 0.85rem;
+}
+.avm-roulette-page__bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.avm-roulette-page__summary {
+  margin: 0.35rem 0 1rem;
+  font-size: 0.88rem;
+}
+.avm-roulette-cardwrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.avm-roulette-cardbtn {
+  width: 100%;
+  border-radius: var(--radius-md);
+  border: 2px solid transparent;
+  padding: 2px;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.avm-roulette-cardwrap--selected .avm-roulette-cardbtn {
+  border-color: var(--color-accent, #7c5cff);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent, #7c5cff) 35%, transparent);
+}
+.avm-roulette-cardcheck {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(12, 14, 20, 0.72);
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  color: #fff;
+  z-index: 2;
+  pointer-events: none;
+}
+.avm-roulette-cardcheck--on {
+  background: var(--color-accent, #7c5cff);
+  border-color: var(--color-accent, #7c5cff);
+}
+.avm-roulette-cardopen {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(12, 14, 20, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #fff;
+  cursor: pointer;
+  z-index: 3;
+  opacity: 0.78;
+  transition: opacity 120ms ease, background 120ms ease;
+}
+.avm-roulette-cardopen:hover {
+  opacity: 1;
+  background: rgba(12, 14, 20, 0.92);
+}
 
 /* ---- Chips « envie du moment » (Étape 8) ----------------------------- */
 .avm-explore-moods {

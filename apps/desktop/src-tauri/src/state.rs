@@ -92,6 +92,19 @@ impl AppState {
             .map_err(|_| "État du profil actif inaccessible.".to_string())?;
         guard.ok_or_else(|| "Aucun profil actif — login requis.".to_string())
     }
+
+    /// Persiste et verrouille le coffre privé s'il est actuellement déverrouillé
+    /// (utilisé lors d'une déconnexion, d'un changement de profil ou à l'arrêt).
+    pub fn persist_and_lock_vault(&self) {
+        if let Ok(mut guard) = self.vault.lock() {
+            if guard.is_unlocked() {
+                if let Err(err) = guard.persist_if_unlocked() {
+                    log::warn!("[vault] persistance avant verrouillage échouée : {err}");
+                }
+                *guard = VaultState::Locked;
+            }
+        }
+    }
 }
 
 impl AppState {

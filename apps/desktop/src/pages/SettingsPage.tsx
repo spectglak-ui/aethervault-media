@@ -9,6 +9,7 @@ import { Button, IconButton, useTheme } from "@aethervault/ui-kit";
 import { AccountSecuritySection } from "../features/profile/AccountSecuritySection";
 import { RemoteControlSection } from "../features/remote/RemoteControlSection";
 import { DiffuserSection } from "../features/diffuser/DiffuserSection";
+import { reopenDiffuserModeGate } from "../features/diffuser/DiffuserEntryGate";
 import {
   GITHUB_RELEASES_URL,
   OFFICIAL_WEBSITE_URL,
@@ -904,6 +905,9 @@ function SecuritySection() {
 
 function LanguageSection() {
   const { locale, setLocale, t } = useI18n();
+  const isDiffuser =
+    typeof document !== "undefined" &&
+    document.documentElement.getAttribute("data-diffuser") === "1";
   return (
     <section className="avm-settings-section">
       <h2>{t("settings.language.title")}</h2>
@@ -930,6 +934,13 @@ function LanguageSection() {
       <p className="avm-settings-muted" style={{ marginTop: 8 }}>
         {t("settings.language.appliedNote")}
       </p>
+      {isDiffuser && (
+        <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--color-border, rgba(255,255,255,0.08))" }}>
+          <Button variant="secondary" onClick={() => reopenDiffuserModeGate()}>
+            {t("diffuser.mobileSwitchDisplayMode")}
+          </Button>
+        </div>
+      )}
     </section>
   );
 }

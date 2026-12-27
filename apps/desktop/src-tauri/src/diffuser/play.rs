@@ -411,6 +411,14 @@ impl PlayCtx {
     }
 
     pub fn play(&self, req: &PlayRequest) -> Result<PlayResponse, PlayError> {
+        self.play_with_remote_cap(req, None)
+    }
+
+    pub fn play_with_remote_cap(
+        &self,
+        req: &PlayRequest,
+        remote_max_height: Option<u32>,
+    ) -> Result<PlayResponse, PlayError> {
         if let Some(old) = req.session.as_deref() {
             self.stop(old);
         }
@@ -434,7 +442,12 @@ impl PlayCtx {
         };
         let force = Force::parse(req.force.as_deref());
         let audio_rank = plan::pick_audio(&info, req.audio);
-        let plan = plan::decide(&info, &req.caps, &ext, req.audio, force);
+        let plan = plan::apply_remote_cap(
+            plan::decide(&info, &req.caps, &ext, req.audio, force),
+            &info,
+            &req.caps,
+            remote_max_height,
+        );
         let tracks = Self::tracks(&info, audio_rank);
         let subtitles = Self::subtitle_tracks(&info);
         if plan.direct {
@@ -673,12 +686,21 @@ fn json_response(status: StatusCode, value: serde_json::Value) -> Response {
     (status, [(header::CONTENT_TYPE, "application/json")], value.to_string()).into_response()
 }
 
+#[cfg(test)]
 pub async fn handle_play(ctx: Arc<PlayCtx>, body: Bytes) -> Response {
+    handle_play_with_remote_cap(ctx, body, None).await
+}
+
+pub async fn handle_play_with_remote_cap(
+    ctx: Arc<PlayCtx>,
+    body: Bytes,
+    remote_max_height: Option<u32>,
+) -> Response {
     let req: PlayRequest = match serde_json::from_slice(&body) {
         Ok(r) => r,
         Err(e) => return json_response(StatusCode::BAD_REQUEST, json!({ "error": "bad-json", "message": e.to_string() })),
     };
-    match tauri::async_runtime::spawn_blocking(move || ctx.play(&req)).await {
+    match tauri::async_runtime::spawn_blocking(move || ctx.play_with_remote_cap(&req, remote_max_height)).await {
         Ok(Ok(resp)) => json_response(StatusCode::OK, serde_json::to_value(resp).unwrap_or_default()),
         Ok(Err(PlayError::Forbidden)) => json_response(StatusCode::FORBIDDEN, json!({ "error": "forbidden" })),
         Ok(Err(PlayError::Busy(m))) => json_response(StatusCode::SERVICE_UNAVAILABLE, json!({ "error": "busy", "message": m })),

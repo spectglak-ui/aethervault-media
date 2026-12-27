@@ -12,6 +12,7 @@ use crate::domain::private_image;
 use crate::security::vault::VaultState;
 use crate::services::private_image_scanner::PrivateImageScanSummary;
 use crate::state::AppState;
+use tauri::Manager;
 
 fn with_vault_state<T>(
     state: &tauri::State<AppState>,
@@ -36,15 +37,28 @@ pub fn list_private_image_folders(
 }
 
 #[tauri::command]
-pub fn add_private_image_folder(
-    state: tauri::State<AppState>,
+pub async fn add_private_image_folder(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
     private_library_id: i64,
     path: String,
 ) -> Result<PrivateImageScanSummary, String> {
     let active_profile_id = state.read_active_profile_id()?;
-    with_vault_state(&state, |vault_state| {
-        private_image::add_folder(&state.db_pool, active_profile_id, vault_state, private_library_id, &path)
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        with_vault_state(&state, |vault_state| {
+            private_image::add_folder(
+                &state.db_pool,
+                active_profile_id,
+                vault_state,
+                private_library_id,
+                &path,
+                &app,
+            )
+        })
     })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -63,14 +77,26 @@ pub fn remove_private_image_folder(
 /// toute la durée (décodage + redimensionnement + encodage de chaque
 /// image a un coût CPU réel, contrairement au scan vidéo).
 #[tauri::command]
-pub fn scan_private_image_library(
-    state: tauri::State<AppState>,
+pub async fn scan_private_image_library(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
     private_library_id: i64,
 ) -> Result<PrivateImageScanSummary, String> {
     let active_profile_id = state.read_active_profile_id()?;
-    with_vault_state(&state, |vault_state| {
-        private_image::trigger_scan(&state.db_pool, active_profile_id, vault_state, private_library_id)
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        with_vault_state(&state, |vault_state| {
+            private_image::trigger_scan(
+                &state.db_pool,
+                active_profile_id,
+                vault_state,
+                private_library_id,
+                &app,
+            )
+        })
     })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

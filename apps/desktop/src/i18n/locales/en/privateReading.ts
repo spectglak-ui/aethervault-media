@@ -181,6 +181,12 @@ export const privateReadingEn = {
     viewerNextPhoto: "Next photo",
     scanPhaseScan: "Scanning files…",
     scanPhaseThumbnails: "Generating thumbnails…",
+    regenThumbsBtn: "Missing thumbnails",
+    regenThumbsRunning: "Thumbnails…",
+    regenThumbsSummary: "{generated} thumbnail(s) generated, {failed} failed.",
+    renameModalTitle: "Rename \"{name}\"",
+    confirmBtn: "Confirm",
+    confirmDeleteAlbumTitle: "Remove album \"{name}\"?",
   },
   reading: {
     kindManga: "Manga",

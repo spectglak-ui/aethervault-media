@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import QRCode from "react-qr-code";
-import { Eye, EyeOff, ShieldCheck } from "lucide-react";
+import { Eye, EyeOff, Globe, Lock, ShieldCheck } from "lucide-react";
 import { Button } from "@aethervault/ui-kit";
 import { useI18n } from "../../i18n";
 
@@ -10,10 +10,21 @@ interface DiffuserInfo {
   url: string;
   fallback_url: string;
   custom_url: string | null;
+  tunnel_url: string | null;
+  remote_max_height: number | null;
   port: number;
   code: string;
   /** false : l'interface embarquée dans le logiciel est plus ancienne que Diffuser. */
   frontend_ok: boolean | null;
+}
+
+interface TunnelStatus {
+  kind: string;
+  active: boolean;
+  url: string | null;
+  binary_found: boolean;
+  binary_path: string | null;
+  can_install: boolean;
 }
 
 interface DiffuserDevice {
@@ -204,13 +215,24 @@ export function DiffuserSection() {
   const [showFallbackIp, setShowFallbackIp] = useState(false);
   const [copiedFallback, setCopiedFallback] = useState(false);
   const [showDeviceIps, setShowDeviceIps] = useState(false);
+  const [tunnel, setTunnel] = useState<TunnelStatus | null>(null);
+  const [tunnelBusy, setTunnelBusy] = useState(false);
+  const [tunnelProgress, setTunnelProgress] = useState<{ downloaded: number; total: number | null } | null>(null);
+  const [remoteMaxHeight, setRemoteMaxHeight] = useState<number>(720);
   const hidden = isDiffuserClient();
 
   const refresh = useCallback(async () => {
     try {
-      const status = await invoke<DiffuserInfo | null>("diffuser_status");
+      const [status, tunnelSt] = await Promise.all([
+        invoke<DiffuserInfo | null>("diffuser_status"),
+        invoke<TunnelStatus>("diffuser_tunnel_status").catch(() => null),
+      ]);
       setInfo(status);
       setDevices(status ? await invoke<DiffuserDevice[]>("diffuser_list_devices") : []);
+      if (tunnelSt) setTunnel(tunnelSt);
+      if (status && status.remote_max_height !== undefined) {
+        setRemoteMaxHeight(status.remote_max_height ?? 0);
+      }
     } catch {
       setInfo(null);
       setDevices([]);
@@ -226,6 +248,22 @@ export function DiffuserSection() {
     invoke<string | null>("diffuser_get_custom_url")
       .then((u) => setCustomUrl(u ?? ""))
       .catch(() => {});
+    invoke<number | null>("diffuser_get_remote_max_height")
+      .then((h) => setRemoteMaxHeight(h ?? 0))
+      .catch(() => {});
+
+    let cancelled = false;
+    let off: (() => void) | null = null;
+    void listen<{ downloaded: number; total: number | null }>("tunnel-install-progress", (e) => {
+      if (!cancelled) setTunnelProgress(e.payload);
+    }).then((unlisten) => {
+      if (cancelled) unlisten();
+      else off = unlisten;
+    });
+    return () => {
+      cancelled = true;
+      off?.();
+    };
   }, [hidden, refresh]);
 
   // Tant que Diffuser tourne : rafraîchit le code (renouvelé après trop d'essais
@@ -270,6 +308,7 @@ export function DiffuserSection() {
         await invoke("diffuser_stop");
         setInfo(null);
         setDevices([]);
+        setTunnel((prev) => (prev ? { ...prev, active: false, url: null } : null));
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -346,6 +385,49 @@ export function DiffuserSection() {
     }
   };
 
+  const startTunnel = async () => {
+    setTunnelBusy(true);
+    setTunnelProgress(null);
+    setError(null);
+    try {
+      const st = await invoke<TunnelStatus>("diffuser_tunnel_start");
+      setTunnel(st);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTunnelBusy(false);
+      setTunnelProgress(null);
+    }
+  };
+
+  const stopTunnel = async () => {
+    setTunnelBusy(true);
+    setError(null);
+    try {
+      await invoke("diffuser_tunnel_stop");
+      setTunnel((prev) => (prev ? { ...prev, active: false, url: null } : null));
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTunnelBusy(false);
+    }
+  };
+
+  const changeRemoteMaxHeight = async (val: number) => {
+    setRemoteMaxHeight(val);
+    setError(null);
+    try {
+      await invoke("diffuser_set_remote_max_height", {
+        maxHeight: val === 0 ? null : val,
+      });
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const fixNetwork = async () => {
     setFixing(true);
     setFixed(false);
@@ -390,14 +472,22 @@ export function DiffuserSection() {
             <QRCode value={showFallbackIp ? info.fallback_url : info.url} size={148} />
           </div>
           <div style={{ minWidth: 220, flex: 1 }}>
-            <div style={{ display: "inline-flex", alignItems: "center", gap: 6, marginBottom: 6, padding: "3px 10px", borderRadius: 999, background: "rgba(34, 197, 94, 0.14)", border: "1px solid rgba(34, 197, 94, 0.35)", color: "#86efac", fontSize: 12, fontWeight: 600 }}>
-              <ShieldCheck size={14} />
-              <span>{t("diffuser.protectedBadge")}</span>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 6 }}>
+              <div style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "3px 10px", borderRadius: 999, background: "rgba(34, 197, 94, 0.14)", border: "1px solid rgba(34, 197, 94, 0.35)", color: "#86efac", fontSize: 12, fontWeight: 600 }}>
+                <ShieldCheck size={14} />
+                <span>{t("diffuser.protectedBadge")}</span>
+              </div>
+              {info.tunnel_url && (
+                <div style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "3px 10px", borderRadius: 999, background: "rgba(56, 189, 248, 0.14)", border: "1px solid rgba(56, 189, 248, 0.38)", color: "#7dd3fc", fontSize: 12, fontWeight: 600 }}>
+                  <Lock size={13} />
+                  <span>{t("diffuser.tunnelActiveBadge")}</span>
+                </div>
+              )}
             </div>
             <p className="avm-settings-muted" style={{ margin: 0 }}>{t("diffuser.addressLabel")}</p>
             <p style={{ margin: "2px 0 8px", fontSize: "1.12rem", wordBreak: "break-all" }}>{info.url}</p>
             <p className="avm-settings-muted" style={{ margin: "0 0 8px", fontSize: "0.82rem" }}>
-              {t("diffuser.protectedHint")}
+              {info.tunnel_url ? t("diffuser.tunnelActiveHint") : t("diffuser.protectedHint")}
             </p>
             <p className="avm-settings-muted" style={{ margin: 0 }}>{t("diffuser.codeLabel")}</p>
             <p
@@ -474,6 +564,53 @@ export function DiffuserSection() {
             {t("diffuser.customUrlSaved")}
           </p>
         )}
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 10 }}>
+          {tunnel?.active ? (
+            <Button variant="secondary" disabled={tunnelBusy} onClick={() => void stopTunnel()}>
+              <Globe size={14} style={{ marginRight: 6 }} />
+              {t("diffuser.stopTunnelBtn")}
+            </Button>
+          ) : (
+            <Button variant="primary" disabled={!info || tunnelBusy} onClick={() => void startTunnel()}>
+              <Globe size={14} style={{ marginRight: 6 }} />
+              {tunnelBusy
+                ? tunnelProgress && tunnelProgress.total
+                  ? t("diffuser.tunnelDownloading", {
+                      pct: `${Math.min(100, Math.round((tunnelProgress.downloaded / tunnelProgress.total) * 100))}%`,
+                    })
+                  : t("diffuser.tunnelStarting")
+                : t("diffuser.generateTunnelBtn")}
+            </Button>
+          )}
+          {tunnel?.active && tunnel.url && (
+            <span className="avm-mono" style={{ fontSize: "0.84rem", color: "#7dd3fc", wordBreak: "break-all" }}>
+              {tunnel.url}
+            </span>
+          )}
+        </div>
+        <div style={{ marginTop: 12 }}>
+          <label
+            htmlFor="diffuser-remote-quality"
+            style={{ display: "block", fontSize: "0.85rem", fontWeight: 600, marginBottom: 6 }}
+          >
+            {t("diffuser.remoteQualityLabel")}
+          </label>
+          <select
+            id="diffuser-remote-quality"
+            className="avm-settings-input"
+            value={remoteMaxHeight}
+            onChange={(e) => void changeRemoteMaxHeight(Number(e.target.value))}
+            style={{ minWidth: 220 }}
+          >
+            <option value={720}>{t("diffuser.remoteQuality720")}</option>
+            <option value={1080}>{t("diffuser.remoteQuality1080")}</option>
+            <option value={480}>{t("diffuser.remoteQuality480")}</option>
+            <option value={0}>{t("diffuser.remoteQualityOriginal")}</option>
+          </select>
+          <p className="avm-settings-muted" style={{ margin: "6px 0 0", fontSize: "0.8rem" }}>
+            {t("diffuser.remoteQualityHint")}
+          </p>
+        </div>
       </div>
 
       {info && info.frontend_ok === false && (

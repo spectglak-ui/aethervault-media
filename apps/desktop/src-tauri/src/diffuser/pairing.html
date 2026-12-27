@@ -10,12 +10,13 @@
   html, body { min-height: 100%; margin: 0; }
   body { background: radial-gradient(1200px 700px at 50% -10%, #1a1d33 0%, var(--bg) 60%); color: var(--text);
          font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; display: grid; place-items: center; padding: 20px 0; }
-  main { width: min(94vw, 600px); padding: 24px 20px 22px; text-align: center; }
+  main { width: min(94vw, 620px); padding: 24px 20px 22px; text-align: center; }
   h1 { margin: 0 0 6px; font-size: 1.9rem; letter-spacing: .02em;
        background: linear-gradient(90deg, var(--accent), var(--accent2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
   p { margin: 6px 0; color: var(--muted); line-height: 1.45; }
-  #modeBox { margin: 16px auto 14px; text-align: left; }
-  #modeTitle { margin: 0 0 8px; font-size: .8rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); text-align: center; }
+  .sectionBox { margin: 14px auto; text-align: left; }
+  .sectionTitle { margin: 0 0 8px; font-size: .78rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); text-align: center; }
+  .layouts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
   .modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   @media (max-width: 560px) { .modes { grid-template-columns: 1fr; } }
   .modeBtn { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 10px 12px;
@@ -23,6 +24,7 @@
   .modeBtn:hover { border-color: #4b5170; }
   .modeBtn:focus { outline: none; border-color: var(--accent2); box-shadow: 0 0 0 3px rgba(0,194,255,.3); }
   .modeBtn.active { border-color: var(--accent); background: rgba(124,92,255,.16); }
+  .modeBtn.layoutActive { border-color: var(--accent2); background: rgba(0,194,255,.14); }
   .modeBtn__name { font-size: .92rem; font-weight: 700; color: #fff; }
   .modeBtn__desc { font-size: .74rem; line-height: 1.35; color: var(--muted); }
   #display { margin: 18px auto 14px; display: flex; gap: 10px; justify-content: center; }
@@ -44,8 +46,12 @@
 <button type="button" id="langBtn">EN</button>
 <main>
   <h1>AetherVault Media</h1>
-  <div id="modeBox">
-    <div id="modeTitle">Mode d'affichage</div>
+  <div class="sectionBox">
+    <div class="sectionTitle" id="layoutTitle">Disposition d'interface</div>
+    <div class="layouts" id="layouts"></div>
+  </div>
+  <div class="sectionBox">
+    <div class="sectionTitle" id="modeTitle">Apparence &amp; économie de données</div>
     <div class="modes" id="modes"></div>
   </div>
   <p id="prompt">Saisissez le code à 6 chiffres affiché sur votre PC<br>(Paramètres → Diffuser).</p>
@@ -57,11 +63,17 @@
 <script>
 (function () {
   "use strict";
+  var LAYOUT_KEY = "avm-diffuser-device-layout";
   var MODE_KEY = "avm-diffuser-display-mode";
   var ENTERED_KEY = "avm-diffuser-entered";
   var I18N = {
     fr: {
-      modeTitle: "Mode d'affichage",
+      layoutTitle: "Disposition d'interface",
+      layouts: [
+        { id: "tv", name: "Télé", desc: "Interface grand écran adaptée à la TV et à la télécommande." },
+        { id: "phone", name: "Téléphone", desc: "Interface tactile mobile avec navigation en bas d'écran." }
+      ],
+      modeTitle: "Apparence & économie de données",
       modes: [
         { id: "clone", name: "Clone", desc: "Interface identique à celle du PC." },
         { id: "moderate", name: "Modéré", desc: "Active automatiquement le fond animé « Ciel de carrés »." },
@@ -74,7 +86,12 @@
       nextLang: "EN"
     },
     en: {
-      modeTitle: "Display mode",
+      layoutTitle: "Interface layout",
+      layouts: [
+        { id: "tv", name: "TV", desc: "Big-screen layout designed for televisions and remote navigation." },
+        { id: "phone", name: "Phone", desc: "Touch-first mobile layout with a bottom navigation bar." }
+      ],
+      modeTitle: "Appearance & data saver",
       modes: [
         { id: "clone", name: "Clone", desc: "Identical to the PC interface." },
         { id: "moderate", name: "Moderate", desc: "Automatically enables the animated \"Square Sky\" backdrop." },
@@ -94,20 +111,55 @@
     else if ((navigator.language || "").toLowerCase().indexOf("en") === 0) lang = "en";
   } catch (e) {}
 
+  var likelyPhone = window.innerWidth <= 900 || /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent || "");
+  var selectedLayout = likelyPhone ? "phone" : "tv";
   var selectedMode = "clone";
   try {
     var savedMode = localStorage.getItem(MODE_KEY);
-    if (savedMode === "clone" || savedMode === "moderate" || savedMode === "eco") {
+    if (savedMode === "phone") {
+      selectedLayout = "phone";
+      selectedMode = "clone";
+      localStorage.setItem(LAYOUT_KEY, "phone");
+      localStorage.setItem(MODE_KEY, "clone");
+    } else if (savedMode === "clone" || savedMode === "moderate" || savedMode === "eco") {
       selectedMode = savedMode;
+    }
+    var savedLayout = localStorage.getItem(LAYOUT_KEY);
+    if (savedLayout === "tv" || savedLayout === "phone") {
+      selectedLayout = savedLayout;
     }
   } catch (e) {}
 
+  var layoutsEl = document.getElementById("layouts");
   var modesEl = document.getElementById("modes");
-  var modeButtons = [];
-  function renderModes() {
+
+  function renderChoices() {
     var t = I18N[lang];
+    layoutsEl.innerHTML = "";
+    t.layouts.forEach(function (l) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "modeBtn" + (selectedLayout === l.id ? " layoutActive" : "");
+      b.setAttribute("data-layout", l.id);
+      b.setAttribute("aria-pressed", selectedLayout === l.id ? "true" : "false");
+      var nm = document.createElement("span");
+      nm.className = "modeBtn__name";
+      nm.textContent = l.name;
+      var ds = document.createElement("span");
+      ds.className = "modeBtn__desc";
+      ds.textContent = l.desc;
+      b.appendChild(nm);
+      b.appendChild(ds);
+      b.addEventListener("click", function () {
+        selectedLayout = l.id;
+        try { localStorage.setItem(LAYOUT_KEY, selectedLayout); } catch (e) {}
+        renderChoices();
+      });
+      layoutsEl.appendChild(b);
+    });
+
     modesEl.innerHTML = "";
-    modeButtons = t.modes.map(function (m) {
+    t.modes.forEach(function (m) {
       var b = document.createElement("button");
       b.type = "button";
       b.className = "modeBtn" + (selectedMode === m.id ? " active" : "");
@@ -124,21 +176,21 @@
       b.addEventListener("click", function () {
         selectedMode = m.id;
         try { localStorage.setItem(MODE_KEY, selectedMode); } catch (e) {}
-        renderModes();
+        renderChoices();
       });
       modesEl.appendChild(b);
-      return b;
     });
   }
 
   function applyLang() {
     var t = I18N[lang];
     document.documentElement.lang = lang;
+    document.getElementById("layoutTitle").textContent = t.layoutTitle;
     document.getElementById("modeTitle").textContent = t.modeTitle;
     document.getElementById("prompt").innerHTML = t.prompt;
     document.getElementById("info").textContent = t.info;
     document.getElementById("langBtn").textContent = t.nextLang;
-    renderModes();
+    renderChoices();
   }
   document.getElementById("langBtn").addEventListener("click", function () {
     lang = lang === "fr" ? "en" : "fr";
@@ -181,6 +233,7 @@
     if (code.length !== 6 || busy) return;
     busy = true;
     try {
+      localStorage.setItem(LAYOUT_KEY, selectedLayout);
       localStorage.setItem(MODE_KEY, selectedMode);
       sessionStorage.setItem(ENTERED_KEY, "1");
     } catch (e) {}

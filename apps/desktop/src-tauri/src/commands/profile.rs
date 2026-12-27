@@ -53,6 +53,18 @@ pub fn switch_active_profile(
         crate::security::login_throttle::record_success(target.id);
     }
 
+    // Verrouille et persiste le coffre si l'on change effectivement de profil.
+    let changed = {
+        let guard = state
+            .active_profile_id
+            .lock()
+            .map_err(|_| "État du profil actif inaccessible.".to_string())?;
+        *guard != Some(target.id)
+    };
+    if changed {
+        state.persist_and_lock_vault();
+    }
+
     // Authentification réussie : bascule
     let mut guard = state
         .active_profile_id

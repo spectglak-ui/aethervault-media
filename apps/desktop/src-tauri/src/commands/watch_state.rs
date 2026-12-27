@@ -48,7 +48,7 @@ pub fn set_media_watch_status(
     watch_state::set_media_status(&conn, profile_id, media_file_id, &status)
 }
 
-/// Marquage manuel d'un titre entier (film, ou tous les épisodes d'une série).
+/// Marquage manuel d'un titre entier (`todo` | `in_progress` | `done`).
 #[tauri::command]
 pub fn set_title_watch_status(
     state: tauri::State<AppState>,
@@ -57,7 +57,11 @@ pub fn set_title_watch_status(
 ) -> Result<(), String> {
     let profile_id = state.read_active_profile_id()?;
     let conn = state.get_conn()?;
-    watch_state::set_title_status(&conn, profile_id, title_id, &status)
+    if status == "in_progress" {
+        watch_state::set_title_in_progress(&conn, profile_id, title_id)
+    } else {
+        watch_state::set_title_status(&conn, profile_id, title_id, &status)
+    }
 }
 
 /// Épisode à proposer pour « Continuer » une série (`null` si tout est vu ou si

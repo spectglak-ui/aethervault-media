@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useState, type MouseEvent } from "react";
-import { useNavigate, useParams } from "react-router-dom"; // ← useNavigate ajouté
-import { Image as ImagePlaceholder, Pencil, RotateCcw, Star, Trash2 } from "lucide-react"; // ← Pencil + Trash2 ajoutés
-import { EmptyState, IconButton } from "@aethervault/ui-kit";
+import { useCallback, useEffect, useState, type FormEvent, type MouseEvent } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import { Image as ImagePlaceholder, Pencil, RotateCcw, Star, Trash2 } from "lucide-react";
+import { Button, EmptyState, IconButton, Modal } from "@aethervault/ui-kit";
 import { ModernPageHeader } from "../components/ModernPageHeader";
 import type { PrivateImageFile, PrivateImageFolder } from "@aethervault/shared-types";
-import { privacyApi } from "../features/privacy/api"; // ← privacyApi ajouté
 import { privateImageApi } from "../features/privateImage/api";
 import { PrivateThumbnailImage } from "../features/privateImage/PrivateThumbnailImage";
+import { invalidatePrivateThumbKey } from "../features/privateImage/privateThumbCache";
 import { ImageViewer } from "../features/privateImage/ImageViewer";
 import { useImageViewer } from "../features/privateImage/useImageViewer";
 import { useI18n } from "../i18n";
@@ -28,6 +28,10 @@ export function PrivateAlbumPage() {
   const [folder, setFolder] = useState<PrivateImageFolder | null>(null);
   const [files, setFiles] = useState<PrivateImageFile[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameValue, setRenameValue] = useState("");
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [modalBusy, setModalBusy] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -57,6 +61,7 @@ export function PrivateAlbumPage() {
     event.stopPropagation();
     try {
       await privateImageApi.setAlbumCover(privateFolderId, fileId);
+      invalidatePrivateThumbKey(`album:${privateFolderId}`);
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("privateReading.vault.setCoverErr"));
@@ -66,36 +71,54 @@ export function PrivateAlbumPage() {
   const handleResetCover = async () => {
     try {
       await privateImageApi.setAlbumCover(privateFolderId, null);
+      invalidatePrivateThumbKey(`album:${privateFolderId}`);
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("privateReading.vault.resetCoverErr"));
     }
   };
 
-  // ← AJOUT : renommer l'album depuis la vue détaillée
-  const handleRename = async () => {
+  const handleRename = () => {
     if (!folder) return;
-    const next = window.prompt(t("privateReading.vault.newAlbumNamePrompt"), folderDisplayName(folder.path));
-    if (!next || next.trim() === folderDisplayName(folder.path)) return;
+    setRenameValue(folderDisplayName(folder.path));
+    setRenameOpen(true);
+  };
+
+  const submitRename = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!folder) return;
+    const trimmed = renameValue.trim();
+    if (!trimmed || trimmed === folderDisplayName(folder.path)) {
+      setRenameOpen(false);
+      return;
+    }
+    setModalBusy(true);
     try {
-      await privateImageApi.renameFolder(folder.id, next.trim());
+      await privateImageApi.renameFolder(folder.id, trimmed);
+      setRenameOpen(false);
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("privateReading.vault.renameErr"));
+    } finally {
+      setModalBusy(false);
     }
   };
 
-  // ← AJOUT : supprimer l'album depuis la vue détaillée
-  const handleDelete = async () => {
+  const handleDelete = () => {
     if (!folder) return;
-    if (!window.confirm(t("privateReading.vault.deleteAlbumConfirm", { name: folderDisplayName(folder.path) }))) {
-      return;
-    }
+    setDeleteOpen(true);
+  };
+
+  const confirmDelete = async () => {
+    if (!folder) return;
+    setModalBusy(true);
     try {
       await privateImageApi.removeFolder(folder.id);
       navigate(`/private/images/${privateLibraryId}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("privateReading.vault.deleteErr"));
+      setModalBusy(false);
+      setDeleteOpen(false);
     }
   };
 
@@ -162,6 +185,7 @@ export function PrivateAlbumPage() {
                   }}
                 >
                   <PrivateThumbnailImage
+                    cacheKey={`img:${file.id}`}
                     fetchThumbnail={() => privateImageApi.getThumbnail(file.id)}
                     alt={file.file_name}
                     className="avm-photo-card__thumb"
@@ -187,6 +211,68 @@ export function PrivateAlbumPage() {
         </div>
       )}
       <ImageViewer controls={viewer} />
+      <Modal
+        open={renameOpen}
+        onClose={() => {
+          if (!modalBusy) setRenameOpen(false);
+        }}
+        title={
+          folder
+            ? t("privateReading.vault.renameModalTitle", {
+                name: folderDisplayName(folder.path),
+              })
+            : ""
+        }
+      >
+        <form onSubmit={(e) => void submitRename(e)} className="avm-create-library-form">
+          <label className="avm-form-field">
+            <span>{t("privateReading.vault.newAlbumNamePrompt")}</span>
+            <input
+              type="text"
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              autoFocus
+            />
+          </label>
+          <div className="avm-form-actions">
+            <Button type="button" variant="ghost" disabled={modalBusy} onClick={() => setRenameOpen(false)}>
+              {t("privateReading.vault.createCancel")}
+            </Button>
+            <Button type="submit" variant="primary" disabled={modalBusy || !renameValue.trim()}>
+              {t("privateReading.vault.confirmBtn")}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+      <Modal
+        open={deleteOpen}
+        onClose={() => {
+          if (!modalBusy) setDeleteOpen(false);
+        }}
+        title={
+          folder
+            ? t("privateReading.vault.confirmDeleteAlbumTitle", {
+                name: folderDisplayName(folder.path),
+              })
+            : ""
+        }
+      >
+        <p>
+          {folder
+            ? t("privateReading.vault.deleteAlbumConfirm", {
+                name: folderDisplayName(folder.path),
+              })
+            : ""}
+        </p>
+        <div className="avm-form-actions">
+          <Button variant="ghost" disabled={modalBusy} onClick={() => setDeleteOpen(false)}>
+            {t("privateReading.vault.createCancel")}
+          </Button>
+          <Button variant="danger" disabled={modalBusy} onClick={() => void confirmDelete()}>
+            {modalBusy ? t("privateReading.vault.deleting") : t("privateReading.vault.deleteBtn")}
+          </Button>
+        </div>
+      </Modal>
     </div>
   );
 }

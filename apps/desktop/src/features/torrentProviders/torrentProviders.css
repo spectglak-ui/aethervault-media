@@ -1,0 +1,417 @@
+/* ==========================================================================
+   Torrent fournisseurs — APIs multi-sources, recherche & téléchargement disque
+   ========================================================================== */
+
+.avm-tp-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-bottom: 48px;
+}
+
+.avm-tp-section {
+  background: color-mix(in srgb, var(--color-surface, #161822) 82%, transparent);
+  border: 1px solid var(--color-border, rgba(255, 255, 255, 0.08));
+  border-radius: 18px;
+  padding: 18px 20px;
+  backdrop-filter: blur(14px);
+}
+
+.avm-tp-section__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.avm-tp-section__title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.avm-tp-apis-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 12px;
+}
+
+.avm-tp-api-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--color-border, rgba(255, 255, 255, 0.1));
+  background: rgba(255, 255, 255, 0.035);
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.avm-tp-api-card--active {
+  border-color: rgba(16, 185, 129, 0.48);
+  background: rgba(16, 185, 129, 0.06);
+}
+
+.avm-tp-api-card--disabled {
+  opacity: 0.62;
+}
+
+.avm-tp-api-card__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.avm-tp-api-card__name {
+  font-weight: 700;
+  font-size: 0.96rem;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.avm-tp-api-card__url {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--color-text-muted, #9aa0ab);
+  word-break: break-all;
+}
+
+.avm-tp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--color-text, #eef0f3);
+}
+
+.avm-tp-pill--emerald {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.4);
+  color: #6ee7b7;
+}
+
+.avm-tp-pill--blue {
+  background: rgba(56, 189, 248, 0.15);
+  border-color: rgba(56, 189, 248, 0.36);
+  color: #7dd3fc;
+}
+
+.avm-tp-pill--warn {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.36);
+  color: #fcd34d;
+}
+
+.avm-tp-pill--danger {
+  background: rgba(239, 68, 68, 0.15);
+  border-color: rgba(239, 68, 68, 0.38);
+  color: #fca5a5;
+}
+
+.avm-tp-api-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: auto;
+}
+
+.avm-tp-dest-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid var(--color-border, rgba(255, 255, 255, 0.08));
+  margin-bottom: 14px;
+}
+
+.avm-tp-dest-bar__path {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.avm-tp-search-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.avm-tp-results {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.avm-tp-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--color-border, rgba(255, 255, 255, 0.08));
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.avm-tp-result__main {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.avm-tp-result__title {
+  font-weight: 600;
+  font-size: 0.94rem;
+  word-break: break-word;
+  margin-bottom: 6px;
+}
+
+.avm-tp-result__meta {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.avm-tp-downloads {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.avm-tp-dl {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--color-border, rgba(255, 255, 255, 0.08));
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.avm-tp-dl__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.avm-tp-dl__track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.avm-tp-dl__bar {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #10b981, #00c2ff);
+  transition: width 240ms ease;
+}
+
+.avm-tp-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.avm-tp-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .avm-tp-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.avm-tp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.avm-tp-field label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--color-text-muted, #9aa0ab);
+}
+
+/* Doc / Wiki modal */
+.avm-tp-wiki {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.avm-tp-wiki__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.avm-tp-wiki__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border, rgba(255, 255, 255, 0.12));
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--color-text-muted, #9aa0ab);
+  font-size: 0.83rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.avm-tp-wiki__tab:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--color-text, #eef0f3);
+}
+
+.avm-tp-wiki__tab--active {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.5);
+  color: #6ee7b7;
+}
+
+.avm-tp-wiki__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.avm-tp-wiki__body p {
+  margin: 4px 0 0;
+  color: var(--color-text-muted, #c4c9d4);
+}
+
+.avm-tp-wiki__callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.avm-tp-wiki__callout--warn {
+  border-color: rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.avm-tp-wiki__cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 720px) {
+  .avm-tp-wiki__cards {
+    grid-template-columns: 1fr;
+  }
+}
+
+.avm-tp-wiki__card {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--color-border, rgba(255, 255, 255, 0.09));
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.avm-tp-wiki__card-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.avm-tp-wiki__steps {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.avm-tp-wiki__steps li::marker {
+  color: #10b981;
+  font-weight: 700;
+}
+
+.avm-tp-wiki__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.avm-tp-wiki__example,
+.avm-tp-wiki__faq > div {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--color-border, rgba(255, 255, 255, 0.09));
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.avm-tp-wiki__example-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 6px;
+}
+
+.avm-tp-wiki__example ul {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.avm-tp-wiki code {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  word-break: break-all;
+}
+
+.avm-tp-wiki__faq {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}

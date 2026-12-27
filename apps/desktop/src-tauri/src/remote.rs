@@ -306,11 +306,12 @@ pub struct RemoteManager {
 
 #[derive(Serialize, Clone)]
 pub struct RemoteInfo {
-    /// Adresse protégée sans IP (domaine/tunnel configuré ou hôte mDNS `<nom>.local`).
+    /// Adresse protégée sans IP (tunnel HTTPS actif, domaine configuré ou hôte mDNS `<nom>.local`).
     pub url: String,
     /// Adresse IP directe de secours (masquée par défaut dans l'interface).
     pub fallback_url: String,
     pub custom_url: Option<String>,
+    pub tunnel_url: Option<String>,
     pub token: String,
     pub port: u16,
 }
@@ -333,14 +334,19 @@ fn load_custom_url(app: &AppHandle) -> Option<String> {
 fn info(app: &AppHandle, token: &str, port: u16) -> RemoteInfo {
     let ip = local_ip().unwrap_or_else(|| "127.0.0.1".into());
     let custom_url = load_custom_url(app);
-    let url = match &custom_url {
-        Some(base) => format!("{}/?token={}", base.trim_end_matches('/'), token),
-        None => format!("http://{}:{}/?token={}", crate::diffuser::local_mdns_host(), port, token),
+    let tunnel_url = app
+        .state::<crate::services::tunnel::TunnelManager>()
+        .active_url(crate::services::tunnel::TunnelKind::Remote);
+    let url = match (&tunnel_url, &custom_url) {
+        (Some(tun), _) => format!("{}/?token={}", tun.trim_end_matches('/'), token),
+        (None, Some(base)) => format!("{}/?token={}", base.trim_end_matches('/'), token),
+        (None, None) => format!("http://{}:{}/?token={}", crate::diffuser::local_mdns_host(), port, token),
     };
     RemoteInfo {
         url,
         fallback_url: format!("http://{}:{}/?token={}", ip, port, token),
         custom_url,
+        tunnel_url,
         token: token.to_string(),
         port,
     }
@@ -1027,6 +1033,8 @@ pub async fn remote_stop(
     app: AppHandle,
     state: tauri::State<'_, RemoteManager>,
 ) -> Result<(), String> {
+    app.state::<crate::services::tunnel::TunnelManager>()
+        .stop(crate::services::tunnel::TunnelKind::Remote);
     let mut guard = state.running.lock().await;
     if let Some(running) = guard.take() {
         crate::services::mdns::publish_remote(None);
@@ -1094,4 +1102,30 @@ pub async fn remote_set_target(
     target: String,
 ) -> Result<TargetsSnapshot, String> {
     set_target_internal(&app, &target)
+}
+
+#[tauri::command]
+pub fn remote_tunnel_status(app: AppHandle) -> crate::services::tunnel::TunnelStatus {
+    crate::services::tunnel::status_of(&app, crate::services::tunnel::TunnelKind::Remote)
+}
+
+#[tauri::command]
+pub async fn remote_tunnel_start(
+    app: AppHandle,
+    state: tauri::State<'_, RemoteManager>,
+) -> Result<crate::services::tunnel::TunnelStatus, String> {
+    let started = remote_start(app.clone(), state).await?;
+    crate::services::tunnel::start_for(
+        &app,
+        crate::services::tunnel::TunnelKind::Remote,
+        started.port,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn remote_tunnel_stop(app: AppHandle) -> Result<(), String> {
+    app.state::<crate::services::tunnel::TunnelManager>()
+        .stop(crate::services::tunnel::TunnelKind::Remote);
+    Ok(())
 }

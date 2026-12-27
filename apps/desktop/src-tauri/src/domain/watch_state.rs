@@ -235,7 +235,10 @@ pub fn title_states(
     profile_id: i64,
     title_ids: &[i64],
 ) -> Result<Vec<TitleWatchState>, String> {
-    let counts = repo::title_counts(conn, profile_id, title_ids).map_err(err)?;
+    let mut counts = Vec::new();
+    for chunk in title_ids.chunks(250) {
+        counts.extend(repo::title_counts(conn, profile_id, chunk).map_err(err)?);
+    }
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::with_capacity(title_ids.len());
     for id in title_ids {
@@ -354,6 +357,34 @@ pub fn set_title_status(
         apply_manual(&tx, profile_id, id, status)?;
     }
     tx.commit().map_err(err)?;
+    sync_watchlist(conn, profile_id, title_id)
+}
+
+/// Marquage manuel « En cours » d'un TITRE : garantit qu'au moins un fichier
+/// média reflète `in_progress` lorsque le titre est choisi manuellement comme
+/// « En cours » dans la watchlist.
+pub fn set_title_in_progress(
+    conn: &Connection,
+    profile_id: i64,
+    title_id: i64,
+) -> Result<(), String> {
+    let current = title_states(conn, profile_id, &[title_id])?
+        .into_iter()
+        .next();
+    if let Some(state) = current {
+        if state.status == STATUS_IN_PROGRESS {
+            return sync_watchlist(conn, profile_id, title_id);
+        }
+        let ids = repo::media_ids_of_title(conn, title_id).map_err(err)?;
+        if let Some(&first_id) = ids.first() {
+            if state.status == STATUS_DONE {
+                for &id in &ids {
+                    apply_manual(conn, profile_id, id, STATUS_TODO)?;
+                }
+            }
+            repo::mark_in_progress(conn, profile_id, first_id).map_err(err)?;
+        }
+    }
     sync_watchlist(conn, profile_id, title_id)
 }
 

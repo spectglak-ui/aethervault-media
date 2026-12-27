@@ -82,20 +82,21 @@ Les paquets prêts à l'emploi sont publiés à chaque version sur la page [**Re
   - Récupération des synopsis, distributions, réalisateurs, notes et sagas.
   - **Sélecteur d'affiche TMDB** : remplacez librement l'affiche d'un titre parmi les visuels disponibles.
   - **Sélecteur de bande-annonce YouTube** : choisissez la bande-annonce associée à chaque œuvre (et activez leur lecture en arrière-plan dans le Héro d'accueil).
+- **Roulette multi-catégories** : page **Roulette** dédiée regroupant **Films**, **Séries**, **Animés** et **Documentaires** avec sélection manuelle des titres à inclure, recherche avancée, tri et tirage aléatoire (aussi disponible dans **Collections** et **Watchlist**).
 - **Recherche avancée à facettes** : filtrage multicritère en direct avec compteurs (type, genre, année ou décennie, acteur, réalisateur, saga, résolution, codec vidéo, langue audio) + recherche instantanée dans la barre globale.
 - **Collections & Collections intelligentes** : création de collections manuelles + collections dynamiques générées automatiquement par **saga, genre, réalisateur, acteur, studio, décennie, qualité d'image et mieux notés**.
 
 </details>
 
 <details open>
-<summary><strong>2. Suivi de visionnage, profils & Time Capsule</strong></summary>
+<summary><strong>2. Suivi de visionnage, Watchlist synchronisée, profils & Time Capsule</strong></summary>
 
 - **Multi-profils isolés** : chaque utilisateur dispose de sa propre progression, ses favoris, sa Watchlist, ses notes et ses statistiques, avec protection optionnelle par **mot de passe** ou **code PIN**.
 - **Statuts intelligents (`À voir` / `En cours` / `Vu`)** :
   - Reprise exacte à la seconde près (bouton adaptatif *Lecture / Reprendre / Épisode suivant*).
   - **Détection intelligente de fin** (`intro_detector`) : bascule automatiquement en « Vu » à l'approche du générique de fin ou en fin de lecture, sans jamais rétrograder un média déjà vu.
   - Bascule manuelle *Marquer comme vu / non vu* sur un film, un épisode ou une saison/série complète.
-- **Watchlist & Notation** : liste « À regarder » filtrable et notes de **0,5 à 5 étoiles** par profil.
+- **Watchlist synchronisée & Notation** : onglets **À voir / En cours / Vu** automatiquement synchronisés avec l'état réel de lecture des médias, filtrables par catégorie et triables, avec notes de **0,5 à 5 étoiles** et tirage à la **Roulette** par profil.
 - **Time Capsule (Statistiques)** : heures regardées, top annuel, genres préférés, comparatifs historiques et sessions de lecture.
 - **Amis locaux** : ajout de profils en amis et suivi de l'activité de visionnage récente.
 
@@ -145,23 +146,24 @@ Les paquets prêts à l'emploi sont publiés à chaque version sur la page [**Re
 </details>
 
 <details open>
-<summary><strong>6. Mode « Diffuser », Télécommande mobile & Partage P2P</strong></summary>
+<summary><strong>6. Mode « Diffuser », Tunnel HTTPS, Télécommande mobile & Partage P2P</strong></summary>
 
-- **Diffuser (Streaming sur TV & Navigateurs)** :
-  - Diffuse l'interface d'AetherVault Media sur votre réseau local (ou via tunnel HTTPS / domaine personnalisé) vers n'importe quel téléviseur (**Samsung Tizen**, **LG webOS**, **Android TV**, **Fire TV**), smartphone, tablette ou l'application Android dédiée.
+- **Diffuser (Streaming sur TV, Téléphone & Navigateurs)** :
+  - Diffuse l'interface d'AetherVault Media sur votre réseau local **et à distance** via le **Tunnel HTTPS intégré (`cloudflared`)** généré en un clic (adresse `https://….trycloudflare.com` sans compte ni ouverture de port, avec plafond de qualité configurable à distance `480p` / `720p` / `1080p` / illimité), ou via une URL personnalisée, vers n'importe quel téléviseur (**Samsung Tizen**, **LG webOS**, **Android TV**, **Fire TV**), smartphone, tablette ou l'application Android dédiée.
   - **Sécurité & Confidentialité** :
     - Code d'appairage à **6 chiffres** (limitation anti-bruteforce), session liée au profil actif du PC (révoquée si le profil change), **catégorie Privé et administration strictement bloquées**.
-    - **Protection de l'adresse IP** : présentation prioritaire d'une adresse masquée (**mDNS `.local`** ou **URL/tunnel personnalisé** type reverse-proxy HTTPS / Tailscale, éliminant l'avertissement de connexion non sécurisée), l'IP directe restant cachée par défaut.
-  - **3 modes d'affichage au choix à l'entrée** :
+    - **Protection de l'adresse IP** : présentation prioritaire d'une adresse masquée (**Tunnel HTTPS**, **mDNS `.local`** ou **URL personnalisée** éliminant l'avertissement de connexion non sécurisée), l'IP directe restant cachée par défaut.
+  - **Interface adaptée + 3 modes d'économie/apparence à l'entrée** :
+    - Choix du format d'appareil (**Télé** ou **Téléphone**, mise en page dédiée optimisée mobile), séparé des 3 modes d'affichage :
     1. **Clone** : interface strictement identique au PC.
     2. **Modéré** : active automatiquement le fond animé léger *Ciel de carrés*.
     3. **Économie de données simple** : désactive les animations de fond, applique le fond statique *Voie lactée* et passe l'opacité des panneaux à 100 % pour maximiser la fluidité sur TV d'entrée de gamme.
   - **Adaptation automatique `ffmpeg` (HLS fMP4)** :
     - Décision en temps réel par flux selon les capacités du navigateur : **Lecture directe** → **Remux HLS** (vidéo recopiée, audio converti en AAC) → **Transcodage H.264 8-bit SDR** (matériel **NVENC / Quick Sync / AMF / VideoToolbox** ou logiciel `x264` avec tonemapping HDR → SDR).
     - **Auto-guérison sur TV** : en cas d'erreur de décodeur MSE (`bufferAppendError`), bascule automatiquement vers un flux universel H.264 + AAC sans couper l'utilisateur.
-    - Prise en charge sur TV des **Bibliothèques**, **Sous-titres WebVTT**, **Bandes-annonces**, **Égaliseur Web Audio**, **TV en direct**, **AetherFy Vidéo & Musique** et **Lecture numérique**.
+    - Prise en charge sur TV et mobile des **Bibliothèques**, **Sous-titres WebVTT**, **Bandes-annonces**, **Égaliseur Web Audio**, **TV en direct**, **AetherFy Vidéo & Musique** et **Lecture numérique**.
 - **Télécommande mobile** :
-  - Appairage instantané par **QR code** (WebSocket temps réel), URL protégée sans exposer l'IP si configurée, bascule directe de cible entre le **PC** et chaque **TV connectée via Diffuser**.
+  - Appairage instantané par **QR code** (WebSocket temps réel), compatible LAN et **Tunnel HTTPS à distance**, URL protégée sans exposer l'IP par défaut, bascule directe de cible entre le **PC** et chaque **TV connectée via Diffuser**.
   - **Diagnostic & correctif pare-feu Windows** intégré (détection des réseaux Wi-Fi « Public » et création automatique de règle réseau avec élévation).
 - **Partage chiffré entre amis** :
   - Partagez un film ou épisode via un code éphémère `AVM-…` (valable 10 min, usage unique, transfert chiffré **AES-256-GCM**, mode *LAN uniquement* disponible).
@@ -169,11 +171,15 @@ Les paquets prêts à l'emploi sont publiés à chaque version sur la page [**Re
 </details>
 
 <details open>
-<summary><strong>7. Coffre Privé chiffré, Sécurité & Personnalisation</strong></summary>
+<summary><strong>7. Torrent fournisseurs, Coffre Privé chiffré, Sécurité & Personnalisation</strong></summary>
 
+- **Torrent fournisseurs (Multi-API & Téléchargement sur disque)** :
+  - Connectez plusieurs API Torrent en parallèle (**Decypharr** configuré par défaut, **Torznab** pour Prowlarr/Jackett, et **REST JSON** personnalisé / APIBay).
+  - Recherche unifiée, téléchargement direct vers le dossier disque de votre choix (via résolution **Decypharr / WebDAV** ou URL HTTP directe / lien **Magnet**), suivi de progression temps réel, et bouton **Doc / Wiki** intégré pour guider les débutants pas à pas.
+- **Fournisseurs web** : accès rapide aux plateformes de streaming avec **Loadix** (`https://loadix.cc/`) préconfiguré et ordre personnalisable.
 - **Coffre Privé haute sécurité** :
   - Chiffrement authentifié **Argon2id + AES-256-GCM** de bout en bout pour vos **albums, images et vidéos privées**.
-  - Système de **tags privés**, scanner dédié, suppression des métadonnées **EXIF GPS** et verrouillage automatique indépendant du profil principal.
+  - Scan incrémental non bloquant, génération rapide des vignettes vidéo/images (cache mémoire LRU côté interface), renommage d'albums/dossiers, suppression des métadonnées **EXIF GPS**, système de **tags privés** et verrouillage automatique indépendant du profil principal.
 - **Personnalisation avancée** :
   - **Thème Transparent** : personnalisation de la couleur d'accentuation, de la teinte et de l'opacité globale/panneaux/sidebar, **7 ambiances prêtes à l'emploi**, contrôle de lisibilité, import/export JSON et réglages typographiques.
   - **Fonds d'écran & animations** : fonds intégrés (*Voie lactée*, *Ciel de carrés* animé en CSS/WebGL économe) + bibliothèque personnelle de fonds vidéo/animés.

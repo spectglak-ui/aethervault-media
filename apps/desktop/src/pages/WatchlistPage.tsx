@@ -1,37 +1,39 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Bookmark, X } from "lucide-react";
-import { EmptyState, IconButton } from "@aethervault/ui-kit";
-import type { Category } from "@aethervault/shared-types";
+import { listen } from "@tauri-apps/api/event";
+import { Bookmark, BookmarkCheck, Dices } from "lucide-react";
+import { Button, EmptyState, IconButton } from "@aethervault/ui-kit";
+import type { Category, TitleSummary } from "@aethervault/shared-types";
 import { ModernPageHeader, PAGE_TINTS } from "../components/ModernPageHeader";
 import { StarRating } from "../components/StarRating";
+import { TitleRoulette } from "../components/TitleRoulette";
 import { categoryApi } from "../features/category/api";
 import {
   userListsApi,
   type WatchStatus,
   type WatchlistEntry,
 } from "../features/userlists/api";
+import { WATCH_STATE_EVENT, watchStateApi } from "../features/watchState/api";
+import { usePlayer } from "../player/PlayerContext";
+import { playOrOpenTitle } from "../lib/playOrOpenTitle";
 import { assetUrl } from "../lib/assetUrl";
 import { useI18n } from "../i18n";
 import "./pages.css";
 
-type StatusFilter = "all" | WatchStatus;
 type SortKey = "added" | "rating" | "name";
-const STATUS_KEYS: StatusFilter[] = ["all", "todo", "in_progress", "done"];
 const WATCH_STATUS_KEYS: WatchStatus[] = ["todo", "in_progress", "done"];
 const SORT_KEYS: SortKey[] = ["added", "rating", "name"];
 
 /**
- * Watchlist du profil actif : titres « à voir », « en cours » et « vus »,
- * filtrables par statut et par catégorie, triables par date d'ajout, note ou
- * titre. Distincte des Collections (listes libres et globales). On y change le
- * statut et la note directement depuis chaque affiche.
+ * Watchlist du profil actif : synchronisée avec l'état réel des médias
+ * (« À voir », « En cours », « Vu »), filtrable par catégorie, triable par
+ * activité/note/titre et tirable à la roulette.
  */
 export function WatchlistPage() {
   const navigate = useNavigate();
+  const { play } = usePlayer();
   const { locale, t, translateCategory } = useI18n();
-  const statusLabel = (k: StatusFilter) =>
-    k === "all" ? t("library.watchlist.all") : t(`library.watchStatus.${k}` as const);
+  const statusLabel = (k: WatchStatus) => t(`library.watchStatus.${k}` as const);
   const sortLabel = (k: SortKey) => {
     if (k === "added") return t("library.watchlist.sortAdded");
     if (k === "rating") return t("library.watchlist.sortRating");
@@ -39,9 +41,10 @@ export function WatchlistPage() {
   };
   const [entries, setEntries] = useState<WatchlistEntry[] | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
-  const [status, setStatus] = useState<StatusFilter>("all");
+  const [status, setStatus] = useState<WatchStatus>("todo");
   const [categoryId, setCategoryId] = useState<number | null>(null);
   const [sort, setSort] = useState<SortKey>("added");
+  const [rouletteOpen, setRouletteOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(() => {
@@ -62,6 +65,23 @@ export function WatchlistPage() {
     categoryApi.list().then(setCategories).catch(() => {});
   }, [refresh]);
 
+  useEffect(() => {
+    let timer: number | undefined;
+    const scheduleRefresh = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(refresh, 250);
+    };
+    const unlisteners = [
+      listen(WATCH_STATE_EVENT, scheduleRefresh),
+      listen("library:scan-complete", scheduleRefresh),
+      listen("library:metadata-matched", scheduleRefresh),
+    ];
+    return () => {
+      window.clearTimeout(timer);
+      for (const unlisten of unlisteners) void unlisten.then((stop) => stop());
+    };
+  }, [refresh]);
+
   const run = async (action: () => Promise<void>) => {
     setError(null);
     try {
@@ -72,7 +92,7 @@ export function WatchlistPage() {
     }
   };
 
-  // Catégories réellement présentes dans la watchlist (le filtre n'offre pas de choix vides).
+  // Catégories réellement présentes (le filtre n'offre pas de choix vides).
   const presentCategories = useMemo(() => {
     const ids = new Set((entries ?? []).map((e) => e.title.category_id));
     return categories.filter((c) => ids.has(c.id));
@@ -84,13 +104,13 @@ export function WatchlistPage() {
   );
 
   const counts = useMemo(() => {
-    const c: Record<StatusFilter, number> = { all: inCategory.length, todo: 0, in_progress: 0, done: 0 };
+    const c: Record<WatchStatus, number> = { todo: 0, in_progress: 0, done: 0 };
     for (const e of inCategory) c[e.status] += 1;
     return c;
   }, [inCategory]);
 
   const visible = useMemo(() => {
-    const list = inCategory.filter((e) => status === "all" || e.status === status);
+    const list = inCategory.filter((e) => e.status === status);
     const copy = [...list];
     if (sort === "rating") {
       // Les titres non notés passent après les notés.
@@ -98,12 +118,19 @@ export function WatchlistPage() {
     } else if (sort === "name") {
       copy.sort((a, b) => a.title.name.localeCompare(b.title.name, locale));
     }
-    return copy; // « added » : ordre renvoyé par le backend (ajout le plus récent d'abord)
+    return copy; // « added » : activité / ajout récent d'abord
   }, [inCategory, status, sort, locale]);
+
+  const visibleTitles = useMemo(() => visible.map((e) => e.title), [visible]);
 
   const openTitle = (entry: WatchlistEntry) => {
     const category = categories.find((c) => c.id === entry.title.category_id);
     if (category) navigate(`/category/${category.key}/title/${entry.title.id}`);
+  };
+
+  const handleRoulettePlay = async (title: TitleSummary) => {
+    setRouletteOpen(false);
+    await playOrOpenTitle(title, categories, play, navigate);
   };
 
   return (
@@ -114,11 +141,19 @@ export function WatchlistPage() {
         kicker={t("library.watchlist.kicker")}
         title={t("library.watchlist.title")}
         description={t("library.watchlist.description")}
+        actions={
+          visibleTitles.length > 0 ? (
+            <Button variant="secondary" onClick={() => setRouletteOpen(true)}>
+              <Dices size={15} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
+              {t("library.roulette.launchButton", { count: visibleTitles.length })}
+            </Button>
+          ) : undefined
+        }
       />
 
       <div className="avm-watchlist__bar">
         <div className="avm-watchlist__tabs" role="tablist" aria-label={t("library.watchlist.statusAria")}>
-          {STATUS_KEYS.map((key) => (
+          {WATCH_STATUS_KEYS.map((key) => (
             <button
               key={key}
               type="button"
@@ -189,10 +224,16 @@ export function WatchlistPage() {
                 <span className="avm-explore-card__name">{entry.title.name}</span>
               </button>
               <IconButton
-                label={t("library.watchlist.removeLabel")}
-                onClick={() => void run(() => userListsApi.watchlistRemove(entry.title.id))}
+                label={entry.in_watchlist ? t("library.watchlist.removeLabel") : t("library.userPanel.addToWatchlist")}
+                onClick={() =>
+                  void run(() =>
+                    entry.in_watchlist
+                      ? userListsApi.watchlistRemove(entry.title.id)
+                      : userListsApi.watchlistAdd(entry.title.id)
+                  )
+                }
               >
-                <X size={14} />
+                {entry.in_watchlist ? <BookmarkCheck size={14} /> : <Bookmark size={14} />}
               </IconButton>
               <div className="avm-watchlist__controls">
                 <select
@@ -201,7 +242,7 @@ export function WatchlistPage() {
                   value={entry.status}
                   onChange={(e) =>
                     void run(() =>
-                      userListsApi.watchlistSetStatus(entry.title.id, e.target.value as WatchStatus)
+                      watchStateApi.setTitleStatus(entry.title.id, e.target.value as WatchStatus)
                     )
                   }
                 >
@@ -221,6 +262,15 @@ export function WatchlistPage() {
             </div>
           ))}
         </div>
+      )}
+
+      {rouletteOpen && visibleTitles.length > 0 && (
+        <TitleRoulette
+          titles={visibleTitles}
+          categoryName={`${t("library.watchlist.title")} · ${statusLabel(status)}`}
+          onClose={() => setRouletteOpen(false)}
+          onPlay={(title) => void handleRoulettePlay(title)}
+        />
       )}
     </div>
   );

@@ -79,13 +79,21 @@ pub fn run() {
         .manage(remote::RemoteManager::default())
         // 0.8.x — Diffuser : manager du serveur web (interface vers télé / navigateur).
         .manage(diffuser::DiffuserManager::default())
+        // Tunnels HTTPS intégrés (`cloudflared` Quick Tunnel) pour streaming à distance.
+        .manage(services::tunnel::TunnelManager::default())
+        // Gestionnaire des téléchargements sur disque pour Torrent fournisseurs.
+        .manage(services::torrent_providers::TorrentDownloadManager::default())
         // Piste B — serveur loopback 127.0.0.1 pour lecture vidéo GPU <video> + remux HLS.
         .manage(services::local_media_server::LocalMediaManager::default())
         .on_window_event(|window, event| {
             // Fermer la fenêtre principale met fin à tout processus/WebView2 secondaire
             // afin qu'aucune instance fantôme ne reste résidente en mémoire.
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(tunnel) = window.try_state::<services::tunnel::TunnelManager>() {
+                    tunnel.stop_all();
+                }
                 if let Some(state) = window.try_state::<AppState>() {
+                    state.persist_and_lock_vault();
                     if let Ok(engine) = state.playback_engine.handle() {
                         let _ = engine.stop();
                     }
@@ -338,6 +346,7 @@ pub fn run() {
             commands::private_video::private_video_thumbnail,
             commands::private_video::add_private_video_folder,
             commands::private_video::remove_private_video_folder,
+            commands::private_video::rename_private_video_folder,
             commands::private_video::list_private_video_files,
             commands::private_video::scan_private_video_library,
             commands::private_video::regenerate_private_video_thumbnails,
@@ -381,11 +390,8 @@ pub fn run() {
             commands::reading::reading_reset_all_progress,
             commands::library::list_libraries,
             commands::library::generate_episode_thumbnails,
-			commands::library::list_libraries,
-            commands::library::generate_episode_thumbnails,
             commands::library::fetch_season_stills,
-			commands::library::scan_category_pending,
-            commands::library::create_library,
+            commands::library::scan_category_pending,
             commands::library::create_library,
             commands::library::delete_library,
             commands::library::list_library_folders,
@@ -492,6 +498,19 @@ pub fn run() {
             commands::tv::tv_add_channel,
             commands::tv::tv_remove_channel,
             commands::tv::tv_import_m3u,
+            commands::torrent_providers::torrent_list_apis,
+            commands::torrent_providers::torrent_upsert_api,
+            commands::torrent_providers::torrent_delete_api,
+            commands::torrent_providers::torrent_restore_default_decypharr,
+            commands::torrent_providers::torrent_test_api,
+            commands::torrent_providers::torrent_search,
+            commands::torrent_providers::torrent_get_download_dir,
+            commands::torrent_providers::torrent_set_download_dir,
+            commands::torrent_providers::torrent_start_download,
+            commands::torrent_providers::torrent_list_downloads,
+            commands::torrent_providers::torrent_cancel_download,
+            commands::torrent_providers::torrent_clear_finished_downloads,
+            commands::torrent_providers::torrent_open_folder,
             services::friends_net::friends_generate_code,
             services::friends_net::friends_add_by_code,
             services::friends_net::friends_list_remote,
@@ -528,6 +547,11 @@ pub fn run() {
             diffuser::diffuser_set_autostart,
             diffuser::diffuser_get_custom_url,
             diffuser::diffuser_set_custom_url,
+            diffuser::diffuser_get_remote_max_height,
+            diffuser::diffuser_set_remote_max_height,
+            diffuser::diffuser_tunnel_status,
+            diffuser::diffuser_tunnel_start,
+            diffuser::diffuser_tunnel_stop,
             diffuser::diffuser_sync_prefs,
             diffuser::diffuser_ffmpeg_status,
             diffuser::diffuser_ffmpeg_install,
@@ -538,6 +562,9 @@ pub fn run() {
             remote::remote_set_custom_url,
             remote::remote_get_targets,
             remote::remote_set_target,
+            remote::remote_tunnel_status,
+            remote::remote_tunnel_start,
+            remote::remote_tunnel_stop,
             // 0.8.x — Vérification et installation des mises à jour (GitHub Releases).
             updater::app_check_update,
             updater::app_install_update,

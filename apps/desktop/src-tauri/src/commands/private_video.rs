@@ -18,6 +18,7 @@ use crate::domain::private_video::{self, PrivateVideoFolderSummary};
 use crate::security::vault::VaultState;
 use crate::services::private_video_scanner::PrivateScanSummary;
 use crate::state::AppState;
+use tauri::Manager;
 
 fn with_vault_state<T>(
     state: &tauri::State<AppState>,
@@ -42,24 +43,30 @@ pub fn list_private_video_folders(
 }
 
 #[tauri::command]
-pub fn add_private_video_folder(
+pub async fn add_private_video_folder(
     app: tauri::AppHandle,
-    state: tauri::State<AppState>,
+    state: tauri::State<'_, AppState>,
     private_library_id: i64,
     path: String,
 ) -> Result<PrivateScanSummary, String> {
     let active_profile_id = state.read_active_profile_id()?;
-    with_vault_state(&state, |vault_state| {
-        private_video::add_folder(
-            &state.db_pool,
-            active_profile_id,
-            vault_state,
-            private_library_id,
-            state.playback_engine.handle().ok().map(|h| h.mpv_functions()),
-            &path,
-            &app,
-        )
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let mpv_functions = state.playback_engine.handle().ok().map(|h| h.mpv_functions());
+        with_vault_state(&state, |vault_state| {
+            private_video::add_folder(
+                &state.db_pool,
+                active_profile_id,
+                vault_state,
+                private_library_id,
+                mpv_functions,
+                &path,
+                &app,
+            )
+        })
     })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -67,6 +74,18 @@ pub fn remove_private_video_folder(state: tauri::State<AppState>, folder_id: i64
     let active_profile_id = state.read_active_profile_id()?;
     with_vault_state(&state, |vault_state| {
         private_video::remove_folder(&state.db_pool, active_profile_id, vault_state, folder_id)
+    })
+}
+
+#[tauri::command]
+pub fn rename_private_video_folder(
+    state: tauri::State<AppState>,
+    folder_id: i64,
+    new_name: String,
+) -> Result<(), String> {
+    let active_profile_id = state.read_active_profile_id()?;
+    with_vault_state(&state, |vault_state| {
+        private_video::rename_folder(&state.db_pool, active_profile_id, vault_state, folder_id, &new_name)
     })
 }
 
@@ -89,22 +108,28 @@ pub fn list_private_video_files(
 /// Étape 6d-privé : transmet les fonctions libmpv au domaine pour que le
 /// scan génère aussi les vignettes chiffrées des fichiers sans aperçu.
 #[tauri::command]
-pub fn scan_private_video_library(
+pub async fn scan_private_video_library(
     app: tauri::AppHandle,
-    state: tauri::State<AppState>,
+    state: tauri::State<'_, AppState>,
     private_library_id: i64,
 ) -> Result<PrivateScanSummary, String> {
     let active_profile_id = state.read_active_profile_id()?;
-    with_vault_state(&state, |vault_state| {
-        private_video::trigger_scan(
-            &state.db_pool,
-            active_profile_id,
-            vault_state,
-            private_library_id,
-            state.playback_engine.handle().ok().map(|h| h.mpv_functions()),
-            &app,
-        )
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let mpv_functions = state.playback_engine.handle().ok().map(|h| h.mpv_functions());
+        with_vault_state(&state, |vault_state| {
+            private_video::trigger_scan(
+                &state.db_pool,
+                active_profile_id,
+                vault_state,
+                private_library_id,
+                mpv_functions,
+                &app,
+            )
+        })
     })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Étape 6d-privé : vignette JPEG d'un fichier vidéo privé, encodée en
@@ -160,27 +185,32 @@ pub fn save_private_playback_progress(
 /// scan initial incomplet ou pour forcer la génération sur des fichiers
 /// qui avaient échoué (timeout, format problématique).
 #[tauri::command]
-pub fn regenerate_private_video_thumbnails(
-    state: tauri::State<AppState>,
+pub async fn regenerate_private_video_thumbnails(
+    state: tauri::State<'_, AppState>,
     app: tauri::AppHandle,
     private_library_id: i64,
 ) -> Result<(u32, u32), String> {
     let active_profile_id = state.read_active_profile_id()?;
-    let vault_state = state
-        .vault
-        .lock()
-        .map_err(|_| "État du coffre inaccessible.".to_string())?;
-    let mpv_functions = state
-        .playback_engine
-        .handle()
-        .ok()
-        .map(|h| h.mpv_functions());
-    crate::domain::private_video::regenerate_missing_thumbnails(
-        &state.db_pool,
-        active_profile_id,
-        &vault_state,
-        private_library_id,
-        mpv_functions,
-        &app,
-    )
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let vault_state = state
+            .vault
+            .lock()
+            .map_err(|_| "État du coffre inaccessible.".to_string())?;
+        let mpv_functions = state
+            .playback_engine
+            .handle()
+            .ok()
+            .map(|h| h.mpv_functions());
+        crate::domain::private_video::regenerate_missing_thumbnails(
+            &state.db_pool,
+            active_profile_id,
+            &vault_state,
+            private_library_id,
+            mpv_functions,
+            &app,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

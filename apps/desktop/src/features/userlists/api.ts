@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { TitleSummary } from "@aethervault/shared-types";
 import { playUiSound } from "../sound/uiSounds";
+import { notifyWatchStateChanged } from "../watchState/api";
 
 /** Statut manuel d'un titre de la watchlist. */
 export type WatchStatus = "todo" | "in_progress" | "done";
@@ -23,6 +24,7 @@ export interface WatchlistEntry {
   status: WatchStatus;
   added_at: string;
   rating: number | null;
+  in_watchlist: boolean;
 }
 
 /** Notes personnelles et watchlist — par profil (voir `commands/user_lists.rs`). */
@@ -38,10 +40,14 @@ export const userListsApi = {
       if (rating !== null) playUiSound("favorite");
     }),
   watchlistAdd: (titleId: number) =>
-    invoke<void>("watchlist_add", { titleId }).then(() => playUiSound("favorite")),
-  watchlistRemove: (titleId: number) => invoke<void>("watchlist_remove", { titleId }),
+    invoke<void>("watchlist_add", { titleId }).then(() => {
+      playUiSound("favorite");
+      notifyWatchStateChanged();
+    }),
+  watchlistRemove: (titleId: number) =>
+    invoke<void>("watchlist_remove", { titleId }).then(notifyWatchStateChanged),
   watchlistSetStatus: (titleId: number, status: WatchStatus) =>
-    invoke<void>("watchlist_set_status", { titleId, status }),
+    invoke<void>("watchlist_set_status", { titleId, status }).then(notifyWatchStateChanged),
   watchlistList: (categoryId?: number | null, status?: WatchStatus | null) =>
     invoke<WatchlistEntry[]>("watchlist_list", {
       categoryId: categoryId ?? null,

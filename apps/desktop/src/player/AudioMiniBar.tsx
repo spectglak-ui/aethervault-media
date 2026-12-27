@@ -65,6 +65,7 @@ export function AudioMiniBar() {
   const pct = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
   return (
     <div
+      className="avm-audio-minibar"
       style={{
         position: "fixed",
         left: 0,

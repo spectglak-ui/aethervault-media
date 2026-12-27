@@ -18,7 +18,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { Button, EmptyState, IconButton } from "@aethervault/ui-kit";
+import { Button, EmptyState, IconButton, Modal } from "@aethervault/ui-kit";
 import type {
   Category,
   PlayableMedia,
@@ -32,6 +32,11 @@ import { privacyApi } from "../features/privacy/api";
 import { CreatePrivateLibraryModal } from "../features/privacy/CreatePrivateLibraryModal";
 import { privateImageApi } from "../features/privateImage/api";
 import { PrivateThumbnailImage } from "../features/privateImage/PrivateThumbnailImage";
+import {
+  clearPrivateThumbCache,
+  getCachedPrivateThumb,
+  invalidatePrivateThumbKey,
+} from "../features/privateImage/privateThumbCache";
 import { ImageViewer } from "../features/privateImage/ImageViewer";
 import { useImageViewer } from "../features/privateImage/useImageViewer";
 import { privateVideoApi } from "../features/privateVideo/api";
@@ -202,6 +207,17 @@ export function PrivatePage() {
   const [allTags, setAllTags] = useState<PrivateTag[]>([]);
   const [tagsByMedia, setTagsByMedia] = useState<Record<string, TagRef[]>>({});
   const [selectedTagIds, setSelectedTagIds] = useState<number[]>([]);
+  const [renameTarget, setRenameTarget] = useState<
+    | { kind: "library"; library: PrivateLibrary; value: string }
+    | { kind: "album"; album: AlbumItem; value: string }
+    | null
+  >(null);
+  const [deleteTarget, setDeleteTarget] = useState<
+    | { kind: "library"; library: PrivateLibrary }
+    | { kind: "album"; album: AlbumItem }
+    | null
+  >(null);
+  const [modalBusy, setModalBusy] = useState(false);
 
   const refreshCategory = () => {
     categoryApi.list().then((categories) => {
@@ -391,6 +407,7 @@ export function PrivatePage() {
     try {
       await privacyApi.lockVault();
       playUiSound("lock");
+      clearPrivateThumbCache();
       setSelected(null);
       setData(EMPTY_DATA);
       setAllTags([]);
@@ -402,32 +419,18 @@ export function PrivatePage() {
     }
   };
 
-  const handleRenameLibrary = async (library: PrivateLibrary) => {
-    const nextName = window.prompt(t("privateReading.vault.newNamePrompt"), library.name);
-    if (!nextName || nextName.trim() === library.name) return;
-    try {
-      await privacyApi.renameLibrary(library.id, nextName.trim());
-      void refreshData();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("privateReading.vault.renameErr"));
-    }
+  const handleRenameLibrary = (library: PrivateLibrary) => {
+    setRenameTarget({ kind: "library", library, value: library.name });
   };
 
-  const handleDeleteLibrary = async (library: PrivateLibrary) => {
-    if (!window.confirm(t("privateReading.vault.deleteLibConfirm", { name: library.name }))) {
-      return;
-    }
-    try {
-      await privacyApi.removeLibrary(library.id);
-      void refreshData();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("privateReading.vault.deleteErr"));
-    }
+  const handleDeleteLibrary = (library: PrivateLibrary) => {
+    setDeleteTarget({ kind: "library", library });
   };
 
   const handleSetCover = async (photo: PhotoItem) => {
     try {
       await privateImageApi.setAlbumCover(photo.folderId, photo.id);
+      invalidatePrivateThumbKey(`album:${photo.folderId}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("privateReading.vault.setCoverErr"));
     }
@@ -456,37 +459,80 @@ export function PrivatePage() {
   };
 
   /* ----- 0.6.5 : albums (photos ET vidéos) depuis la vue Albums ----- */
-  const handleRenameAlbum = async (album: AlbumItem) => {
-    const next = window.prompt(t("privateReading.vault.newAlbumNamePrompt"), album.name);
-    if (!next || next.trim() === album.name) return;
+  const handleRenameAlbum = (album: AlbumItem) => {
+    setRenameTarget({ kind: "album", album, value: album.name });
+  };
+
+  const handleDeleteAlbum = (album: AlbumItem) => {
+    setDeleteTarget({ kind: "album", album });
+  };
+
+  const submitRename = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!renameTarget) return;
+    const trimmed = renameTarget.value.trim();
+    if (!trimmed) return;
+    setModalBusy(true);
     try {
-      if (album.mediaType === "videos") {
-        await privateVideoApi.renameFolder(album.id, next.trim());
-      } else {
-        await privateImageApi.renameFolder(album.id, next.trim());
+      if (renameTarget.kind === "library") {
+        if (trimmed !== renameTarget.library.name) {
+          await privacyApi.renameLibrary(renameTarget.library.id, trimmed);
+        }
+      } else if (trimmed !== renameTarget.album.name) {
+        if (renameTarget.album.mediaType === "videos") {
+          await privateVideoApi.renameFolder(renameTarget.album.id, trimmed);
+        } else {
+          await privateImageApi.renameFolder(renameTarget.album.id, trimmed);
+        }
       }
+      setRenameTarget(null);
       await refreshData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("privateReading.vault.renameAlbumErr"));
+      setError(
+        err instanceof Error
+          ? err.message
+          : t(
+              renameTarget.kind === "library"
+                ? "privateReading.vault.renameErr"
+                : "privateReading.vault.renameAlbumErr"
+            )
+      );
+    } finally {
+      setModalBusy(false);
     }
   };
 
-  const handleDeleteAlbum = async (album: AlbumItem) => {
-    if (!window.confirm(t("privateReading.vault.deleteAlbumConfirm", { name: album.name }))) {
-      return;
-    }
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setModalBusy(true);
     try {
-      if (album.mediaType === "videos") {
-        await privateVideoApi.removeFolder(album.id);
+      if (deleteTarget.kind === "library") {
+        await privacyApi.removeLibrary(deleteTarget.library.id);
       } else {
-        await privateImageApi.removeFolder(album.id);
+        if (deleteTarget.album.mediaType === "videos") {
+          await privateVideoApi.removeFolder(deleteTarget.album.id);
+        } else {
+          await privateImageApi.removeFolder(deleteTarget.album.id);
+        }
+        if (selected !== null && selected.kind === "album" && selected.id === deleteTarget.album.id) {
+          setSelected(null);
+        }
       }
-      if (selected !== null && selected.kind === "album" && selected.id === album.id) {
-        setSelected(null);
-      }
+      clearPrivateThumbCache();
+      setDeleteTarget(null);
       await refreshData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("privateReading.vault.deleteAlbumErr"));
+      setError(
+        err instanceof Error
+          ? err.message
+          : t(
+              deleteTarget.kind === "library"
+                ? "privateReading.vault.deleteErr"
+                : "privateReading.vault.deleteAlbumErr"
+            )
+      );
+    } finally {
+      setModalBusy(false);
     }
   };
 
@@ -909,6 +955,74 @@ export function PrivatePage() {
         onClose={() => setCreateOpen(false)}
         onCreated={() => void refreshData()}
       />
+      <Modal
+        open={renameTarget !== null}
+        onClose={() => {
+          if (!modalBusy) setRenameTarget(null);
+        }}
+        title={
+          renameTarget
+            ? t("privateReading.vault.renameModalTitle", {
+                name: renameTarget.kind === "library" ? renameTarget.library.name : renameTarget.album.name,
+              })
+            : ""
+        }
+      >
+        <form onSubmit={(e) => void submitRename(e)} className="avm-create-library-form">
+          <label className="avm-form-field">
+            <span>
+              {renameTarget?.kind === "album"
+                ? t("privateReading.vault.newAlbumNamePrompt")
+                : t("privateReading.vault.newNamePrompt")}
+            </span>
+            <input
+              type="text"
+              value={renameTarget?.value ?? ""}
+              onChange={(e) =>
+                setRenameTarget((prev) => (prev ? { ...prev, value: e.target.value } : null))
+              }
+              autoFocus
+            />
+          </label>
+          <div className="avm-form-actions">
+            <Button type="button" variant="ghost" disabled={modalBusy} onClick={() => setRenameTarget(null)}>
+              {t("privateReading.vault.createCancel")}
+            </Button>
+            <Button type="submit" variant="primary" disabled={modalBusy || !renameTarget?.value.trim()}>
+              {t("privateReading.vault.confirmBtn")}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+      <Modal
+        open={deleteTarget !== null}
+        onClose={() => {
+          if (!modalBusy) setDeleteTarget(null);
+        }}
+        title={
+          deleteTarget
+            ? deleteTarget.kind === "library"
+              ? t("privateReading.vault.deleteModalTitle", { name: deleteTarget.library.name })
+              : t("privateReading.vault.confirmDeleteAlbumTitle", { name: deleteTarget.album.name })
+            : ""
+        }
+      >
+        <p>
+          {deleteTarget?.kind === "library"
+            ? t("privateReading.vault.deleteLibConfirm", { name: deleteTarget.library.name })
+            : deleteTarget
+              ? t("privateReading.vault.deleteAlbumConfirm", { name: deleteTarget.album.name })
+              : ""}
+        </p>
+        <div className="avm-form-actions">
+          <Button type="button" variant="ghost" disabled={modalBusy} onClick={() => setDeleteTarget(null)}>
+            {t("privateReading.vault.createCancel")}
+          </Button>
+          <Button type="button" variant="danger" disabled={modalBusy} onClick={() => void confirmDelete()}>
+            {modalBusy ? t("privateReading.vault.deleting") : t("privateReading.vault.deleteBtn")}
+          </Button>
+        </div>
+      </Modal>
       <ImageViewer controls={viewer} />
     </div>
   );
@@ -922,6 +1036,7 @@ function CardThumb({ item }: { item: GalleryItem }) {
   if (item.kind === "photo") {
     return (
       <PrivateThumbnailImage
+        cacheKey={`img:${item.id}`}
         fetchThumbnail={() => privateImageApi.getThumbnail(item.id)}
         alt={item.fileName}
         className="pvg-card__thumb"
@@ -943,6 +1058,7 @@ function CardThumb({ item }: { item: GalleryItem }) {
   }
   return (
     <PrivateThumbnailImage
+      cacheKey={`album:${item.id}`}
       fetchThumbnail={() => privateImageApi.getAlbumCover(item.id)}
       alt={item.name}
       className="pvg-card__thumb"
@@ -954,12 +1070,11 @@ function VideoThumb({ fileId }: { fileId: number }) {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
-    privateVideoApi
-      .thumbnail(fileId)
-      .then((b64) => {
-        if (!cancelled && b64) setSrc(`data:image/jpeg;base64,${b64}`);
-      })
-      .catch(() => {});
+    getCachedPrivateThumb(`vid:${fileId}`, () =>
+      privateVideoApi.thumbnail(fileId).catch(() => null)
+    ).then((b64) => {
+      if (!cancelled && b64) setSrc(`data:image/jpeg;base64,${b64}`);
+    });
     return () => {
       cancelled = true;
     };

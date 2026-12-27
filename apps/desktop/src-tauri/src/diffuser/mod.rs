@@ -35,6 +35,7 @@ const PORT_RANGE: RangeInclusive<u16> = 8780..=8790;
 const KEY_AUTOSTART: &str = "diffuser_autostart";
 const KEY_SESSIONS: &str = "diffuser_sessions";
 const KEY_CUSTOM_URL: &str = "diffuser_custom_url";
+const KEY_REMOTE_MAX_HEIGHT: &str = "diffuser_remote_max_height";
 /// Préférences d'interface relayées du PC vers la télé : limites de taille.
 const MAX_PREF_VALUE_BYTES: usize = 1024 * 1024;
 const MAX_PREFS_TOTAL_BYTES: usize = 4 * 1024 * 1024;
@@ -77,11 +78,13 @@ pub struct DiffuserManager(pub AsyncMutex<Option<Running>>);
 
 #[derive(Serialize, Clone)]
 pub struct DiffuserInfo {
-    /// Adresse protégée sans IP (domaine/tunnel configuré ou hôte mDNS `<nom>.local`).
+    /// Adresse protégée sans IP (tunnel HTTPS actif, domaine configuré ou hôte mDNS `<nom>.local`).
     pub url: String,
     /// Adresse IP directe de secours (masquée par défaut dans l'interface).
     pub fallback_url: String,
     pub custom_url: Option<String>,
+    pub tunnel_url: Option<String>,
+    pub remote_max_height: Option<u32>,
     pub port: u16,
     pub code: String,
     /// `Some(false)` : l'interface embarquée dans ce logiciel est plus ancienne
@@ -185,17 +188,44 @@ fn load_custom_url(app: &AppHandle) -> Option<String> {
         .filter(|s| !s.trim().is_empty())
 }
 
+pub(crate) fn load_remote_max_height(app: &AppHandle) -> Option<u32> {
+    let state = app.state::<AppState>();
+    let Ok(conn) = state.get_conn() else {
+        return Some(720);
+    };
+    match settings::get(&conn, KEY_REMOTE_MAX_HEIGHT).ok().flatten() {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed == "0" || trimmed.eq_ignore_ascii_case("none") {
+                None
+            } else {
+                trimmed.parse::<u32>().ok().filter(|&h| h >= 480).or(Some(720))
+            }
+        }
+        None => Some(720),
+    }
+}
+
 fn info_of(running: &Running) -> DiffuserInfo {
     let ip = local_ip().unwrap_or_else(|| "127.0.0.1".into());
     let custom_url = load_custom_url(&running.shared.app);
-    let url = match &custom_url {
-        Some(base) => format!("{}/", base.trim_end_matches('/')),
-        None => format!("http://{}:{}/", local_mdns_host(), running.port),
+    let tunnel_url = running
+        .shared
+        .app
+        .state::<crate::services::tunnel::TunnelManager>()
+        .active_url(crate::services::tunnel::TunnelKind::Diffuser);
+    let remote_max_height = load_remote_max_height(&running.shared.app);
+    let url = match (&tunnel_url, &custom_url) {
+        (Some(tun), _) => format!("{}/", tun.trim_end_matches('/')),
+        (None, Some(base)) => format!("{}/", base.trim_end_matches('/')),
+        (None, None) => format!("http://{}:{}/", local_mdns_host(), running.port),
     };
     DiffuserInfo {
         url,
         fallback_url: format!("http://{}:{}/", ip, running.port),
         custom_url,
+        tunnel_url,
+        remote_max_height,
         port: running.port,
         code: running.shared.auth.code(),
         frontend_ok: running.frontend_ok,
@@ -349,6 +379,8 @@ pub async fn start(app: &AppHandle) -> Result<DiffuserInfo, String> {
 
 /// Arrête le serveur : refuse toute nouvelle requête, ferme les WebSocket.
 pub async fn stop(app: &AppHandle) -> Result<(), String> {
+    app.state::<crate::services::tunnel::TunnelManager>()
+        .stop(crate::services::tunnel::TunnelKind::Diffuser);
     let manager = app.state::<DiffuserManager>();
     let mut guard = manager.0.lock().await;
     if let Some(running) = guard.take() {
@@ -582,6 +614,59 @@ pub async fn diffuser_set_custom_url(
         return Ok(Some(info_of(running)));
     }
     Ok(None)
+}
+
+#[tauri::command]
+pub fn diffuser_get_remote_max_height(app: AppHandle) -> Option<u32> {
+    load_remote_max_height(&app)
+}
+
+#[tauri::command]
+pub async fn diffuser_set_remote_max_height(
+    app: AppHandle,
+    state: tauri::State<'_, DiffuserManager>,
+    max_height: Option<u32>,
+) -> Result<Option<DiffuserInfo>, String> {
+    let encoded = match max_height {
+        Some(h) if h >= 480 => h.to_string(),
+        Some(0) | None => "0".to_string(),
+        Some(other) => {
+            return Err(format!("Hauteur invalide ({other}p) : choisissez 480, 720, 1080 ou illimité."));
+        }
+    };
+    {
+        let app_state = app.state::<AppState>();
+        let conn = app_state.get_conn()?;
+        settings::set(&conn, KEY_REMOTE_MAX_HEIGHT, &encoded).map_err(|e| e.to_string())?;
+    }
+    let guard = state.0.lock().await;
+    Ok(guard.as_ref().map(info_of))
+}
+
+#[tauri::command]
+pub fn diffuser_tunnel_status(app: AppHandle) -> crate::services::tunnel::TunnelStatus {
+    crate::services::tunnel::status_of(&app, crate::services::tunnel::TunnelKind::Diffuser)
+}
+
+#[tauri::command]
+pub async fn diffuser_tunnel_start(
+    app: AppHandle,
+) -> Result<crate::services::tunnel::TunnelStatus, String> {
+    let info = start(&app).await?;
+    let status = crate::services::tunnel::start_for(
+        &app,
+        crate::services::tunnel::TunnelKind::Diffuser,
+        info.port,
+    )
+    .await?;
+    Ok(status)
+}
+
+#[tauri::command]
+pub async fn diffuser_tunnel_stop(app: AppHandle) -> Result<(), String> {
+    app.state::<crate::services::tunnel::TunnelManager>()
+        .stop(crate::services::tunnel::TunnelKind::Diffuser);
+    Ok(())
 }
 
 /// Reçoit les préférences d'interface du PC (thème, etc.) à relayer vers la télé.

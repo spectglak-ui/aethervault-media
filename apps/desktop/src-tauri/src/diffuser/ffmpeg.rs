@@ -296,7 +296,7 @@ pub(crate) fn extract_binaries(zip_path: &Path, dest: &Path) -> Result<usize, St
     Ok(extracted)
 }
 
-fn download(url: &str, dest: &Path, progress: &dyn Fn(u64, Option<u64>)) -> Result<(), String> {
+pub(crate) fn download(url: &str, dest: &Path, progress: &dyn Fn(u64, Option<u64>)) -> Result<(), String> {
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(15))
         .build();

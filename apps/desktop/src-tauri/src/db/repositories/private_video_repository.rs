@@ -301,3 +301,162 @@ pub fn folder_id_by_path(
     )
     .optional()
 }
+
+fn rebase_video_path(file_path: &str, old_folder: &str, new_folder: &str) -> Option<String> {
+    let is_sep = |c: char| c == '/' || c == '\\';
+    let old_base = old_folder.trim_end_matches(is_sep);
+    let new_base = new_folder.trim_end_matches(is_sep);
+    let rest = file_path.strip_prefix(old_base)?;
+    if !rest.starts_with(is_sep) {
+        return None;
+    }
+    Some(format!("{new_base}{rest}"))
+}
+
+/// Renomme un dossier (album vidéo) sur disque puis met à jour `private_video_folders`
+/// (y compris ses sous-dossiers) et tous les `private_video_files` rattachés.
+pub fn rename_folder(
+    conn: &Connection,
+    folder_id: i64,
+    new_name: &str,
+) -> rusqlite::Result<String> {
+    let trimmed = new_name.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed == "."
+        || trimmed == ".."
+    {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "Nom d'album invalide.".to_string(),
+        ));
+    }
+
+    let (library_id, old_path): (i64, String) = conn.query_row(
+        "SELECT private_library_id, path FROM private_video_folders WHERE id = ?1",
+        [folder_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+
+    let old_pb = std::path::PathBuf::from(&old_path);
+    let Some(parent) = old_pb.parent().map(|p| p.to_path_buf()) else {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "Chemin racine invalide.".to_string(),
+        ));
+    };
+    let new_pb = parent.join(trimmed);
+    let new_path = new_pb.to_string_lossy().to_string();
+    if new_path == old_path {
+        return Ok(new_path);
+    }
+    if !old_pb.exists() {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "Le dossier source n'existe plus sur le disque.".to_string(),
+        ));
+    }
+    if new_pb.exists() {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "Un dossier homonyme existe déjà à cet emplacement.".to_string(),
+        ));
+    }
+
+    std::fs::rename(&old_pb, &new_pb).map_err(|e| {
+        rusqlite::Error::InvalidParameterName(format!(
+            "Impossible de renommer le dossier sur le disque : {e}"
+        ))
+    })?;
+
+    conn.execute(
+        "UPDATE private_video_folders SET path = ?1 WHERE id = ?2",
+        rusqlite::params![new_path, folder_id],
+    )?;
+
+    let mut folder_stmt = conn.prepare(
+        "SELECT id, path FROM private_video_folders WHERE private_library_id = ?1 AND id <> ?2",
+    )?;
+    let sub_folders: Vec<(i64, String)> = folder_stmt
+        .query_map(rusqlite::params![library_id, folder_id], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
+        .filter_map(|r| r.ok())
+        .collect();
+    for (sub_id, sub_path) in sub_folders {
+        if let Some(rebased) = rebase_video_path(&sub_path, &old_path, &new_path) {
+            conn.execute(
+                "UPDATE private_video_folders SET path = ?1 WHERE id = ?2",
+                rusqlite::params![rebased, sub_id],
+            )?;
+        }
+    }
+
+    let mut file_stmt = conn.prepare(
+        "SELECT id, path FROM private_video_files WHERE private_library_id = ?1",
+    )?;
+    let files: Vec<(i64, String)> = file_stmt
+        .query_map(rusqlite::params![library_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .filter_map(|r| r.ok())
+        .collect();
+    for (file_id, file_path) in files {
+        if let Some(rebased) = rebase_video_path(&file_path, &old_path, &new_path) {
+            conn.execute(
+                "UPDATE private_video_files SET path = ?1 WHERE id = ?2",
+                rusqlite::params![rebased, file_id],
+            )?;
+        }
+    }
+
+    Ok(new_path)
+}
+
+#[cfg(test)]
+mod rename_folder_tests {
+    use super::*;
+
+    #[test]
+    fn renames_video_folder_subfolders_and_files() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!("avm-vid-rename-{}-{nanos}", std::process::id()));
+        let old_dir = root.join("Clips");
+        let sub_dir = old_dir.join("Bonus");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        let old_path = old_dir.to_string_lossy().to_string();
+        let sub_path = sub_dir.to_string_lossy().to_string();
+        let sep = std::path::MAIN_SEPARATOR;
+
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE private_video_folders (id INTEGER PRIMARY KEY, private_library_id INTEGER NOT NULL, path TEXT NOT NULL);
+             CREATE TABLE private_video_files (id INTEGER PRIMARY KEY, private_library_id INTEGER NOT NULL, folder_id INTEGER NOT NULL, path TEXT NOT NULL);",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO private_video_folders (id, private_library_id, path) VALUES (1, 10, ?1), (2, 10, ?2)",
+            rusqlite::params![old_path, sub_path],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO private_video_files (id, private_library_id, folder_id, path) VALUES (1, 10, 1, ?1), (2, 10, 2, ?2)",
+            rusqlite::params![
+                format!("{old_path}{sep}a.mp4"),
+                format!("{sub_path}{sep}b.mkv")
+            ],
+        )
+        .unwrap();
+
+        let new_path = rename_folder(&conn, 1, "Voyages").unwrap();
+        assert_eq!(new_path, root.join("Voyages").to_string_lossy().to_string());
+        let stored_sub: String = conn
+            .query_row("SELECT path FROM private_video_folders WHERE id = 2", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(stored_sub, format!("{new_path}{sep}Bonus"));
+        let stored_file: String = conn
+            .query_row("SELECT path FROM private_video_files WHERE id = 2", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(stored_file, format!("{new_path}{sep}Bonus{sep}b.mkv"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

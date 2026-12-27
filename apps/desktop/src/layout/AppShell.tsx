@@ -17,6 +17,7 @@ import { UpdateModal } from "../features/updater/UpdateModal";
 import { ScanDiscoveryBooster } from "../components/ScanDiscoveryBooster";
 import { AvmRevealStage, routeGroupKey } from "../components/motionTransitions";
 import "./layout.css";
+import "../features/diffuser/diffuserPhone.css";
 
 /**
  * CORRECTIF (interface qui disparaît après quelques navigations) :

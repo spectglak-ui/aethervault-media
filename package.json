@@ -4,8 +4,8 @@
   "version": "0.1.0",
   "description": "AetherVault Media — centre multimédia personnel local-first",
   "scripts": {
-    "dev": "pnpm --filter @aethervault/desktop tauri dev",
-    "build": "pnpm --filter @aethervault/desktop tauri build"
+    "dev": "node scripts/run-tauri.mjs dev",
+    "build": "node scripts/run-tauri.mjs build"
   },
   "packageManager": "pnpm@9.0.0",
   "pnpm": {

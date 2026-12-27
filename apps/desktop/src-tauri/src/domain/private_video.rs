@@ -32,7 +32,7 @@ use crate::services::episode_thumbnails;
 use crate::services::playback_engine::MpvFunctions;
 use crate::services::private_video_scanner::{self, PrivateScanSummary};
 use crate::services::private_video_scanner::ScanProgressEmitter;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use serde::Serialize;
 use std::path::Path;
 use std::sync::Arc;
@@ -109,7 +109,13 @@ fn run_scan_pipeline(
 ) -> Result<PrivateScanSummary, String> {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         let summary = private_video_scanner::scan_library(conn, private_library_id, app)?;
-        let _ = generate_thumbnails_after_scan(conn, mpv_functions, private_library_id, app);
+        let _ = generate_thumbnails_after_scan(
+            conn,
+            vault_state,
+            mpv_functions,
+            private_library_id,
+            app,
+        );
         Ok::<PrivateScanSummary, String>(summary)
     }));
     match outcome {
@@ -168,6 +174,20 @@ pub fn remove_folder(
     vault_state.persist_if_unlocked()
 }
 
+pub fn rename_folder(
+    pool: &DbPool,
+    active_profile_id: i64,
+    vault_state: &VaultState,
+    folder_id: i64,
+    new_name: &str,
+) -> Result<(), String> {
+    require_private_access(pool, active_profile_id)?;
+    let conn = require_unlocked_connection(vault_state)?;
+    private_video_repository::rename_folder(conn, folder_id, new_name)
+        .map_err(|e| e.to_string())?;
+    vault_state.persist_if_unlocked()
+}
+
 /// Scan manuel déclenché explicitement (bouton dédié) — voir la note de
 /// tête de ce module sur l'absence volontaire de surveillance continue.
 pub fn trigger_scan(
@@ -206,21 +226,22 @@ fn emit_private_done(app: &AppHandle, private_library_id: i64) {
 /// `vault.db` est ré-écrit régulièrement.
 fn generate_thumbnails_after_scan(
     conn: &rusqlite::Connection,
+    vault_state: &VaultState,
     mpv_functions: Option<&Arc<MpvFunctions>>,
     private_library_id: i64,
     app: &AppHandle,
 ) -> Result<(u32, u32), String> {
-    let Some(functions) = mpv_functions else {
-        log::info!("[vignettes-privé] libmpv indisponible — génération sautée.");
+    let data_dir = std::path::PathBuf::from(&app.state::<crate::state::AppState>().data_dir);
+    let has_ffmpeg = crate::diffuser::ffmpeg::locate(&data_dir).is_some();
+    if mpv_functions.is_none() && !has_ffmpeg {
+        log::info!("[vignettes-privé] libmpv et ffmpeg indisponibles — génération sautée.");
         return Ok((0, 0));
-    };
+    }
     let targets = private_video_repository::missing_thumbnails(conn, private_library_id)
         .map_err(|e| e.to_string())?;
     if targets.is_empty() {
         return Ok((0, 0));
     }
-    // 0.6.5 : PLUS de plafond — traitement complet avec persistance
-    // incrémentale tous les PERSIST_INTERVAL fichiers.
     const PERSIST_INTERVAL: usize = 10;
     log::info!(
         "[vignettes-privé] bibliothèque {private_library_id} : {} fichier(s) à traiter (traitement complet).",
@@ -233,20 +254,19 @@ fn generate_thumbnails_after_scan(
     let mut failed = 0u32;
     let mut processed: u64 = 0;
     let mut since_persist = 0usize;
-    
+
     for (file_id, path) in targets {
         if !Path::new(&path).exists() {
             failed += 1;
             processed += 1;
-            since_persist += 1;
-            if since_persist >= PERSIST_INTERVAL {
-                let _ = app.emit("vault:persist-request", ());
-                since_persist = 0;
-            }
             continue;
         }
         let extracted = catch_unwind(AssertUnwindSafe(|| {
-            episode_thumbnails::extract_jpeg_bytes(functions.clone(), path.clone())
+            episode_thumbnails::extract_jpeg_bytes_with_fallback(
+                mpv_functions,
+                &data_dir,
+                path.clone(),
+            )
         }));
         match extracted {
             Ok(Ok(bytes)) => match private_video_repository::update_thumbnail(conn, file_id, &bytes) {
@@ -276,13 +296,13 @@ fn generate_thumbnails_after_scan(
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         progress.tick("thumbnails", processed, &current, false);
-        
-        // Persistance incrémentale pour ne pas perdre le travail
+
         if since_persist >= PERSIST_INTERVAL {
-            // Note : on ne peut pas appeler persist_if_unlocked ici car
-            // on est dans run_scan_pipeline qui le fera à la fin.
-            // Mais on peut loguer pour le debug.
-            log::debug!("[vignettes-privé] checkpoint : {processed}/{total} traités");
+            if let Err(err) = vault_state.persist_if_unlocked() {
+                log::warn!("[vignettes-privé] checkpoint persistance échoué : {err}");
+            } else {
+                log::debug!("[vignettes-privé] checkpoint persisté : {processed}/{total} traités");
+            }
             since_persist = 0;
         }
     }
@@ -307,7 +327,13 @@ pub fn regenerate_missing_thumbnails(
     require_private_access(pool, active_profile_id)?;
     let conn = require_unlocked_connection(vault_state)?;
     require_video_library(conn, private_library_id)?;
-    let result = generate_thumbnails_after_scan(conn, mpv_functions.as_ref(), private_library_id, app)?;
+    let result = generate_thumbnails_after_scan(
+        conn,
+        vault_state,
+        mpv_functions.as_ref(),
+        private_library_id,
+        app,
+    )?;
     vault_state.persist_if_unlocked()?;
     emit_private_done(app, private_library_id);
     Ok(result)

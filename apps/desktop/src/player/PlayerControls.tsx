@@ -98,6 +98,7 @@ const MENU_PANEL_STYLE: CSSProperties = {
   border: "1px solid var(--color-border, #2c2c33)",
   borderRadius: 10,
   padding: 6,
+  maxWidth: "calc(100vw - 24px)",
   minWidth: 230,
   maxHeight: 280,
   overflowY: "auto",
@@ -557,7 +558,7 @@ export function PlayerControls({ variant, floatMode = "window", onLowerBar }: Pl
           </IconButton>
         )}
         <span className="avm-player__time">{formatTime(position)}</span>
-        <div style={{ position: "relative", flex: 1 }}>
+        <div className="avm-player__seek" style={{ position: "relative", flex: 1 }}>
           {/* 0.4.0 : barre verte de préchargement derrière la progression. */}
           {duration > 0 && buffered > position && (
             <div

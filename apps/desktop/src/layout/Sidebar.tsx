@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   Home,
+  Dices,
   Layers,
   Bookmark,
   Users,
@@ -13,12 +14,21 @@ import {
   Youtube,
   Music,
   Tv,
+  Library,
+  Menu,
+  X,
+  MonitorSmartphone,
+  Magnet,
 } from "lucide-react";
 import { NavItem, IconButton } from "@aethervault/ui-kit";
 import type { Category } from "@aethervault/shared-types";
 import { categoryApi } from "../features/category/api";
 import { categoryRoute } from "../lib/categoryRoute";
 import { categoryIcon } from "../lib/categoryIcon";
+import {
+  reopenDiffuserModeGate,
+  useDiffuserDeviceLayout,
+} from "../features/diffuser/DiffuserEntryGate";
 import { useI18n } from "../i18n";
 import logoUrl from "../assets/logo-small.png";
 
@@ -53,7 +63,19 @@ export function Sidebar({ collapsed, canToggle, onToggleCollapsed }: SidebarProp
   const location = useLocation();
   const navigate = useNavigate();
   const [categories, setCategories] = useState<Category[]>([]);
+  const deviceLayout = useDiffuserDeviceLayout();
+  const isDiffuser =
+    typeof document !== "undefined" &&
+    document.documentElement.getAttribute("data-diffuser") === "1";
+  const isPhoneMode = isDiffuser && deviceLayout === "phone";
+  const [mobileSheet, setMobileSheet] = useState<"none" | "library" | "more">("none");
+
+  useEffect(() => {
+    setMobileSheet("none");
+  }, [location.pathname]);
   const secondaryNavItems = [
+    { path: "/roulette", label: t("nav.roulette"), icon: Dices },
+    { path: "/torrent-providers", label: t("nav.torrentProviders"), icon: Magnet },
     { path: "/collections", label: t("nav.collections"), icon: Layers },
     { path: "/watchlist", label: t("nav.watchlist"), icon: Bookmark },
     { path: "/share", label: t("nav.share"), icon: Share2 },
@@ -76,6 +98,148 @@ export function Sidebar({ collapsed, canToggle, onToggleCollapsed }: SidebarProp
   // garder "Films" actif dans la barre latérale.
   const isActive = (path: string) =>
     path === "/" ? location.pathname === "/" : location.pathname.startsWith(path);
+
+  if (isPhoneMode) {
+    const libraryCategories = categories.filter((category) => category.key !== "tv");
+    const isLibraryActive = isActive("/category") || isActive("/tv");
+    const isAetherFyVideoActive = isActive("/aetherfy") || (isActive("/vaulttube") && !isActive("/vaulttube/music"));
+    const isMoreActive = secondaryNavItems.some(({ path }) => isActive(path));
+
+    const goMobile = (path: string) => {
+      setMobileSheet("none");
+      navigate(path);
+    };
+
+    return (
+      <>
+        {mobileSheet !== "none" && (
+          <div
+            className="avm-mobile-sheet-backdrop"
+            onClick={() => setMobileSheet("none")}
+          >
+            <div
+              className="avm-mobile-sheet"
+              role="dialog"
+              aria-modal="true"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="avm-mobile-sheet__handle" />
+              <div className="avm-mobile-sheet__header">
+                <h2 className="avm-mobile-sheet__title">
+                  {mobileSheet === "library"
+                    ? t("diffuser.mobileNavLibrary")
+                    : t("diffuser.mobileNavMore")}
+                </h2>
+                <button
+                  type="button"
+                  className="avm-mobile-sheet__close"
+                  aria-label={t("diffuser.mobileSheetClose")}
+                  onClick={() => setMobileSheet("none")}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              {mobileSheet === "library" ? (
+                <div className="avm-mobile-sheet__grid">
+                  {libraryCategories.map((category) => {
+                    const route = categoryRoute(category);
+                    return (
+                      <button
+                        key={category.id}
+                        type="button"
+                        className={`avm-mobile-sheet__item${isActive(route) ? " is-active" : ""}`}
+                        onClick={() => goMobile(route)}
+                      >
+                        {categoryIcon(category.key)}
+                        <span>{translateCategory(category.key, category.name)}</span>
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    className={`avm-mobile-sheet__item${isActive("/tv") ? " is-active" : ""}`}
+                    onClick={() => goMobile("/tv")}
+                  >
+                    <Tv size={18} />
+                    <span>{t("nav.tv")}</span>
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="avm-mobile-sheet__grid">
+                    {secondaryNavItems.map(({ path, label, icon: Icon }) => (
+                      <button
+                        key={path}
+                        type="button"
+                        className={`avm-mobile-sheet__item${isActive(path) ? " is-active" : ""}`}
+                        onClick={() => goMobile(path)}
+                      >
+                        <Icon size={18} />
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className="avm-mobile-sheet__mode-btn"
+                    onClick={() => {
+                      setMobileSheet("none");
+                      reopenDiffuserModeGate();
+                    }}
+                  >
+                    <MonitorSmartphone size={18} />
+                    <span>{t("diffuser.mobileSwitchDisplayMode")}</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+        <nav className="avm-mobile-nav" aria-label={t("nav.mainLabel")}>
+          <button
+            type="button"
+            className={`avm-mobile-nav__btn${isActive("/") && mobileSheet === "none" ? " is-active" : ""}`}
+            onClick={() => goMobile("/")}
+          >
+            <Home size={20} />
+            <span>{t("nav.home")}</span>
+          </button>
+          <button
+            type="button"
+            className={`avm-mobile-nav__btn${mobileSheet === "library" || (mobileSheet === "none" && isLibraryActive) ? " is-active" : ""}`}
+            onClick={() => setMobileSheet((s) => (s === "library" ? "none" : "library"))}
+          >
+            <Library size={20} />
+            <span>{t("diffuser.mobileNavLibrary")}</span>
+          </button>
+          <button
+            type="button"
+            className={`avm-mobile-nav__btn${mobileSheet === "none" && isAetherFyVideoActive ? " is-active" : ""}`}
+            onClick={() => goMobile("/aetherfy")}
+          >
+            <Youtube size={20} />
+            <span>{t("nav.aetherfy")}</span>
+          </button>
+          <button
+            type="button"
+            className={`avm-mobile-nav__btn${mobileSheet === "none" && isActive("/vaulttube/music") ? " is-active" : ""}`}
+            onClick={() => goMobile("/vaulttube/music")}
+          >
+            <Music size={20} />
+            <span>{t("nav.categories.music")}</span>
+          </button>
+          <button
+            type="button"
+            className={`avm-mobile-nav__btn${mobileSheet === "more" || (mobileSheet === "none" && isMoreActive) ? " is-active" : ""}`}
+            onClick={() => setMobileSheet((s) => (s === "more" ? "none" : "more"))}
+          >
+            <Menu size={20} />
+            <span>{t("diffuser.mobileNavMore")}</span>
+          </button>
+        </nav>
+      </>
+    );
+  }
 
   return (
     <nav className="avm-sidebar" aria-label={t("nav.mainLabel")}>

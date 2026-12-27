@@ -27,6 +27,7 @@
 //! qualité imperceptible à 400 px, sensiblement plus rapide.
 
 use crate::db::repositories::private_image_repository::{self, NewImageFileData};
+use crate::services::private_video_scanner::ScanProgressEmitter;
 use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, ImageDecoder, ImageReader};
 use rayon::prelude::*;
@@ -35,7 +36,10 @@ use serde::Serialize;
 use std::collections::HashSet;
 use std::io::{BufReader, Cursor};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use sha2::{Sha256, Digest};
+use tauri::AppHandle;
 
 const IMAGE_EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "png", "gif", "bmp", "webp", "tif", "tiff", "avif", "avifs", "heic", "heif"
@@ -110,14 +114,26 @@ fn make_thumbnail(img: &DynamicImage) -> Option<Vec<u8>> {
     Some(buffer)
 }
 
-/// Calcule un hash perceptuel (pHash) pour la détection de doublons visuels.
-/// Note: Désactivé temporairement en raison d'un conflit de versions entre 
-/// les crates 'image' (v0.25) et 'img_hash' (v0.23).
-fn compute_phash(_img: &DynamicImage) -> Option<String> {
-    // Retourne None pour l'instant. Le hash SHA256 (fichier exact) fonctionne déjà.
-    // Pour réactiver le pHash, il faudra attendre une mise à jour de img_hash
-    // ou implémenter l'algorithme manuellement.
-    None
+/// Calcule un hash perceptuel dHash 64 bits (8×8 comparaisons horizontales
+/// après réduction 9×8 en niveaux de gris) pour détecter les doublons visuels
+/// sans dépendre d'une version obsolète d'`img_hash`.
+fn compute_phash(img: &DynamicImage) -> Option<String> {
+    let gray = img
+        .resize_exact(9, 8, image::imageops::FilterType::Triangle)
+        .into_luma8();
+    let mut hash: u64 = 0;
+    let mut bit = 0;
+    for y in 0..8u32 {
+        for x in 0..8u32 {
+            let left = gray.get_pixel(x, y)[0];
+            let right = gray.get_pixel(x + 1, y)[0];
+            if left > right {
+                hash |= 1u64 << bit;
+            }
+            bit += 1;
+        }
+    }
+    Some(format!("{hash:016x}"))
 }
 
 /// Calcule le hash SHA256 du fichier pour l'intégrité et détection doublons exacts
@@ -287,7 +303,11 @@ pub struct PrivateImageScanSummary {
 /// Le parcours du disque (`WalkDir`, E/S) et l'écriture SQLite (une seule
 /// connexion) restent séquentiels ; seul le traitement CPU-bound de chaque
 /// image (`gather_file`) est parallélisé.
-pub fn scan_library(conn: &Connection, private_library_id: i64) -> Result<PrivateImageScanSummary, String> {
+pub fn scan_library(
+    conn: &Connection,
+    private_library_id: i64,
+    app_handle: Option<&AppHandle>,
+) -> Result<PrivateImageScanSummary, String> {
     let folders = private_image_repository::list_folders_by_library(conn, private_library_id)
         .map_err(|e| e.to_string())?;
 
@@ -297,14 +317,28 @@ pub fn scan_library(conn: &Connection, private_library_id: i64) -> Result<Privat
     let mut unavailable_folders = 0u64;
     let mut failed = 0u64;
 
+    struct FolderWork {
+        folder_id: i64,
+        folder_path: String,
+        seen_paths: HashSet<String>,
+        unchanged_ids: Vec<i64>,
+        to_process: Vec<PathBuf>,
+    }
+
+    let mut works = Vec::new();
+    let mut total_to_process: u64 = 0;
+
     for folder in folders {
         let root = Path::new(&folder.path);
-
         if !root.exists() {
             unavailable_folders += 1;
-            private_image_repository::mark_folder_unavailable(conn, folder.id).map_err(|e| e.to_string())?;
+            private_image_repository::mark_folder_unavailable(conn, folder.id)
+                .map_err(|e| e.to_string())?;
             continue;
         }
+
+        let existing = private_image_repository::folder_file_fingerprints(conn, folder.id)
+            .map_err(|e| e.to_string())?;
 
         let paths: Vec<PathBuf> = walkdir::WalkDir::new(root)
             .into_iter()
@@ -313,28 +347,96 @@ pub fn scan_library(conn: &Connection, private_library_id: i64) -> Result<Privat
             .map(|entry| entry.into_path())
             .collect();
 
-        let seen_paths: HashSet<String> =
-            paths.iter().map(|path| path.to_string_lossy().to_string()).collect();
+        let mut seen_paths = HashSet::with_capacity(paths.len());
+        let mut unchanged_ids = Vec::new();
+        let mut to_process = Vec::new();
 
-        // Étape CPU-bound, parallélisée : décodage + orientation +
-        // redimensionnement + encodage JPEG + lecture EXIF, indépendants
-        // d'un fichier à l'autre. Aucune connexion SQLite ici.
-        let gathered: Vec<GatheredFile> = paths
-            .par_iter()
-            .filter_map(|path| gather_file(path).ok())
-            .collect();
-        failed += (paths.len() - gathered.len()) as u64;
+        for path in paths {
+            let path_string = path.to_string_lossy().to_string();
+            seen_paths.insert(path_string.clone());
 
-        // Étape séquentielle : écriture en base, une seule connexion.
-        for item in &gathered {
-            match write_gathered_file(conn, private_library_id, folder.id, item)? {
-                UpsertOutcome::Added => added += 1,
-                UpsertOutcome::Updated => updated += 1,
+            let skip = match (existing.get(&path_string), std::fs::metadata(&path)) {
+                (Some(prev), Ok(meta)) if prev.has_thumbnail => {
+                    let size_bytes = meta.len() as i64;
+                    let modified_at = meta
+                        .modified()
+                        .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339())
+                        .unwrap_or_default();
+                    prev.size_bytes == size_bytes && prev.modified_at == modified_at
+                }
+                _ => false,
+            };
+
+            if skip {
+                if let Some(prev) = existing.get(&path_string) {
+                    unchanged_ids.push(prev.id);
+                }
+            } else {
+                to_process.push(path);
             }
         }
 
-        removed += private_image_repository::remove_missing(conn, folder.id, &seen_paths)
+        total_to_process += to_process.len() as u64;
+        works.push(FolderWork {
+            folder_id: folder.id,
+            folder_path: folder.path,
+            seen_paths,
+            unchanged_ids,
+            to_process,
+        });
+    }
+
+    let progress_emitter = app_handle
+        .map(|app| Mutex::new(ScanProgressEmitter::new(app, private_library_id, total_to_process)));
+    if let Some(ref em) = progress_emitter {
+        if let Ok(mut guard) = em.lock() {
+            guard.tick("scan", 0, "", true);
+        }
+    }
+    let processed_count = AtomicU64::new(0);
+
+    for work in works {
+        for id in work.unchanged_ids {
+            private_image_repository::touch_unchanged_file(conn, id)
+                .map_err(|e| e.to_string())?;
+            updated += 1;
+        }
+
+        if !work.to_process.is_empty() {
+            // Étape CPU-bound, parallélisée : décodage + orientation +
+            // redimensionnement + encodage JPEG + dHash + SHA256.
+            let gathered: Vec<GatheredFile> = work
+                .to_process
+                .par_iter()
+                .filter_map(|path| {
+                    let res = gather_file(path).ok();
+                    let n = processed_count.fetch_add(1, Ordering::Relaxed) + 1;
+                    if let Some(ref em) = progress_emitter {
+                        if let Ok(mut guard) = em.try_lock() {
+                            guard.tick("scan", n, &work.folder_path, false);
+                        }
+                    }
+                    res
+                })
+                .collect();
+            failed += (work.to_process.len() - gathered.len()) as u64;
+
+            for item in &gathered {
+                match write_gathered_file(conn, private_library_id, work.folder_id, item)? {
+                    UpsertOutcome::Added => added += 1,
+                    UpsertOutcome::Updated => updated += 1,
+                }
+            }
+        }
+
+        removed += private_image_repository::remove_missing(conn, work.folder_id, &work.seen_paths)
             .map_err(|e| e.to_string())?;
+    }
+
+    if let Some(ref em) = progress_emitter {
+        if let Ok(mut guard) = em.lock() {
+            guard.tick("scan", total_to_process, "", true);
+        }
     }
 
     Ok(PrivateImageScanSummary {

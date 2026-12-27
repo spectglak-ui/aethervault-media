@@ -60,8 +60,8 @@ export const watchStateApi = {
   /** Marquage manuel d'un fichier : « Vu » ou « À voir » (efface la reprise). */
   setMediaStatus: (mediaFileId: number, status: "done" | "todo") =>
     invoke<void>("set_media_watch_status", { mediaFileId, status }).then(notifyWatchStateChanged),
-  /** Marquage manuel d'un titre entier (film, ou tous les épisodes d'une série). */
-  setTitleStatus: (titleId: number, status: "done" | "todo") =>
+  /** Marquage manuel d'un titre entier (`todo` | `in_progress` | `done`). */
+  setTitleStatus: (titleId: number, status: WatchState) =>
     invoke<void>("set_title_watch_status", { titleId, status }).then(notifyWatchStateChanged),
   /** Épisode à proposer pour « Continuer » (`null` si tout est vu). */
   getResumeTarget: (titleId: number) =>

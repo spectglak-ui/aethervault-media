@@ -1,6 +1,6 @@
 import type { CSSProperties, MouseEvent, ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowUpRight, BookmarkCheck, FolderHeart, Tv } from "lucide-react";
+import { ArrowUpRight, BookmarkCheck, Dices, FolderHeart, Magnet, Tv } from "lucide-react";
 import type { Category } from "@aethervault/shared-types";
 import { assetUrl } from "../../lib/assetUrl";
 import { categoryIcon } from "../../lib/categoryIcon";
@@ -77,6 +77,24 @@ function buildPortals(
     ghost: <BookmarkCheck size={120} />,
     subtitle: t("pages.home.watchLater"),
   };
+  const roulette: Portal = {
+    id: "roulette",
+    route: "/roulette",
+    name: t("nav.roulette"),
+    tint: PAGE_TINTS.roulette,
+    icon: <Dices size={18} />,
+    ghost: <Dices size={120} />,
+    subtitle: t("pages.home.rouletteSubtitle"),
+  };
+  const torrentProviders: Portal = {
+    id: "torrent-providers",
+    route: "/torrent-providers",
+    name: t("nav.torrentProviders"),
+    tint: PAGE_TINTS.torrentProviders,
+    icon: <Magnet size={18} />,
+    ghost: <Magnet size={120} />,
+    subtitle: t("pages.home.torrentProvidersSubtitle"),
+  };
 
   // Tuile TV : après Privé, ou à la place d'une éventuelle catégorie « tv »
   // (même règle qu'avant la refonte) ; sinon en dernier recours à la fin.
@@ -112,9 +130,11 @@ function buildPortals(
   if (!categories.some(isAnimeCategory)) out.push(aetherfy);
   placeTv();
 
-  // Ajoute Collections et Watchlist à la fin
+  // Ajoute Collections, Watchlist, Roulette et Torrent fournisseurs à la fin
   out.push(collections);
   out.push(watchlist);
+  out.push(roulette);
+  out.push(torrentProviders);
 
   return out;
 }

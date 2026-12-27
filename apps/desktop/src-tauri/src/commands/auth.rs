@@ -143,6 +143,7 @@ pub fn quick_login_profile(
 
 #[tauri::command]
 pub fn logout_profile(state: tauri::State<AppState>) -> Result<(), String> {
+    state.persist_and_lock_vault();
     let mut guard = state
         .active_profile_id
         .lock()

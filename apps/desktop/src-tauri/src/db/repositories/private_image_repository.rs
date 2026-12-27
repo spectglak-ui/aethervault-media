@@ -4,7 +4,15 @@
 //! couverture d'album et des vignettes chiffrées.
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+
+#[derive(Debug, Clone)]
+pub struct ExistingImageMeta {
+    pub id: i64,
+    pub size_bytes: i64,
+    pub modified_at: String,
+    pub has_thumbnail: bool,
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PrivateImageFolderRecord {
@@ -280,6 +288,42 @@ pub fn mark_folder_unavailable(conn: &Connection, folder_id: i64) -> rusqlite::R
     conn.execute(
         "UPDATE private_image_files SET is_available = 0 WHERE folder_id = ?1",
         rusqlite::params![folder_id],
+    )?;
+    Ok(())
+}
+
+pub fn folder_file_fingerprints(
+    conn: &Connection,
+    folder_id: i64,
+) -> rusqlite::Result<HashMap<String, ExistingImageMeta>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, path, size_bytes, modified_at, thumbnail_blob IS NOT NULL
+         FROM private_image_files WHERE folder_id = ?1",
+    )?;
+    let mut map = HashMap::new();
+    let rows = stmt.query_map(rusqlite::params![folder_id], |row| {
+        Ok((
+            row.get::<_, String>(1)?,
+            ExistingImageMeta {
+                id: row.get(0)?,
+                size_bytes: row.get(2)?,
+                modified_at: row.get(3)?,
+                has_thumbnail: row.get(4)?,
+            },
+        ))
+    })?;
+    for row in rows {
+        let (path, meta) = row?;
+        map.insert(path, meta);
+    }
+    Ok(map)
+}
+
+pub fn touch_unchanged_file(conn: &Connection, id: i64) -> rusqlite::Result<()> {
+    let now = chrono::Utc::now().to_rfc3339();
+    conn.execute(
+        "UPDATE private_image_files SET is_available = 1, updated_at = ?1 WHERE id = ?2",
+        rusqlite::params![now, id],
     )?;
     Ok(())
 }

@@ -12,8 +12,10 @@
   var listeners = {}; // nom d'événement -> { eventId: callbackId }
   var nextEventId = 1;
 
-  /* --- Préférences d'interface du PC + Modes d'affichage Diffuser ---------- */
+  /* --- Préférences d'interface du PC + Disposition & Mode d'apparence Diffuser --- */
+  var LAYOUT_KEY = "avm-diffuser-device-layout";
   var MODE_KEY = "avm-diffuser-display-mode";
+  var VALID_LAYOUTS = { tv: true, phone: true };
   var VALID_MODES = { clone: true, moderate: true, eco: true };
   var pcPrefs = window.__DIFFUSER_PREFS__ || {};
   var DEFAULT_THEME_VARS = {
@@ -36,12 +38,53 @@
     "--radius-lg": "16px"
   };
 
+  function isLikelyMobile() {
+    var w = window.innerWidth || 1280;
+    var ua = (typeof navigator !== "undefined" && navigator.userAgent) || "";
+    return w <= 900 || /android|iphone|ipad|ipod|mobile/i.test(ua);
+  }
+
+  function migrateLegacyPhoneMode() {
+    try {
+      if (window.localStorage.getItem(MODE_KEY) === "phone") {
+        window.localStorage.setItem(LAYOUT_KEY, "phone");
+        window.localStorage.setItem(MODE_KEY, "clone");
+      }
+    } catch (e) {}
+  }
+
+  function getActiveDeviceLayout() {
+    migrateLegacyPhoneMode();
+    try {
+      var l = window.localStorage.getItem(LAYOUT_KEY);
+      if (l && VALID_LAYOUTS[l]) return l;
+    } catch (e) {}
+    return isLikelyMobile() ? "phone" : "tv";
+  }
+
+  function applyDeviceLayout(layout) {
+    var l = VALID_LAYOUTS[layout] ? layout : getActiveDeviceLayout();
+    try {
+      window.localStorage.setItem(LAYOUT_KEY, l);
+    } catch (e) {}
+    try {
+      document.documentElement.setAttribute("data-diffuser-layout", l);
+    } catch (e) {}
+  }
+
   function getActiveDisplayMode() {
+    migrateLegacyPhoneMode();
     try {
       var m = window.localStorage.getItem(MODE_KEY);
       if (m && VALID_MODES[m]) return m;
     } catch (e) {}
     return "clone";
+  }
+
+  function applyModeAttribute(mode) {
+    try {
+      document.documentElement.setAttribute("data-diffuser-mode", mode);
+    } catch (e) {}
   }
 
   function parseCssRgb(val, fallback) {
@@ -122,6 +165,7 @@
     try {
       window.localStorage.setItem(MODE_KEY, m);
     } catch (e) {}
+    applyModeAttribute(m);
     restoreAppearanceFromPc();
     try {
       if (m === "moderate") {
@@ -136,10 +180,11 @@
 
   try {
     Object.keys(pcPrefs).forEach(function (key) {
-      if (key !== MODE_KEY && typeof pcPrefs[key] === "string") {
+      if (key !== MODE_KEY && key !== LAYOUT_KEY && typeof pcPrefs[key] === "string") {
         window.localStorage.setItem(key, pcPrefs[key]);
       }
     });
+    applyDeviceLayout(getActiveDeviceLayout());
     applyDisplayMode(getActiveDisplayMode());
   } catch (e) { /* stockage indisponible : l'interface garde ses valeurs par défaut */ }
 
@@ -331,11 +376,17 @@
     notice: showNotice,
     stale: showStaleNotice,
     mediaUrl: function (path) { return "/_diffuser/media?p=" + encodeURIComponent(path); },
+    getDeviceLayout: getActiveDeviceLayout,
+    setDeviceLayout: function (layout) {
+      applyDeviceLayout(layout);
+      window.dispatchEvent(new Event("avm-diffuser-layout-changed"));
+    },
     getDisplayMode: getActiveDisplayMode,
     setDisplayMode: function (mode) {
       applyDisplayMode(mode);
       window.dispatchEvent(new Event("avm-home-backdrop-changed"));
       window.dispatchEvent(new Event("avm-theme-changed"));
+      window.dispatchEvent(new Event("avm-diffuser-mode-changed"));
     },
     // Un module enregistre une fonction (cmd, args) → Promise | undefined : si elle
     // renvoie une Promise, la commande est traitée localement (sans passer par le PC).

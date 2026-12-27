@@ -178,6 +178,12 @@ export const privateReadingFr = {
     viewerNextPhoto: "Photo suivante",
     scanPhaseScan: "Analyse des fichiers…",
     scanPhaseThumbnails: "Génération des vignettes…",
+    regenThumbsBtn: "Vignettes manquantes",
+    regenThumbsRunning: "Vignettes…",
+    regenThumbsSummary: "{generated} vignette(s) générée(s), {failed} échec(s).",
+    renameModalTitle: "Renommer « {name} »",
+    confirmBtn: "Confirmer",
+    confirmDeleteAlbumTitle: "Retirer l'album « {name} » ?",
   },
   reading: {
     kindManga: "Manga",

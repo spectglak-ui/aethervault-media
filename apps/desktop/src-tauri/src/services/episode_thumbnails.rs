@@ -63,6 +63,8 @@ use crate::db::repositories::episode_repository;
 use crate::db::DbPool;
 use std::ffi::{c_void, CString};
 use std::os::raw::c_int;
+use std::path::Path;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -248,7 +250,7 @@ fn get_property_double(functions: &MpvFunctions, mpv: *mut c_void, name: &str) -
     }
 }
 
-/// Calcule le timeout adapté à la taille du fichier.
+/// Calcule le timeout adapté à la taille du fichier (chargement initial).
 fn compute_timeout(path: &str) -> Duration {
     match std::fs::metadata(path) {
         Ok(metadata) => {
@@ -260,17 +262,14 @@ fn compute_timeout(path: &str) -> Duration {
     }
 }
 
-/// Extrait UNE image du fichier à la position donnée, rendue en logiciel à
-/// `THUMB_WIDTH` de large. Renvoie `(largeur, hauteur, pixels RGB8 compacts)`.
-/// Aucune ressource mpv ne survit à cet appel : handle et contexte de rendu
-/// sont détruits sur tous les chemins (gardes RAII + désenregistrement du
-/// callback).
-fn grab_one_frame(
+/// Extrait jusqu'à la première image utilisable (ou la meilleure) en ouvrant
+/// UNE SEULE instance libmpv + contexte de rendu pour le fichier, puis en
+/// enchaînant les positions `SEEK_POSITIONS` sans recréer mpv entre chaque essai.
+fn grab_one_frame_session(
     functions: &MpvFunctions,
     path: &str,
-    seek_pos: SeekPosition,
     stage: Stage,
-    timeout: Duration,
+    open_timeout: Duration,
 ) -> Result<(usize, usize, Vec<u8>), String> {
     unsafe {
         set_stage(&stage, "mpv_create");
@@ -283,8 +282,6 @@ fn grab_one_frame(
         set_stage(&stage, "set_options");
         set_option(functions, mpv, "vo", "libmpv")?;
         set_option(functions, mpv, "ao", "null")?;
-        // Décodage logiciel : configuration des vignettes réussies en test
-        // réel ; le décodage matériel a été suspecté de gels.
         set_option(functions, mpv, "hwdec", "no")?;
         // ⚠️ LIGNE PROUVÉE n°1 (ne JAMAIS la retirer) : voir tête de fichier.
         set_option(functions, mpv, "pause", "yes")?;
@@ -298,28 +295,8 @@ fn grab_one_frame(
         set_stage(&stage, "loadfile");
         command(functions, mpv, &["loadfile", path, "replace"])?;
 
-        // Calcule la position de seek absolue.
-        let seek_seconds = match seek_pos {
-            SeekPosition::Absolute(secs) => secs,
-            SeekPosition::Ratio(ratio) => {
-                // La durée n'existe qu'une fois le fichier ouvert : on
-                // l'attend (bornée), sinon toutes les positions en ratio
-                // retombaient sur 1 s (vignettes noires).
-                let duration =
-                    wait_for_duration(functions, mpv, timeout.min(Duration::from_secs(5)))
-                        .unwrap_or(0.0);
-                if duration > 0.0 {
-                    duration * ratio
-                } else {
-                    1.0 // Repli si durée inconnue
-                }
-            }
-        };
-
-        // Seek à la position calculée.
-        let seek_str = format!("{:.3}", seek_seconds);
-        set_stage(&stage, "seek");
-        command(functions, mpv, &["seek", &seek_str, "absolute"])?;
+        // Attend la durée une seule fois dès l'ouverture du fichier.
+        let duration = wait_for_duration(functions, mpv, open_timeout.min(Duration::from_secs(5)));
 
         set_stage(&stage, "render_context_create");
         let mut render_ctx: *mut mpv_ffi::mpv_render_context = std::ptr::null_mut();
@@ -349,103 +326,171 @@ fn grab_one_frame(
         set_stage(&stage, "update_callback");
         (functions.render_context_set_update_callback)(render_ctx, wake_trampoline, wake_ctx);
 
-        // ⚠️ LIGNE PROUVÉE n°2 (ne JAMAIS la retirer) : force mpv à présenter
-        // la frame cible au nouveau contexte de rendu — sans elle, aucune
-        // image n'arrive jamais. Voir tête de fichier.
-        set_stage(&stage, "seek_0_relative");
-        let _ = command(functions, mpv, &["seek", "0", "relative"]);
-
-        set_stage(&stage, "attente_frame");
         let outcome = (|| {
-            let deadline = Instant::now() + timeout;
-            while Instant::now() < deadline {
-                {
-                    let guard = wake.mutex.lock().unwrap_or_else(|p| p.into_inner());
-                    if !wake.dirty.load(Ordering::Acquire) {
-                        let remaining = deadline.saturating_duration_since(Instant::now());
-                        if remaining.is_zero() {
-                            break;
-                        }
-                        let _ = wake
-                            .condvar
-                            .wait_timeout(guard, remaining.min(Duration::from_millis(200)));
-                    }
-                }
-                wake.dirty.store(false, Ordering::Release);
+            let mut chooser = FrameChooser::new();
+            let mut last_error = String::new();
+            let mut reusable_pages: Vec<AlignedPage> = Vec::new();
+            let name = Path::new(path)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
 
-                // VOLONTAIREMENT AUCUN appel `wait_event` ici : régression
-                // constatée en test réel (gels « attente_frame » sur le scan
-                // privé) — sur un handle en pause, ce pompage se bloque
-                // indéfiniment sur ce build de libmpv. Le réveil passe
-                // uniquement par le callback mpv (Condvar), comme le thread
-                // de rendu de production (sw_render.rs) qui ne pompe jamais
-                // les événements.
-                let flags = (functions.render_context_update)(render_ctx);
-                if flags & mpv_ffi::RENDER_UPDATE_FRAME == 0 {
+            for (idx, &seek_pos) in SEEK_POSITIONS.iter().enumerate() {
+                let seek_seconds = match seek_pos {
+                    SeekPosition::Absolute(secs) => secs,
+                    SeekPosition::Ratio(ratio) => match duration {
+                        Some(d) if d > 0.0 => d * ratio,
+                        _ => {
+                            // Sans durée fiable, toutes les positions Ratio retombaient sur 1 s :
+                            // inutile de répéter 5× la même capture si la première a déjà été tentée.
+                            if idx > 0 {
+                                continue;
+                            }
+                            1.0
+                        }
+                    },
+                };
+
+                wake.dirty.store(true, Ordering::Release);
+                let seek_str = format!("{:.3}", seek_seconds);
+                set_stage(&stage, "seek");
+                if let Err(e) = command(functions, mpv, &["seek", &seek_str, "absolute"]) {
+                    last_error = e;
                     continue;
                 }
+                // ⚠️ LIGNE PROUVÉE n°2 (ne JAMAIS la retirer).
+                set_stage(&stage, "seek_0_relative");
+                let _ = command(functions, mpv, &["seek", "0", "relative"]);
 
-                set_stage(&stage, "render");
-                let aspect = get_property_double(functions, mpv, "video-params/aspect")
-                    .filter(|a| *a > 0.1 && *a < 10.0)
-                    .unwrap_or(16.0 / 9.0);
-                let width = THUMB_WIDTH;
-                let height = ((width as f64 / aspect) as usize).clamp(2, width) & !1;
-                let stride = align_up(width * BYTES_PER_PIXEL, MPV_SW_ALIGNMENT);
-                let page_count = (stride * height + MPV_SW_ALIGNMENT - 1) / MPV_SW_ALIGNMENT;
-                let mut pages =
-                    vec![AlignedPage { _bytes: [0u8; MPV_SW_ALIGNMENT] }; page_count.max(1)];
-                let base = pages.as_mut_ptr() as *mut u8;
-                let mut sw_size: [c_int; 2] = [width as c_int, height as c_int];
-                let mut stride_value = stride;
-                let mut render_params = [
-                    mpv_ffi::mpv_render_param {
-                        param_type: mpv_ffi::render_param_type::SW_SIZE,
-                        data: sw_size.as_mut_ptr() as *mut c_void,
-                    },
-                    mpv_ffi::mpv_render_param {
-                        param_type: mpv_ffi::render_param_type::SW_FORMAT,
-                        data: SW_FORMAT.as_ptr() as *mut c_void,
-                    },
-                    mpv_ffi::mpv_render_param {
-                        param_type: mpv_ffi::render_param_type::SW_STRIDE,
-                        data: &mut stride_value as *mut _ as *mut c_void,
-                    },
-                    mpv_ffi::mpv_render_param {
-                        param_type: mpv_ffi::render_param_type::SW_POINTER,
-                        data: base as *mut c_void,
-                    },
-                    mpv_ffi::mpv_render_param {
-                        param_type: mpv_ffi::render_param_type::INVALID,
-                        data: std::ptr::null_mut(),
-                    },
-                ];
-                let render_rc =
-                    (functions.render_context_render)(render_ctx, render_params.as_mut_ptr());
-                if render_rc < 0 {
-                    return Err(format!(
-                        "mpv_render_context_render a échoué (code {render_rc})"
-                    ));
-                }
+                set_stage(&stage, "attente_frame");
+                let per_seek_timeout = if idx == 0 {
+                    open_timeout
+                } else {
+                    Duration::from_secs(4)
+                };
+                let deadline = Instant::now() + per_seek_timeout;
+                let mut captured: Option<(usize, usize, Vec<u8>)> = None;
 
-                // Compactage rgb0 -> rgb8 (on jette le 4e octet garbage).
-                let mut rgb8 = Vec::with_capacity(width * 3 * height);
-                for row in 0..height {
-                    let start = row * stride;
-                    for px in 0..width {
-                        let o = start + px * BYTES_PER_PIXEL;
-                        rgb8.push(*base.add(o));
-                        rgb8.push(*base.add(o + 1));
-                        rgb8.push(*base.add(o + 2));
+                while Instant::now() < deadline {
+                    {
+                        let guard = wake.mutex.lock().unwrap_or_else(|p| p.into_inner());
+                        if !wake.dirty.load(Ordering::Acquire) {
+                            let remaining = deadline.saturating_duration_since(Instant::now());
+                            if remaining.is_zero() {
+                                break;
+                            }
+                            let _ = wake
+                                .condvar
+                                .wait_timeout(guard, remaining.min(Duration::from_millis(200)));
+                        }
                     }
+                    wake.dirty.store(false, Ordering::Release);
+
+                    let flags = (functions.render_context_update)(render_ctx);
+                    if flags & mpv_ffi::RENDER_UPDATE_FRAME == 0 {
+                        continue;
+                    }
+
+                    set_stage(&stage, "render");
+                    let aspect = get_property_double(functions, mpv, "video-params/aspect")
+                        .filter(|a| *a > 0.1 && *a < 10.0)
+                        .unwrap_or(16.0 / 9.0);
+                    let width = THUMB_WIDTH;
+                    let height = ((width as f64 / aspect) as usize).clamp(2, width) & !1;
+                    let stride = align_up(width * BYTES_PER_PIXEL, MPV_SW_ALIGNMENT);
+                    let page_count =
+                        ((stride * height + MPV_SW_ALIGNMENT - 1) / MPV_SW_ALIGNMENT).max(1);
+                    if reusable_pages.len() < page_count {
+                        reusable_pages.resize(
+                            page_count,
+                            AlignedPage {
+                                _bytes: [0u8; MPV_SW_ALIGNMENT],
+                            },
+                        );
+                    }
+                    let base = reusable_pages.as_mut_ptr() as *mut u8;
+                    let mut sw_size: [c_int; 2] = [width as c_int, height as c_int];
+                    let mut stride_value = stride;
+                    let mut render_params = [
+                        mpv_ffi::mpv_render_param {
+                            param_type: mpv_ffi::render_param_type::SW_SIZE,
+                            data: sw_size.as_mut_ptr() as *mut c_void,
+                        },
+                        mpv_ffi::mpv_render_param {
+                            param_type: mpv_ffi::render_param_type::SW_FORMAT,
+                            data: SW_FORMAT.as_ptr() as *mut c_void,
+                        },
+                        mpv_ffi::mpv_render_param {
+                            param_type: mpv_ffi::render_param_type::SW_STRIDE,
+                            data: &mut stride_value as *mut _ as *mut c_void,
+                        },
+                        mpv_ffi::mpv_render_param {
+                            param_type: mpv_ffi::render_param_type::SW_POINTER,
+                            data: base as *mut c_void,
+                        },
+                        mpv_ffi::mpv_render_param {
+                            param_type: mpv_ffi::render_param_type::INVALID,
+                            data: std::ptr::null_mut(),
+                        },
+                    ];
+                    let render_rc =
+                        (functions.render_context_render)(render_ctx, render_params.as_mut_ptr());
+                    if render_rc < 0 {
+                        last_error =
+                            format!("mpv_render_context_render a échoué (code {render_rc})");
+                        break;
+                    }
+
+                    let mut rgb8 = Vec::with_capacity(width * 3 * height);
+                    for row in 0..height {
+                        let start = row * stride;
+                        for px in 0..width {
+                            let o = start + px * BYTES_PER_PIXEL;
+                            rgb8.push(*base.add(o));
+                            rgb8.push(*base.add(o + 1));
+                            rgb8.push(*base.add(o + 2));
+                        }
+                    }
+                    captured = Some((width, height, rgb8));
+                    break;
                 }
-                set_stage(&stage, "ok");
-                return Ok((width, height, rgb8));
+
+                if let Some((width, height, rgb8)) = captured {
+                    if chooser.offer(width, height, rgb8) {
+                        if idx > 0 {
+                            log::debug!(
+                                "[vignettes] {} : image claire obtenue à la tentative {} ({:?})",
+                                name,
+                                idx + 1,
+                                seek_pos
+                            );
+                        }
+                        set_stage(&stage, "ok");
+                        return chooser
+                            .into_best()
+                            .ok_or_else(|| "image acceptable introuvable".to_string());
+                    }
+                    log::debug!(
+                        "[vignettes] {} : image noire/unie à {:?}, essai suivant…",
+                        name,
+                        seek_pos
+                    );
+                } else if last_error.is_empty() {
+                    last_error = format!("aucune image décodée à la position {:?}", seek_pos);
+                }
             }
-            Err(format!(
-                "aucune image décodée avant le délai imparti ({:?}) à la position {:?}",
-                timeout, seek_pos
-            ))
+
+            match chooser.into_best() {
+                Some(frame) => {
+                    log::warn!(
+                        "[vignettes] {} : aucune image claire trouvée, la meilleure image est conservée.",
+                        name
+                    );
+                    set_stage(&stage, "ok");
+                    Ok(frame)
+                }
+                None => Err(format!("échec extraction mpv : {last_error}")),
+            }
         })();
 
         set_stage(&stage, "cleanup");
@@ -592,85 +637,86 @@ fn repair_dark_stills(conn: &rusqlite::Connection, dir: &std::path::Path, librar
 
 // ---- Vignettes : images noires (fin) ----
 
-/// Essaie plusieurs positions de seek jusqu'à obtenir une image acceptable
-/// (ni noire ni unie) ; si aucune ne l'est, garde la meilleure. Échoue
-/// seulement si AUCUNE image n'a pu être obtenue.
-fn grab_one_frame_with_retries(
-    functions: &MpvFunctions,
-    path: &str,
-    stage: Stage,
-) -> Result<(usize, usize, Vec<u8>), String> {
-    let timeout = compute_timeout(path);
-    let mut last_error = String::new();
-    let name = || {
-        std::path::Path::new(path)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default()
+/// Repli via `ffmpeg` si libmpv est absent ou échoue sur un fichier :
+/// extrait une vignette JPEG ~480 px sans passer par le moteur de lecture.
+fn grab_via_ffmpeg(data_dir: &Path, path: &str) -> Result<(usize, usize, Vec<u8>), String> {
+    let Some(paths) = super::super::diffuser::ffmpeg::locate(data_dir) else {
+        return Err("ffmpeg introuvable".to_string());
     };
+    let positions = ["00:02:00", "00:00:30", "00:00:03"];
     let mut chooser = FrameChooser::new();
-    for (i, &seek_pos) in SEEK_POSITIONS.iter().enumerate() {
-        set_stage(&stage, "tentative");
-        match grab_one_frame(functions, path, seek_pos, stage.clone(), timeout) {
-            Ok((width, height, rgb)) => {
-                if chooser.offer(width, height, rgb) {
-                    if i > 0 {
-                        log::debug!(
-                            "[vignettes] {} : image claire obtenue à la tentative {} ({:?})",
-                            name(),
-                            i + 1,
-                            seek_pos
-                        );
-                    }
-                    return chooser
-                        .into_best()
-                        .ok_or_else(|| "image acceptable introuvable".to_string());
-                }
-                log::debug!(
-                    "[vignettes] {} : image noire/unie à la position {:?}, autre position…",
-                    name(),
-                    seek_pos
-                );
-            }
-            Err(e) => {
-                log::debug!("[vignettes] {} : échec à la position {:?} — {}", name(), seek_pos, e);
-                last_error = e;
+    for pos in positions {
+        let mut cmd = Command::new(&paths.ffmpeg);
+        cmd.args([
+            "-y",
+            "-loglevel",
+            "error",
+            "-ss",
+            pos,
+            "-i",
+            path,
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=480:-2",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "mjpeg",
+            "pipe:1",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+        super::super::diffuser::ffmpeg::hide_window(&mut cmd);
+        let Ok(child) = cmd.spawn() else {
+            continue;
+        };
+        let Ok(out) = super::super::diffuser::ffmpeg::wait_with_timeout(
+            child,
+            Duration::from_secs(12),
+        ) else {
+            continue;
+        };
+        if !out.status.success() || out.stdout.is_empty() {
+            continue;
+        }
+        if let Ok(img) = image::load_from_memory(&out.stdout) {
+            let rgb = img.to_rgb8();
+            let (w, h) = (rgb.width() as usize, rgb.height() as usize);
+            if chooser.offer(w, h, rgb.into_raw()) {
+                return chooser
+                    .into_best()
+                    .ok_or_else(|| "image acceptable introuvable".to_string());
             }
         }
     }
-    match chooser.into_best() {
-        Some(frame) => {
-            log::warn!(
-                "[vignettes] {} : aucune image claire trouvée, la meilleure image est conservée.",
-                name()
-            );
-            Ok(frame)
-        }
-        None => Err(format!("toutes les positions de seek ont échoué : {last_error}")),
-    }
+    chooser
+        .into_best()
+        .ok_or_else(|| "échec extraction ffmpeg".to_string())
 }
 
-/// Filet de sécurité : thread dédié + délai absolu. En cas de gel, le
-/// message indique l'étape exacte (lue dans `stage`) — plus jamais de
-/// diagnostic à l'aveugle. Le thread gelé est abandonné (fuite tolérée,
-/// cas censé rester exceptionnel).
+/// Filet de sécurité : thread dédié + délai global cohérent avec le
+/// nombre de positions essayées sur l'instance unique libmpv.
 fn grab_one_frame_guarded(
     functions: Arc<MpvFunctions>,
     path: String,
     stage: Stage,
 ) -> Result<(usize, usize, Vec<u8>), String> {
-    // 0.6.5 : calcul du timeout AVANT le spawn — `path` est déplacé dans la
-    // closure et ne serait plus disponible après. Plus de positions
-    // possibles (image noire → autre position) : le budget global suit.
-    let timeout = compute_timeout(&path)
-        + Duration::from_secs(5)
-        + Duration::from_secs(2 * (SEEK_POSITIONS.len() as u64 - 1));
+    let open_timeout = compute_timeout(&path);
+    let total_timeout =
+        open_timeout + Duration::from_secs(8) + Duration::from_secs(4 * (SEEK_POSITIONS.len() as u64));
     let (tx, rx) = std::sync::mpsc::channel();
     let stage_for_thread = stage.clone();
     std::thread::spawn(move || {
-        let _ = tx.send(grab_one_frame_with_retries(&functions, &path, stage_for_thread));
+        let _ = tx.send(grab_one_frame_session(
+            &functions,
+            &path,
+            stage_for_thread,
+            open_timeout,
+        ));
     });
-    match rx.recv_timeout(timeout) {
+    match rx.recv_timeout(total_timeout) {
         Ok(result) => result,
         Err(_) => {
             let frozen_at = *stage.lock().unwrap_or_else(|p| p.into_inner());
@@ -681,15 +727,34 @@ fn grab_one_frame_guarded(
     }
 }
 
-/// Étape 6d-privé : même extracteur prouvé, mais le JPEG est encodé EN
-/// MÉMOIRE et renvoyé en octets — jamais écrit en clair sur le disque : le
-/// coffre stocke ses aperçus chiffrés en BLOB dans vault.db (§6.4 bis).
-pub fn extract_jpeg_bytes(
-    functions: Arc<MpvFunctions>,
+fn grab_frame_best_effort(
+    functions: Option<&Arc<MpvFunctions>>,
+    data_dir: &Path,
+    path: &str,
+) -> Result<(usize, usize, Vec<u8>), String> {
+    if let Some(funcs) = functions {
+        let stage: Stage = Arc::new(Mutex::new("départ"));
+        match grab_one_frame_guarded(funcs.clone(), path.to_string(), stage) {
+            Ok(frame) => return Ok(frame),
+            Err(mpv_err) => {
+                if let Ok(frame) = grab_via_ffmpeg(data_dir, path) {
+                    return Ok(frame);
+                }
+                return Err(mpv_err);
+            }
+        }
+    }
+    grab_via_ffmpeg(data_dir, path)
+}
+
+/// Étape 6d-privé : extracteur libmpv (ou repli ffmpeg) avec JPEG encodé
+/// EN MÉMOIRE uniquement — jamais écrit en clair sur le disque.
+pub fn extract_jpeg_bytes_with_fallback(
+    functions: Option<&Arc<MpvFunctions>>,
+    data_dir: &Path,
     path: String,
 ) -> Result<Vec<u8>, String> {
-    let stage: Stage = Arc::new(Mutex::new("départ"));
-    let (width, height, rgb) = grab_one_frame_guarded(functions, path, stage)?;
+    let (width, height, rgb) = grab_frame_best_effort(functions, data_dir, &path)?;
     let mut buf: Vec<u8> = Vec::new();
     let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, JPEG_QUALITY);
     encoder
@@ -728,17 +793,18 @@ pub fn generate_missing(
     functions: Option<Arc<MpvFunctions>>,
     library_id: i64,
 ) {
-    let Some(functions) = functions else {
+    let data_dir_path = Path::new(data_dir);
+    if functions.is_none() && super::super::diffuser::ffmpeg::locate(data_dir_path).is_none() {
         log::info!(
-            "[vignettes] libmpv indisponible — génération sautée (bibliothèque {library_id})."
+            "[vignettes] libmpv et ffmpeg indisponibles — génération sautée (bibliothèque {library_id})."
         );
         return;
-    };
+    }
     let Ok(conn) = pool.get() else {
         log::error!("[vignettes] connexion base indisponible (bibliothèque {library_id}).");
         return;
     };
-    let thumbs_dir = std::path::Path::new(data_dir).join("thumbnails").join("episodes");
+    let thumbs_dir = data_dir_path.join("thumbnails").join("episodes");
     if std::fs::create_dir_all(&thumbs_dir).is_ok() {
         repair_dark_stills(&conn, &thumbs_dir, library_id);
     }
@@ -812,8 +878,7 @@ pub fn generate_missing(
         if !std::path::Path::new(&path).exists() {
             failed += 1;
         } else {
-            let stage: Stage = Arc::new(Mutex::new("départ"));
-            match grab_one_frame_guarded(functions.clone(), path.clone(), stage) {
+            match grab_frame_best_effort(functions.as_ref(), data_dir_path, &path) {
                 Ok((width, height, rgb)) => {
                     let dest = dir.join(format!("episode_{episode_id}.jpg"));
                     match save_jpeg(&rgb, width, height, &dest) {
@@ -888,33 +953,46 @@ pub fn generate_for_season(
     data_dir: &str,
     functions: Option<Arc<MpvFunctions>>,
     season_id: i64,
-) -> (u32, u32) {
-    let Some(functions) = functions else {
+) -> (u32, u32, Vec<i64>) {
+    let data_dir_path = Path::new(data_dir);
+    if functions.is_none() && super::super::diffuser::ffmpeg::locate(data_dir_path).is_none() {
         log::info!(
-            "[vignettes] saison {season_id} : libmpv indisponible — secours local sauté."
+            "[vignettes] saison {season_id} : libmpv et ffmpeg indisponibles — secours local sauté."
         );
-        return (0, 0);
-    };
+        return (0, 0, Vec::new());
+    }
     let Ok(conn) = pool.get() else {
         log::warn!(
             "[vignettes] saison {season_id} : connexion base indisponible — secours local sauté."
         );
-        return (0, 0);
+        return (0, 0, Vec::new());
     };
+    let dir = data_dir_path.join("thumbnails").join("episodes");
+    if std::fs::create_dir_all(&dir).is_ok() {
+        let lib_id: Option<i64> = conn
+            .query_row(
+                "SELECT DISTINCT mf.library_id
+                 FROM media_files mf
+                 JOIN episodes e ON e.id = mf.episode_id
+                 WHERE e.season_id = ?1
+                 LIMIT 1",
+                [season_id],
+                |r| r.get(0),
+            )
+            .ok();
+        if let Some(lid) = lib_id {
+            repair_dark_stills(&conn, &dir, lid);
+        }
+    }
     let targets = match episode_repository::missing_still_paths_by_season(&conn, season_id) {
         Ok(targets) => targets,
         Err(e) => {
             log::warn!("[vignettes] saison {season_id} : cibles du secours local illisibles : {e}");
-            return (0, 0);
+            return (0, 0, Vec::new());
         }
     };
     if targets.is_empty() {
-        return (0, 0);
-    }
-    let dir = std::path::Path::new(data_dir).join("thumbnails").join("episodes");
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        log::warn!("[vignettes] impossible de créer {} : {e}", dir.display());
-        return (0, 0);
+        return (0, 0, Vec::new());
     }
     log::info!(
         "[vignettes] saison {season_id} : {} épisode(s) sans image en ligne — secours local.",
@@ -922,13 +1000,14 @@ pub fn generate_for_season(
     );
     let mut generated = 0u32;
     let mut failed = 0u32;
+    let mut failed_ids = Vec::new();
     for (episode_id, path) in targets {
         if !std::path::Path::new(&path).exists() {
             failed += 1;
+            failed_ids.push(episode_id);
             continue;
         }
-        let stage: Stage = Arc::new(Mutex::new("départ"));
-        match grab_one_frame_guarded(functions.clone(), path.clone(), stage) {
+        match grab_frame_best_effort(functions.as_ref(), data_dir_path, &path) {
             Ok((width, height, rgb)) => {
                 let dest = dir.join(format!("episode_{episode_id}.jpg"));
                 match save_jpeg(&rgb, width, height, &dest) {
@@ -943,24 +1022,27 @@ pub fn generate_for_season(
                                 "[vignettes] épisode {episode_id} : image créée mais base non mise à jour."
                             );
                             failed += 1;
+                            failed_ids.push(episode_id);
                         }
                     }
                     Err(e) => {
                         log::warn!("[vignettes] épisode {episode_id} : échec JPEG : {e}");
                         failed += 1;
+                        failed_ids.push(episode_id);
                     }
                 }
             }
             Err(e) => {
                 log::warn!("[vignettes] épisode {episode_id} ({path}) : {e}");
                 failed += 1;
+                failed_ids.push(episode_id);
             }
         }
     }
     log::info!(
         "[vignettes] saison {season_id} : {generated} vignette(s) locale(s), {failed} échec(s)."
     );
-    (generated, failed)
+    (generated, failed, failed_ids)
 }
 
 #[cfg(test)]

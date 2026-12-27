@@ -15,8 +15,22 @@ use crate::services::{auto_scan, scanner, watcher};
 use crate::state::AppState;
 use serde::Serialize;
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter};
+
+/// Épisodes dont la vignette locale a déjà échoué dans cette session : évite
+/// de relancer TMDB + mpv/ffmpeg en boucle à chaque ouverture de la page Saison.
+static FAILED_STILL_EPISODES: OnceLock<Mutex<HashSet<i64>>> = OnceLock::new();
+
+fn failed_stills_set() -> &'static Mutex<HashSet<i64>> {
+    FAILED_STILL_EPISODES.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn clear_failed_stills_cache() {
+    if let Ok(mut guard) = failed_stills_set().lock() {
+        guard.clear();
+    }
+}
 
 #[tauri::command]
 pub fn list_libraries(state: tauri::State<AppState>) -> Result<Vec<LibrarySummary>, String> {
@@ -405,6 +419,7 @@ pub(crate) fn trigger_scan(
     mpv_functions: Option<Arc<MpvFunctions>>,
     library_id: i64,
 ) {
+    clear_failed_stills_cache();
     std::thread::spawn(move || {
         // La réservation couvre TOUTE la chaîne scan → appariement → TMDB →
         // vignettes → sonde. Avant, elle était libérée dès la fin du parcours
@@ -598,6 +613,7 @@ pub fn generate_episode_thumbnails(
     state: tauri::State<AppState>,
     library_id: i64,
 ) -> Result<(), String> {
+    clear_failed_stills_cache();
     let pool = state.db_pool.clone();
     let data_dir = state.data_dir.clone();
     let mpv_functions = state.playback_engine.handle().ok().map(|h| h.mpv_functions());
@@ -635,11 +651,20 @@ pub fn fetch_season_stills(
                 return;
             }
         };
-        let targets: Vec<(i64, i64)> = episodes
-            .iter()
-            .filter(|e| e.still_path.as_deref().unwrap_or("").is_empty())
-            .map(|e| (e.id, e.episode_number))
-            .collect();
+        let targets: Vec<(i64, i64)> = {
+            let skipped = failed_stills_set()
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            episodes
+                .iter()
+                .filter(|e| {
+                    e.still_path.as_deref().unwrap_or("").is_empty()
+                        && !skipped.contains(&e.id)
+                })
+                .map(|e| (e.id, e.episode_number))
+                .collect()
+        };
         if targets.is_empty() {
             return; // idempotence : rien à faire, ni réseau ni disque
         }
@@ -685,8 +710,15 @@ pub fn fetch_season_stills(
                 serde_json::json!({ "season_id": season_id }),
             );
         }
-        let (local, _failed) =
+        let (local, _failed, failed_ids) =
             episode_thumbnails::generate_for_season(&pool, &data_dir, mpv_functions, season_id);
+        if !failed_ids.is_empty() {
+            if let Ok(mut guard) = failed_stills_set().lock() {
+                for eid in failed_ids {
+                    guard.insert(eid);
+                }
+            }
+        }
         if local > 0 {
             let _ = app.emit(
                 "season:stills-updated",

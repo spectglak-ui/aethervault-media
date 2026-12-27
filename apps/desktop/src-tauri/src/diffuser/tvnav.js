@@ -18,6 +18,7 @@
     return 0;
   }
   function autoScale() {
+    if (root.getAttribute("data-diffuser-layout") === "phone") return 1;
     var w = window.innerWidth || 1280;
     var h = window.innerHeight || 780;
     // Sur smartphone/tablette étroite, on garde scale = 1 (pas de zoom TV) pour éviter le flou et préserver le tactile.
@@ -44,7 +45,7 @@
   /* --- Style du focus ------------------------------------------------------------------- */
   var style = doc.createElement("style");
   style.textContent =
-    ".avm-tvfocus{outline:3px solid #00c2ff!important;outline-offset:3px!important;" +
+    "html[data-diffuser]:not([data-diffuser-layout=\"phone\"]) .avm-tvfocus{outline:3px solid #00c2ff!important;outline-offset:3px!important;" +
     "box-shadow:0 0 0 8px rgba(0,194,255,.25)!important}" +
     "html[data-diffuser] :focus{outline:none}" +
     // Règles de l'application écrites avec `100vh` : réécrites avec la hauteur zoomée.
@@ -57,8 +58,8 @@
     "html[data-diffuser] .avm-filtered-layout__filters{max-height:calc(var(--avm-vh) - 140px)!important}" +
     "html[data-diffuser] .avm-mh-rail{max-height:calc(var(--avm-vh) - 92px)!important}" +
     "html[data-diffuser] .afq__panel{max-height:calc(var(--avm-vh) - 64px)!important}" +
-    "@media (max-width:820px){html[data-diffuser] .avm-sidebar{width:68px!important;min-width:68px!important}" +
-    "html[data-diffuser] .avm-sidebar__brandwrap span,html[data-diffuser] .avm-sidebar .avm-nav-label{display:none!important}}";
+    "@media (max-width:820px){html[data-diffuser]:not([data-diffuser-layout=\"phone\"]) .avm-sidebar{width:68px!important;min-width:68px!important}" +
+    "html[data-diffuser]:not([data-diffuser-layout=\"phone\"]) .avm-sidebar__brandwrap span,html[data-diffuser]:not([data-diffuser-layout=\"phone\"]) .avm-sidebar .avm-nav-label{display:none!important}}";
   (doc.head || root).appendChild(style);
 
   var focused = null;
@@ -301,6 +302,11 @@
 
   initScale();
   window.addEventListener("resize", function () {
-    if (storedScale()) syncViewportHeight(); else applyScale(autoScale());
+    if (storedScale() && root.getAttribute("data-diffuser-layout") !== "phone") syncViewportHeight();
+    else applyScale(autoScale());
+  });
+  window.addEventListener("avm-diffuser-layout-changed", function () {
+    if (root.getAttribute("data-diffuser-layout") === "phone") applyScale(1);
+    else initScale();
   });
 })();

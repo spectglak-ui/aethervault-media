@@ -5,7 +5,7 @@ optionnels (nom d'utilisateur, e-mail, mot de passe) avec copie rapide.
 Stockage local (localStorage), comme les autres réglages de l'app ;
 événement `avm-providers-changed` pour rafraîchir Accueil + page dédiée.
 Les liens par défaut sont semés au premier lancement uniquement.
-0.8.x — Loadix (https://loadix.fun/) est le site RECOMMANDÉ, placé en
+0.8.x — Loadix (https://loadix.cc/) est le site RECOMMANDÉ, placé en
 tête par défaut (migration unique pour les bibliothèques existantes) ;
 l'ordre reste entièrement personnalisable (glisser-déposer + flèches).
 */
@@ -47,6 +47,7 @@ export interface ProviderEntry {
 export const PROVIDERS_CHANGED = "avm-providers-changed";
 const LS_KEY = "avm-providers-library";
 const RECO_FLAG = "avm-providers-reco-loadix-v1";
+const LOADIX_CC_FLAG = "avm-providers-loadix-cc-v1";
 
 const PALETTE = [
   "#7c5cff", "#00c2ff", "#ff4d6d", "#1db954",
@@ -54,6 +55,7 @@ const PALETTE = [
 ];
 
 const BRAND_COLORS: Record<string, string> = {
+  "loadix.cc": "#00e5b0",
   "loadix.fun": "#00e5b0",
   "netflix.com": "#E50914",
   "primevideo.com": "#00A8E1",
@@ -71,7 +73,7 @@ const BRAND_COLORS: Record<string, string> = {
 type DefaultSeed = Omit<ProviderEntry, "id" | "createdAt">;
 
 const DEFAULT_PROVIDERS: DefaultSeed[] = [
-  { name: "Loadix", url: "https://loadix.fun/", category: "streaming", color: "#00e5b0", username: "", email: "", password: "", notes: "", builtin: true, recommended: true },
+  { name: "Loadix", url: "https://loadix.cc/", category: "streaming", color: "#00e5b0", username: "", email: "", password: "", notes: "", builtin: true, recommended: true },
   { name: "Netflix", url: "https://www.netflix.com", category: "streaming", color: "#E50914", username: "", email: "", password: "", notes: "", builtin: true },
   { name: "Prime Video", url: "https://www.primevideo.com", category: "streaming", color: "#00A8E1", username: "", email: "", password: "", notes: "", builtin: true },
   { name: "Disney+", url: "https://www.disneyplus.com", category: "streaming", color: "#113CCF", username: "", email: "", password: "", notes: "", builtin: true },
@@ -169,17 +171,35 @@ le retire ensuite, il ne revient pas tout seul). */
 export function getProviders(): ProviderEntry[] {
   const existing = read();
   if (existing) {
+    let current = existing;
     try {
+      if (!localStorage.getItem(LOADIX_CC_FLAG)) {
+        localStorage.setItem(LOADIX_CC_FLAG, "1");
+        let changed = false;
+        const upgraded = current.map((p) => {
+          if (providerHost(p.url) === "loadix.fun") {
+            changed = true;
+            return { ...p, url: "https://loadix.cc/", recommended: true };
+          }
+          return p;
+        });
+        if (changed) {
+          current = upgraded;
+          write(current, false);
+        }
+      }
       if (!localStorage.getItem(RECO_FLAG)) {
         localStorage.setItem(RECO_FLAG, "1");
-        const idx = existing.findIndex((p) => providerHost(p.url) === "loadix.fun");
+        const idx = current.findIndex(
+          (p) => providerHost(p.url) === "loadix.cc" || providerHost(p.url) === "loadix.fun"
+        );
         if (idx >= 0) {
-          if (!existing[idx].recommended) {
-            const next = existing.map((p, i) => (i === idx ? { ...p, recommended: true } : p));
+          if (!current[idx].recommended) {
+            const next = current.map((p, i) => (i === idx ? { ...p, recommended: true } : p));
             write(next, false);
             return next;
           }
-          return existing;
+          return current;
         }
         const entry: ProviderEntry = {
           ...DEFAULT_PROVIDERS[0],
@@ -187,20 +207,21 @@ export function getProviders(): ProviderEntry[] {
           createdAt: Date.now(),
           recommended: true,
         };
-        const next = [entry, ...existing];
+        const next = [entry, ...current];
         write(next, false);
         return next;
       }
     } catch {
       // best-effort
     }
-    return existing;
+    return current;
   }
   const now = Date.now();
   const seeded = DEFAULT_PROVIDERS.map((d, i) => ({ ...d, id: `${uid()}-${i}`, createdAt: now + i }));
   write(seeded, false);
   try {
     localStorage.setItem(RECO_FLAG, "1");
+    localStorage.setItem(LOADIX_CC_FLAG, "1");
   } catch {
     // best-effort
   }

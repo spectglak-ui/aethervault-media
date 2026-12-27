@@ -9,7 +9,7 @@
 //! - tout autre GET                    l'interface du logiciel (ou la page d'appairage)
 use std::collections::HashMap;
 use std::io::Read;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -126,7 +126,79 @@ pub(crate) fn same_origin(origin: Option<&str>, host: Option<&str>) -> bool {
     stripped.eq_ignore_ascii_case(host)
 }
 
-pub(crate) fn same_origin_or_custom(
+pub(crate) fn effective_client_ip(addr: SocketAddr, headers: &HeaderMap) -> IpAddr {
+    let peer = addr.ip();
+    if peer.is_loopback() {
+        if let Some(cf) = headers
+            .get("cf-connecting-ip")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<IpAddr>().ok())
+        {
+            return cf;
+        }
+        if let Some(first) = headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.split(',').next())
+            .and_then(|s| s.trim().parse::<IpAddr>().ok())
+        {
+            return first;
+        }
+    }
+    peer
+}
+
+pub(crate) fn is_https_request(headers: &HeaderMap) -> bool {
+    if let Some(proto) = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+    {
+        if proto.trim().eq_ignore_ascii_case("https") {
+            return true;
+        }
+    }
+    if let Some(visitor) = headers.get("cf-visitor").and_then(|v| v.to_str().ok()) {
+        if visitor.contains("\"https\"") {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_lan_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
+    }
+}
+
+pub(crate) fn is_remote_request(addr: SocketAddr, headers: &HeaderMap) -> bool {
+    let client_ip = effective_client_ip(addr, headers);
+    if addr.ip().is_loopback() {
+        let proxied = headers.contains_key("cf-connecting-ip")
+            || headers.contains_key("cf-ray")
+            || headers.contains_key("x-forwarded-host");
+        return proxied || !is_lan_ip(client_ip);
+    }
+    !is_lan_ip(client_ip)
+}
+
+fn same_origin_or_allowed(
+    origin: Option<&str>,
+    host: Option<&str>,
+    custom_host: Option<&str>,
+    tunnel_host: Option<&str>,
+) -> bool {
+    if same_origin_or_custom(origin, host, custom_host) {
+        return true;
+    }
+    if let Some(tun) = tunnel_host {
+        return same_origin(origin, Some(tun));
+    }
+    false
+}
+
+fn same_origin_or_custom(
     origin: Option<&str>,
     host: Option<&str>,
     custom_host: Option<&str>,
@@ -184,7 +256,10 @@ fn last_segment_has_extension(path: &str) -> bool {
 fn pairing_page(message: &str) -> Response {
     let html = PAIRING_HTML.replace("{{MESSAGE}}", message);
     (
-        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
         html,
     )
         .into_response()
@@ -208,7 +283,12 @@ async fn guard(State(shared): State<Arc<Shared>>, req: Request, next: Next) -> R
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone();
-        if !same_origin_or_custom(origin, host, custom_host.as_deref()) {
+        let tunnel_host = shared
+            .app
+            .state::<crate::services::tunnel::TunnelManager>()
+            .active_url(crate::services::tunnel::TunnelKind::Diffuser)
+            .and_then(|u| super::extract_host_port(&u));
+        if !same_origin_or_allowed(origin, host, custom_host.as_deref(), tunnel_host.as_deref()) {
             return json_response(StatusCode::FORBIDDEN, json!({ "error": "origin" }));
         }
     }
@@ -246,12 +326,14 @@ async fn pair(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     let name = device_label(ua);
-    match shared.auth.try_pair(addr.ip(), &req.code, profile_id, &name) {
+    let client_ip = effective_client_ip(addr, &headers);
+    let secure_flag = if is_https_request(&headers) { "; Secure" } else { "" };
+    match shared.auth.try_pair(client_ip, &req.code, profile_id, &name) {
         Ok((token, session)) => {
             super::persist_sessions(&shared);
             log::info!("[diffuser] appareil appairé : {} ({})", session.name, session.ip);
             let cookie = format!(
-                "{COOKIE_NAME}={token}; Path=/; Max-Age={SESSION_MAX_AGE_SECS}; HttpOnly; SameSite=Lax"
+                "{COOKIE_NAME}={token}; Path=/; Max-Age={SESSION_MAX_AGE_SECS}; HttpOnly; SameSite=Lax{secure_flag}"
             );
             let mut res = json_response(StatusCode::OK, json!({ "ok": true }));
             if let Ok(value) = HeaderValue::from_str(&cookie) {
@@ -280,10 +362,11 @@ async fn logout(State(shared): State<Arc<Shared>>, headers: HeaderMap) -> Respon
     shared.auth.remove(&session.id);
     super::persist_sessions(&shared);
     crate::remote::close_diffuser_session_conns(&shared.app, &session.id);
+    let secure_flag = if is_https_request(&headers) { "; Secure" } else { "" };
     let mut res = json_response(StatusCode::OK, json!({ "ok": true }));
     res.headers_mut().insert(
         header::SET_COOKIE,
-        HeaderValue::from_str(&format!("{COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"))
+        HeaderValue::from_str(&format!("{COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax{secure_flag}"))
             .unwrap_or_else(|_| HeaderValue::from_static("")),
     );
     res
@@ -784,6 +867,7 @@ fn register_online_target(
 
 async fn online_play_route(
     State(shared): State<Arc<Shared>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
@@ -820,7 +904,15 @@ async fn online_play_route(
     }
     let app = shared.app.clone();
     let audio_only = req.audio_only;
-    let height = req.height;
+    let remote_cap = if is_remote_request(addr, &headers) {
+        super::load_remote_max_height(&shared.app).map(i64::from)
+    } else {
+        None
+    };
+    let height = match (req.height, remote_cap) {
+        (Some(r), Some(c)) => Some(r.min(c)),
+        (a, b) => a.or(b),
+    };
     let extracted = tauri::async_runtime::spawn_blocking(move || {
         let app_state = app.state::<AppState>();
         let engine = app_state.playback_engine.handle()?;
@@ -1005,11 +1097,21 @@ async fn online_stream_route(
 
 // ---------------------------------------------- conversion (remux / transcodage HLS)
 
-async fn play_route(State(shared): State<Arc<Shared>>, headers: HeaderMap, body: Bytes) -> Response {
+async fn play_route(
+    State(shared): State<Arc<Shared>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     if let Err(r) = authenticate(&shared, &headers) {
         return r;
     }
-    super::play::handle_play(shared.play.clone(), body).await
+    let remote_cap = if is_remote_request(addr, &headers) {
+        super::load_remote_max_height(&shared.app)
+    } else {
+        None
+    };
+    super::play::handle_play_with_remote_cap(shared.play.clone(), body, remote_cap).await
 }
 
 async fn play_stop_route(State(shared): State<Arc<Shared>>, headers: HeaderMap, body: Bytes) -> Response {
@@ -1057,7 +1159,10 @@ async fn boot_js(State(shared): State<Arc<Shared>>, headers: HeaderMap) -> Respo
         .clone();
     let body = format!("window.__DIFFUSER_PREFS__={prefs};\n{SHIM_JS}\n{PLAYER_JS}\n{TVNAV_JS}");
     (
-        [(header::CONTENT_TYPE, "application/javascript; charset=utf-8")],
+        [
+            (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
         body,
     )
         .into_response()

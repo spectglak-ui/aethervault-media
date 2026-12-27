@@ -19,6 +19,20 @@ use crate::domain::privacy::{require_private_access, require_unlocked_connection
 use crate::security::vault::VaultState;
 use crate::services::private_image_scanner::{self, PrivateImageScanSummary};
 use std::path::Path;
+use tauri::{AppHandle, Emitter};
+
+fn emit_private_done(app: &AppHandle, private_library_id: i64) {
+    let _ = app.emit(
+        "private:scan-progress",
+        serde_json::json!({
+            "private_library_id": private_library_id,
+            "phase": "done",
+            "processed": 0,
+            "total": 0,
+            "current": "",
+        }),
+    );
+}
 
 fn require_image_library(conn: &rusqlite::Connection, private_library_id: i64) -> Result<(), String> {
     let library = private_repository::get_by_id(conn, private_library_id)
@@ -50,6 +64,7 @@ pub fn add_folder(
     vault_state: &VaultState,
     private_library_id: i64,
     path: &str,
+    app: &AppHandle,
 ) -> Result<PrivateImageScanSummary, String> {
     require_private_access(pool, active_profile_id)?;
     let conn = require_unlocked_connection(vault_state)?;
@@ -60,7 +75,9 @@ pub fn add_folder(
     }
 
     private_image_repository::create_folder(conn, private_library_id, path).map_err(|e| e.to_string())?;
-    let summary = private_image_scanner::scan_library(conn, private_library_id)?;
+    let res = private_image_scanner::scan_library(conn, private_library_id, Some(app));
+    emit_private_done(app, private_library_id);
+    let summary = res?;
 
     vault_state.persist_if_unlocked()?;
 
@@ -85,12 +102,15 @@ pub fn trigger_scan(
     active_profile_id: i64,
     vault_state: &VaultState,
     private_library_id: i64,
+    app: &AppHandle,
 ) -> Result<PrivateImageScanSummary, String> {
     require_private_access(pool, active_profile_id)?;
     let conn = require_unlocked_connection(vault_state)?;
     require_image_library(conn, private_library_id)?;
 
-    let summary = private_image_scanner::scan_library(conn, private_library_id)?;
+    let res = private_image_scanner::scan_library(conn, private_library_id, Some(app));
+    emit_private_done(app, private_library_id);
+    let summary = res?;
     vault_state.persist_if_unlocked()?;
 
     Ok(summary)

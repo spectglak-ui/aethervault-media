@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import QRCode from "react-qr-code";
-import { Eye, EyeOff, ShieldCheck } from "lucide-react";
+import { Eye, EyeOff, Globe, Lock, ShieldCheck } from "lucide-react";
 import { Button } from "@aethervault/ui-kit";
 import { useI18n } from "../../i18n";
 
@@ -10,8 +10,18 @@ interface RemoteInfo {
   url: string;
   fallback_url: string;
   custom_url: string | null;
+  tunnel_url: string | null;
   token: string;
   port: number;
+}
+
+interface TunnelStatus {
+  kind: string;
+  active: boolean;
+  url: string | null;
+  binary_found: boolean;
+  binary_path: string | null;
+  can_install: boolean;
 }
 
 interface RemoteTarget {
@@ -83,6 +93,9 @@ export function RemoteControlSection() {
   const [savingCustomUrl, setSavingCustomUrl] = useState(false);
   const [customUrlSaved, setCustomUrlSaved] = useState(false);
   const [showFallbackIp, setShowFallbackIp] = useState(false);
+  const [tunnel, setTunnel] = useState<TunnelStatus | null>(null);
+  const [tunnelBusy, setTunnelBusy] = useState(false);
+  const [tunnelProgress, setTunnelProgress] = useState<{ downloaded: number; total: number | null } | null>(null);
   const [copiedFallback, setCopiedFallback] = useState(false);
 
   const loadDiffuserRemoteState = useCallback(async () => {
@@ -111,10 +124,14 @@ export function RemoteControlSection() {
       invoke<string | null>("remote_get_custom_url")
         .then((u) => setCustomUrl(u ?? ""))
         .catch(() => {});
+      invoke<TunnelStatus>("remote_tunnel_status")
+        .then(setTunnel)
+        .catch(() => {});
     }
 
     let cancelled = false;
-    let off: (() => void) | null = null;
+    let offTarget: (() => void) | null = null;
+    let offProgress: (() => void) | null = null;
     void listen<TargetsSnapshot>("remote-target-changed", (e) => {
       if (cancelled) return;
       setTargets(e.payload);
@@ -123,12 +140,21 @@ export function RemoteControlSection() {
       }
     }).then((unlisten) => {
       if (cancelled) unlisten();
-      else off = unlisten;
+      else offTarget = unlisten;
     });
+    if (!isDiffuser) {
+      void listen<{ downloaded: number; total: number | null }>("tunnel-install-progress", (e) => {
+        if (!cancelled) setTunnelProgress(e.payload);
+      }).then((unlisten) => {
+        if (cancelled) unlisten();
+        else offProgress = unlisten;
+      });
+    }
 
     return () => {
       cancelled = true;
-      off?.();
+      offTarget?.();
+      offProgress?.();
     };
   }, [isDiffuser, loadDiffuserRemoteState]);
 
@@ -190,6 +216,7 @@ export function RemoteControlSection() {
       } else {
         await invoke("remote_stop");
         setInfo(null);
+        setTunnel((prev) => (prev ? { ...prev, active: false, url: null } : null));
         localStorage.setItem("avm-remote-enabled", "0");
         window.dispatchEvent(new Event("avm-remote-enabled-changed"));
       }
@@ -302,6 +329,40 @@ export function RemoteControlSection() {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSavingCustomUrl(false);
+    }
+  };
+
+  const startTunnel = async () => {
+    if (isDiffuser) return;
+    setTunnelBusy(true);
+    setTunnelProgress(null);
+    setError(null);
+    try {
+      const st = await invoke<TunnelStatus>("remote_tunnel_start");
+      setTunnel(st);
+      const updated = await invoke<RemoteInfo | null>("remote_status");
+      setInfo(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTunnelBusy(false);
+      setTunnelProgress(null);
+    }
+  };
+
+  const stopTunnel = async () => {
+    if (isDiffuser) return;
+    setTunnelBusy(true);
+    setError(null);
+    try {
+      await invoke("remote_tunnel_stop");
+      setTunnel((prev) => (prev ? { ...prev, active: false, url: null } : null));
+      const updated = await invoke<RemoteInfo | null>("remote_status");
+      setInfo(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTunnelBusy(false);
     }
   };
 
@@ -420,16 +481,24 @@ export function RemoteControlSection() {
           </div>
 
           <div style={{ minWidth: 220, flex: 1 }}>
-            <div style={{ display: "inline-flex", alignItems: "center", gap: 6, marginBottom: 6, padding: "3px 10px", borderRadius: 999, background: "rgba(34, 197, 94, 0.14)", border: "1px solid rgba(34, 197, 94, 0.35)", color: "#86efac", fontSize: 12, fontWeight: 600 }}>
-              <ShieldCheck size={14} />
-              <span>{t("remote.protectedBadge")}</span>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 6 }}>
+              <div style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "3px 10px", borderRadius: 999, background: "rgba(34, 197, 94, 0.14)", border: "1px solid rgba(34, 197, 94, 0.35)", color: "#86efac", fontSize: 12, fontWeight: 600 }}>
+                <ShieldCheck size={14} />
+                <span>{t("remote.protectedBadge")}</span>
+              </div>
+              {info.tunnel_url && (
+                <div style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "3px 10px", borderRadius: 999, background: "rgba(56, 189, 248, 0.14)", border: "1px solid rgba(56, 189, 248, 0.38)", color: "#7dd3fc", fontSize: 12, fontWeight: 600 }}>
+                  <Lock size={13} />
+                  <span>{t("remote.tunnelActiveBadge")}</span>
+                </div>
+              )}
             </div>
 
             <p className="avm-settings-muted" style={{ wordBreak: "break-all", margin: "4px 0" }}>
               {info.url.replace(/([?&]token=)[^&]+/, "$1••••••••")}
             </p>
             <p className="avm-settings-muted" style={{ fontSize: "0.82rem", margin: "0 0 10px" }}>
-              {t("remote.protectedHint")}
+              {info.tunnel_url ? t("remote.tunnelActiveHint") : t("remote.protectedHint")}
             </p>
 
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -504,6 +573,30 @@ export function RemoteControlSection() {
               {t("remote.customUrlSaved")}
             </p>
           )}
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 10 }}>
+            {tunnel?.active ? (
+              <Button variant="secondary" disabled={tunnelBusy} onClick={() => void stopTunnel()}>
+                <Globe size={14} style={{ marginRight: 6 }} />
+                {t("remote.stopTunnelBtn")}
+              </Button>
+            ) : (
+              <Button variant="primary" disabled={!info || tunnelBusy} onClick={() => void startTunnel()}>
+                <Globe size={14} style={{ marginRight: 6 }} />
+                {tunnelBusy
+                  ? tunnelProgress && tunnelProgress.total
+                    ? t("remote.tunnelDownloading", {
+                        pct: `${Math.min(100, Math.round((tunnelProgress.downloaded / tunnelProgress.total) * 100))}%`,
+                      })
+                    : t("remote.tunnelStarting")
+                  : t("remote.generateTunnelBtn")}
+              </Button>
+            )}
+            {tunnel?.active && tunnel.url && (
+              <span className="avm-mono" style={{ fontSize: "0.84rem", color: "#7dd3fc", wordBreak: "break-all" }}>
+                {tunnel.url}
+              </span>
+            )}
+          </div>
         </div>
       )}
 

@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { FolderHeart, Plus, Trash2, X } from "lucide-react";
+import { Dices, FolderHeart, Layers as CollectionsIcon, Plus, Trash2, X } from "lucide-react";
 import { Button, EmptyState, IconButton } from "@aethervault/ui-kit";
 import { ModernPageHeader, PAGE_TINTS } from "../components/ModernPageHeader";
-import { Layers as CollectionsIcon } from "lucide-react";
+import { TitleRoulette } from "../components/TitleRoulette";
 import type { Category, TitleSummary } from "@aethervault/shared-types";
 import { titleApi, type CollectionRecord } from "../features/title/api";
 import { categoryApi } from "../features/category/api";
 import { assetUrl } from "../lib/assetUrl";
+import { playOrOpenTitle } from "../lib/playOrOpenTitle";
+import { usePlayer } from "../player/PlayerContext";
 import { SmartCollectionsView } from "../features/collections/SmartCollectionsView";
 import { useI18n } from "../i18n";
 import "./pages.css";
@@ -20,6 +22,7 @@ import "./pages.css";
  */
 export function CollectionsPage() {
   const navigate = useNavigate();
+  const { play } = usePlayer();
   const { t } = useI18n();
   const [collections, setCollections] = useState<CollectionRecord[] | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -27,6 +30,7 @@ export function CollectionsPage() {
   const [titles, setTitles] = useState<TitleSummary[] | null>(null);
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
+  const [rouletteOpen, setRouletteOpen] = useState(false);
   // « Intelligentes » : automatiques (sagas, genres, réalisateurs…) ; « Mes collections » : listes manuelles.
   const [tab, setTab] = useState<"smart" | "mine">("smart");
 
@@ -83,6 +87,11 @@ export function CollectionsPage() {
   const openTitle = (title: TitleSummary) => {
     const category = categories.find((c) => c.id === title.category_id);
     if (category) navigate(`/category/${category.key}/title/${title.id}`);
+  };
+
+  const handleRoulettePlay = async (title: TitleSummary) => {
+    setRouletteOpen(false);
+    await playOrOpenTitle(title, categories, play, navigate);
   };
 
   const selected = collections?.find((c) => c.id === selectedId) ?? null;
@@ -181,23 +190,47 @@ export function CollectionsPage() {
               description={t("library.collections.emptyDesc")}
             />
           ) : (
-            <div className="avm-category-grid avm-category-grid--posters">
-              {titles.map((title) => (
-                <div key={title.id} className="avm-collections__cardwrap">
-                  <button className="avm-explore-card" onClick={() => openTitle(title)}>
-                    {assetUrl(title.poster) ? (
-                      <img src={assetUrl(title.poster)} alt="" />
-                    ) : (
-                      <div className="avm-card__placeholder" aria-hidden="true" />
-                    )}
-                    <span className="avm-explore-card__name">{title.name}</span>
-                  </button>
-                  <IconButton label={t("library.collections.removeTitle")} onClick={() => handleRemove(title.id)}>
-                    <X size={14} />
-                  </IconButton>
+            <>
+              <div className="avm-collections__head">
+                <div className="avm-collections__head-title">
+                  <h2>{selected.name}</h2>
+                  <span className="avm-settings-muted">
+                    {t(titles.length > 1 ? "library.common.titleCountMany" : "library.common.titleCountOne", {
+                      count: titles.length,
+                    })}
+                  </span>
                 </div>
-              ))}
-            </div>
+                <Button variant="secondary" onClick={() => setRouletteOpen(true)}>
+                  <Dices size={15} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
+                  {t("library.roulette.launchButton", { count: titles.length })}
+                </Button>
+              </div>
+              <div className="avm-category-grid avm-category-grid--posters">
+                {titles.map((title) => (
+                  <div key={title.id} className="avm-collections__cardwrap">
+                    <button className="avm-explore-card" onClick={() => openTitle(title)}>
+                      {assetUrl(title.poster) ? (
+                        <img src={assetUrl(title.poster)} alt="" />
+                      ) : (
+                        <div className="avm-card__placeholder" aria-hidden="true" />
+                      )}
+                      <span className="avm-explore-card__name">{title.name}</span>
+                    </button>
+                    <IconButton label={t("library.collections.removeTitle")} onClick={() => handleRemove(title.id)}>
+                      <X size={14} />
+                    </IconButton>
+                  </div>
+                ))}
+              </div>
+              {rouletteOpen && (
+                <TitleRoulette
+                  titles={titles}
+                  categoryName={selected.name}
+                  onClose={() => setRouletteOpen(false)}
+                  onPlay={(title) => void handleRoulettePlay(title)}
+                />
+              )}
+            </>
           )}
         </section>
       </div>

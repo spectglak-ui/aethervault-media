@@ -24,3 +24,5 @@ pub mod platform;
 pub mod visualizer;
 pub mod reading_scanner;
 pub mod tv;
+pub mod tunnel;
+pub mod torrent_providers;

@@ -6,6 +6,7 @@ import {
   CalendarDays,
   ChevronLeft,
   Clapperboard,
+  Dices,
   Film,
   MonitorPlay,
   Star,
@@ -22,6 +23,9 @@ import type {
 } from "@aethervault/shared-types";
 import { titleApi } from "../title/api";
 import { assetUrl } from "../../lib/assetUrl";
+import { playOrOpenTitle } from "../../lib/playOrOpenTitle";
+import { usePlayer } from "../../player/PlayerContext";
+import { TitleRoulette } from "../../components/TitleRoulette";
 import { translate, useI18n } from "../../i18n";
 import "./smart.css";
 
@@ -71,11 +75,13 @@ function Mosaic({ posters }: { posters: string[] }) {
  */
 export function SmartCollectionsView({ categories }: { categories: Category[] }) {
   const navigate = useNavigate();
+  const { play } = usePlayer();
   const { t } = useI18n();
   const [collections, setCollections] = useState<SmartCollection[] | null>(null);
   const [kind, setKind] = useState<SmartCollectionKind | null>(null);
   const [opened, setOpened] = useState<SmartCollection | null>(null);
   const [titles, setTitles] = useState<TitleSummary[] | null>(null);
+  const [rouletteOpen, setRouletteOpen] = useState(false);
   const [saga, setSaga] = useState<SagaStatus | null>(null);
   const [progress, setProgress] = useState<{ processed: number; total: number } | null>(null);
   const detectionStarted = useRef(false);
@@ -146,6 +152,11 @@ export function SmartCollectionsView({ categories }: { categories: Category[] })
     categories.find((category) => category.id === title.category_id)?.key;
 
   if (opened) {
+    const handleRoulettePlay = async (title: TitleSummary) => {
+      setRouletteOpen(false);
+      await playOrOpenTitle(title, categories, play, navigate);
+    };
+
     return (
       <div>
         <div className="avm-smart-detail__head">
@@ -158,6 +169,14 @@ export function SmartCollectionsView({ categories }: { categories: Category[] })
               count: opened.count,
             })}
           </span>
+          {titles && titles.length > 0 && (
+            <div style={{ marginLeft: "auto" }}>
+              <Button variant="secondary" onClick={() => setRouletteOpen(true)}>
+                <Dices size={15} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
+                {t("library.roulette.launchButton", { count: titles.length })}
+              </Button>
+            </div>
+          )}
         </div>
         {titles === null ? (
           <p>{t("library.common.loading")}</p>
@@ -188,6 +207,14 @@ export function SmartCollectionsView({ categories }: { categories: Category[] })
               );
             })}
           </div>
+        )}
+        {rouletteOpen && titles && titles.length > 0 && (
+          <TitleRoulette
+            titles={titles}
+            categoryName={displayName(opened)}
+            onClose={() => setRouletteOpen(false)}
+            onPlay={(title) => void handleRoulettePlay(title)}
+          />
         )}
       </div>
     );

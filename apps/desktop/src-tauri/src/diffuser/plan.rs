@@ -90,6 +90,8 @@ pub struct Plan {
     pub tonemap: bool,
     /// Réduire la hauteur de l'image (seulement en transcodage).
     pub scale_height: Option<u32>,
+    /// Plafond de débit vidéo (kbit/s) en streaming à distance.
+    pub max_bitrate_kbps: Option<u32>,
     pub reasons: Vec<String>,
 }
 
@@ -176,7 +178,15 @@ pub fn decide(info: &MediaInfo, caps: &ClientCaps, ext: &str, audio_rank: Option
     let mut reasons = Vec::new();
     let Some(video) = info.video.as_ref() else {
         // Fichier audio : lu tel quel.
-        return Plan { direct: true, video: VideoAction::Copy, audio: AudioAction::Copy, tonemap: false, scale_height: None, reasons };
+        return Plan {
+            direct: true,
+            video: VideoAction::Copy,
+            audio: AudioAction::Copy,
+            tonemap: false,
+            scale_height: None,
+            max_bitrate_kbps: None,
+            reasons,
+        };
     };
 
     // --- vidéo
@@ -222,7 +232,47 @@ pub fn decide(info: &MediaInfo, caps: &ClientCaps, ext: &str, audio_rank: Option
         (VideoAction::Transcode, Some(max)) if max >= 480 && video.height > max => Some(max),
         _ => None,
     };
-    Plan { direct, video: video_action, audio: audio_action, tonemap, scale_height, reasons }
+    Plan {
+        direct,
+        video: video_action,
+        audio: audio_action,
+        tonemap,
+        scale_height,
+        max_bitrate_kbps: None,
+        reasons,
+    }
+}
+
+/// Adapte un plan existant lorsqu'un appareil lit à distance (via tunnel ou hors LAN)
+/// avec un plafond de résolution optionnel (`remote_max_height`).
+pub fn apply_remote_cap(
+    mut plan: Plan,
+    info: &MediaInfo,
+    caps: &ClientCaps,
+    remote_max_height: Option<u32>,
+) -> Plan {
+    let (Some(cap), Some(video)) = (remote_max_height.filter(|&h| h >= 480), info.video.as_ref()) else {
+        return plan;
+    };
+    let target_kbps = match cap {
+        0..=480 => 2200,
+        481..=720 => 4500,
+        _ => 8000,
+    };
+    if video.height > cap {
+        plan.direct = false;
+        plan.video = VideoAction::Transcode;
+        plan.scale_height = Some(plan.scale_height.map_or(cap, |h| h.min(cap)));
+        plan.tonemap = video.hdr.is_some() && !caps.hdr;
+        plan.max_bitrate_kbps = Some(target_kbps);
+        let msg = format!("streaming à distance limité à {cap}p");
+        if !plan.reasons.iter().any(|r| r == &msg) {
+            plan.reasons.push(msg);
+        }
+    } else if plan.video == VideoAction::Transcode {
+        plan.max_bitrate_kbps = Some(target_kbps);
+    }
+    plan
 }
 
 // ---------------------------------------------------------- ligne de commande
@@ -267,16 +317,26 @@ fn video_filters(plan: &Plan, cx: &EncodeContext) -> String {
     chain.join(",")
 }
 
-fn encoder_args(encoder: Encoder, gop: u32) -> Vec<String> {
+fn encoder_args(encoder: Encoder, gop: u32, max_bitrate_kbps: Option<u32>) -> Vec<String> {
     let mut a: Vec<String> = vec!["-c:v".into(), encoder.ffmpeg_name().into()];
     let extra: &[&str] = match encoder {
         Encoder::X264 => &["-preset", "veryfast", "-crf", "21", "-profile:v", "high", "-sc_threshold", "0"],
-        Encoder::Nvenc => &["-preset", "p4", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-maxrate", "25M", "-bufsize", "50M", "-profile:v", "high"],
+        Encoder::Nvenc => &["-preset", "p4", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-profile:v", "high"],
         Encoder::Qsv => &["-preset", "medium", "-global_quality", "23", "-profile:v", "high"],
         Encoder::Amf => &["-quality", "balanced", "-rc", "cqp", "-qp_i", "22", "-qp_p", "24"],
         Encoder::VideoToolbox => &["-b:v", "10M", "-profile:v", "high"],
     };
     a.extend(extra.iter().map(|s| s.to_string()));
+    if let Some(kbps) = max_bitrate_kbps {
+        a.extend([
+            "-maxrate".into(),
+            format!("{kbps}k"),
+            "-bufsize".into(),
+            format!("{}k", kbps.saturating_mul(2)),
+        ]);
+    } else if encoder == Encoder::Nvenc {
+        a.extend(["-maxrate".into(), "25M".into(), "-bufsize".into(), "50M".into()]);
+    }
     a.extend(["-g".into(), gop.to_string()]);
     a
 }
@@ -311,7 +371,7 @@ pub fn ffmpeg_args(plan: &Plan, info: &MediaInfo, audio_rank: Option<usize>, cx:
     if transcode {
         let fps = video.map(|v| v.fps).filter(|f| *f > 1.0 && *f < 240.0).unwrap_or(24.0);
         let gop = (fps * HLS_SEGMENT_SECONDS as f64).round() as u32;
-        a.extend(encoder_args(cx.encoder, gop.max(1)));
+        a.extend(encoder_args(cx.encoder, gop.max(1), plan.max_bitrate_kbps));
         a.extend(["-vf".into(), video_filters(plan, cx)]);
         if plan.tonemap && cx.has_tonemap {
             // Certains encodeurs matériels (NVENC) conservent les balises HDR de la source sans ceci.
@@ -565,5 +625,20 @@ mod tests {
         let plan = decide(&info, &caps(), "mp4", None, Force::Auto);
         assert_eq!(plan.video, VideoAction::Transcode);
         assert!(!plan.direct);
+    }
+
+    #[test]
+    fn remote_cap_transcodes_and_limits_bitrate_when_source_exceeds_limit() {
+        let mut info = parse_ffprobe(H264_AAC_MP4).unwrap();
+        info.video.as_mut().unwrap().height = 1080;
+        let base = decide(&info, &caps(), "mp4", None, Force::Auto);
+        assert!(base.direct);
+        let remote = apply_remote_cap(base, &info, &caps(), Some(720));
+        assert!(!remote.direct);
+        assert_eq!(remote.video, VideoAction::Transcode);
+        assert_eq!(remote.scale_height, Some(720));
+        assert_eq!(remote.max_bitrate_kbps, Some(4500));
+        let args = args_for(H264_AAC_MP4, &remote, None, 0.0, Encoder::X264).join(" ");
+        assert!(args.contains("-maxrate 4500k") && args.contains("-bufsize 9000k"));
     }
 }

@@ -39,14 +39,26 @@ pub fn set_rating(
     Ok(())
 }
 
-/// Ajoute un titre à la watchlist (sans effet s'il y est déjà : son statut
-/// est conservé).
-pub fn watchlist_add(conn: &Connection, profile_id: i64, title_id: i64) -> rusqlite::Result<()> {
+/// Ajoute un titre à la watchlist avec un statut initial (sans effet s'il y
+/// est déjà : son statut existant est conservé).
+pub fn watchlist_add_with_status(
+    conn: &Connection,
+    profile_id: i64,
+    title_id: i64,
+    status: &str,
+) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT OR IGNORE INTO watchlist_items (profile_id, title_id) VALUES (?1, ?2)",
-        params![profile_id, title_id],
+        "INSERT OR IGNORE INTO watchlist_items (profile_id, title_id, status) VALUES (?1, ?2, ?3)",
+        params![profile_id, title_id, status],
     )?;
     Ok(())
+}
+
+/// Ajoute un titre à la watchlist (sans effet s'il y est déjà : son statut
+/// est conservé). Utilisé dans les tests avec valeur par défaut `todo`.
+#[cfg(test)]
+pub fn watchlist_add(conn: &Connection, profile_id: i64, title_id: i64) -> rusqlite::Result<()> {
+    watchlist_add_with_status(conn, profile_id, title_id, "todo")
 }
 
 pub fn watchlist_remove(conn: &Connection, profile_id: i64, title_id: i64) -> rusqlite::Result<()> {
@@ -131,7 +143,7 @@ pub fn user_states(
     Ok(out)
 }
 
-/// Ligne de la watchlist : colonnes du Titre + statut, date d'ajout, note.
+/// Ligne de la watchlist : colonnes du Titre + statut, date d'ajout/activité, note, marque-page.
 pub struct WatchlistRow {
     pub title_id: i64,
     pub category_id: i64,
@@ -142,10 +154,12 @@ pub struct WatchlistRow {
     pub status: String,
     pub added_at: String,
     pub rating: Option<f64>,
+    pub in_watchlist: bool,
 }
 
 /// Watchlist d'un profil, de l'ajout le plus récent au plus ancien.
 /// `category_id` et `status` filtrent si renseignés.
+#[cfg(test)]
 pub fn watchlist_list(
     conn: &Connection,
     profile_id: i64,
@@ -174,6 +188,56 @@ pub fn watchlist_list(
             status: row.get(6)?,
             added_at: row.get(7)?,
             rating: row.get(8)?,
+            in_watchlist: true,
+        })
+    })?;
+    rows.collect()
+}
+
+/// Tous les médias des catégories publiques (Films, Séries, Anime, Documentaires)
+/// enrichis avec l'éventuelle entrée watchlist, la dernière activité de lecture et la note.
+pub fn catalog_watchlist_rows(
+    conn: &Connection,
+    profile_id: i64,
+    category_id: Option<i64>,
+) -> rusqlite::Result<Vec<WatchlistRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT t.id, t.category_id, t.kind, t.name, t.year,
+                COALESCE(ci.path, t.poster_path) AS effective_poster,
+                COALESCE(w.status, 'todo'),
+                COALESCE(
+                    w.updated_at,
+                    (SELECT MAX(mws.updated_at)
+                     FROM media_watch_status mws
+                     JOIN media_files mf ON mf.id = mws.media_file_id
+                     LEFT JOIN episodes ep ON ep.id = mf.episode_id
+                     WHERE mws.profile_id = ?1 AND COALESCE(mf.title_id, ep.title_id) = t.id),
+                    w.added_at,
+                    t.created_at
+                ) AS sort_date,
+                r.rating,
+                w.title_id IS NOT NULL AS in_watchlist
+         FROM titles t
+         JOIN categories c ON c.id = t.category_id
+         LEFT JOIN custom_images ci ON ci.entity_type = 'title' AND ci.entity_id = t.id AND ci.purpose = 'poster'
+         LEFT JOIN watchlist_items w ON w.title_id = t.id AND w.profile_id = ?1
+         LEFT JOIN title_ratings r ON r.title_id = t.id AND r.profile_id = ?1
+         WHERE c.key IN ('movies', 'series', 'anime', 'animes', 'documentaries')
+           AND (?2 IS NULL OR t.category_id = ?2)
+         ORDER BY sort_date DESC, t.id DESC",
+    )?;
+    let rows = stmt.query_map(params![profile_id, category_id], |row| {
+        Ok(WatchlistRow {
+            title_id: row.get(0)?,
+            category_id: row.get(1)?,
+            kind: row.get(2)?,
+            name: row.get(3)?,
+            year: row.get(4)?,
+            poster_path: row.get(5)?,
+            status: row.get(6)?,
+            added_at: row.get(7)?,
+            rating: row.get(8)?,
+            in_watchlist: row.get(9)?,
         })
     })?;
     rows.collect()
@@ -271,6 +335,7 @@ mod tests {
         assert_eq!(done.len(), 1);
         assert_eq!(done[0].name, "Beta");
         assert_eq!(done[0].rating, Some(4.5));
+        assert!(done[0].in_watchlist);
         assert_eq!(watchlist_list(&conn, 1, Some(2), Some("todo")).unwrap().len(), 0);
     }
 
@@ -295,5 +360,38 @@ mod tests {
         conn.execute("DELETE FROM titles WHERE id = 10", []).unwrap();
         assert_eq!(user_state(&conn, 1, 10).unwrap(), (None, None));
         assert_eq!(user_state(&conn, 2, 10).unwrap(), (None, None));
+    }
+
+    #[test]
+    fn catalog_watchlist_rows_runs_against_full_schema() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE vaulttube_subscriptions (id INTEGER PRIMARY KEY);
+             CREATE TABLE vaulttube_videos (id INTEGER PRIMARY KEY);
+             CREATE TABLE vaulttube_playlists (id INTEGER PRIMARY KEY);
+             CREATE TABLE vaulttube_user_playlists (id INTEGER PRIMARY KEY);
+             CREATE TABLE vaulttube_user_playlist_items (id INTEGER PRIMARY KEY);",
+        )
+        .unwrap();
+        for m in crate::db::migrations::MIGRATIONS {
+            conn.execute_batch(m.sql).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO profiles (id, name, profile_type, created_at) VALUES (1, 'p', 'admin', 'x');
+             INSERT INTO categories (id, key, name, sort_order, is_system, created_at, updated_at)
+               VALUES (1, 'movies', 'Films', 1, 1, 'x', 'x'),
+                      (2, 'private', 'Privé', 2, 1, 'x', 'x');
+             INSERT INTO titles (id, category_id, kind, name, poster_path, created_at, updated_at)
+               VALUES (10, 1, 'movie', 'Dune', '/d.jpg', '2026-01-01', '2026-01-01'),
+                      (11, 2, 'movie', 'Secret', '/s.jpg', '2026-01-01', '2026-01-01');
+             INSERT INTO custom_images (entity_type, entity_id, purpose, path, updated_at)
+               VALUES ('title', 10, 'poster', '/custom.jpg', '2026-01-02');",
+        )
+        .unwrap();
+        let rows = catalog_watchlist_rows(&conn, 1, None).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].title_id, 10);
+        assert_eq!(rows[0].poster_path.as_deref(), Some("/custom.jpg"));
+        assert!(!rows[0].in_watchlist);
     }
 }

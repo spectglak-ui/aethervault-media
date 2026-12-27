@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ArrowLeft, Film, FolderPlus, RefreshCw, Trash2 } from "lucide-react";
+import { ArrowLeft, Film, FolderPlus, Image as ImageIcon, RefreshCw, Trash2 } from "lucide-react";
 import { Button, EmptyState, IconButton, Modal } from "@aethervault/ui-kit";
 import type { PlayableMedia, PrivateVideoFile, PrivateVideoFolder } from "@aethervault/shared-types";
 import { libraryApi } from "../features/library/api";
 import { privacyApi } from "../features/privacy/api";
 import { privateVideoApi } from "../features/privateVideo/api";
+import {
+  getCachedPrivateThumb,
+  invalidatePrivateThumbPrefix,
+} from "../features/privateImage/privateThumbCache";
 import { usePlayer } from "../player/PlayerContext";
 import { PrivateScanProgressBar } from "../components/PrivateScanProgressBar";
 import { translate, useI18n } from "../i18n";
@@ -66,12 +70,11 @@ function PrivateVideoThumb({ fileId }: { fileId: number }) {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
-    privateVideoApi
-      .thumbnail(fileId)
-      .then((b64) => {
-        if (!cancelled && b64) setSrc(`data:image/jpeg;base64,${b64}`);
-      })
-      .catch(() => {});
+    getCachedPrivateThumb(`vid:${fileId}`, () =>
+      privateVideoApi.thumbnail(fileId).catch(() => null)
+    ).then((b64) => {
+      if (!cancelled && b64) setSrc(`data:image/jpeg;base64,${b64}`);
+    });
     return () => {
       cancelled = true;
     };
@@ -98,6 +101,7 @@ export function PrivateVideoLibraryPage() {
     return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
   });
   const [busy, setBusy] = useState(false);
+  const [regenBusy, setRegenBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastSummary, setLastSummary] = useState<string | null>(null);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
@@ -166,6 +170,7 @@ export function PrivateVideoLibraryPage() {
     setError(null);
     try {
       const summary = await privateVideoApi.addFolder(privateLibraryId, path);
+      invalidatePrivateThumbPrefix("vid:");
       setLastSummary(describeSummary(summary));
       await refresh();
     } catch (err) {
@@ -194,12 +199,30 @@ export function PrivateVideoLibraryPage() {
     setError(null);
     try {
       const summary = await privateVideoApi.scan(privateLibraryId);
+      invalidatePrivateThumbPrefix("vid:");
       setLastSummary(describeSummary(summary));
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("privateReading.vault.scanErr"));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleRegenThumbnails = async () => {
+    setRegenBusy(true);
+    setError(null);
+    try {
+      const [generated, failed] = await privateVideoApi.regenerateThumbnails(privateLibraryId);
+      invalidatePrivateThumbPrefix("vid:");
+      setLastSummary(
+        t("privateReading.vault.regenThumbsSummary", { generated, failed })
+      );
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("privateReading.vault.scanErr"));
+    } finally {
+      setRegenBusy(false);
     }
   };
 
@@ -237,16 +260,24 @@ export function PrivateVideoLibraryPage() {
           </div>
         </div>
         <div className="pvg-sub__actions">
-          <button type="button" className="pvg-btn-soft" onClick={handleAddFolder} disabled={busy}>
+          <button type="button" className="pvg-btn-soft" onClick={handleAddFolder} disabled={busy || regenBusy}>
             <FolderPlus size={15} /> {t("privateReading.vault.addFolderBtn")}
           </button>
           <button
             type="button"
             className="pvg-btn-soft"
             onClick={handleScan}
-            disabled={busy || folders.length === 0}
+            disabled={busy || regenBusy || folders.length === 0}
           >
             <RefreshCw size={15} /> {busy ? t("privateReading.vault.scanningBtn") : t("privateReading.vault.scanBtn")}
+          </button>
+          <button
+            type="button"
+            className="pvg-btn-soft"
+            onClick={handleRegenThumbnails}
+            disabled={busy || regenBusy || files.length === 0}
+          >
+            <ImageIcon size={15} /> {regenBusy ? t("privateReading.vault.regenThumbsRunning") : t("privateReading.vault.regenThumbsBtn")}
           </button>
           <button
             type="button"

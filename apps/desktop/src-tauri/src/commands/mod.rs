@@ -39,3 +39,4 @@ pub mod tv;
 pub mod user_lists;
 pub mod watch_state;
 pub mod music;
+pub mod torrent_providers;
