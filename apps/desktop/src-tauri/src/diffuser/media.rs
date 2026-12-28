@@ -14,8 +14,9 @@ use tauri::{AppHandle, Manager};
 use crate::state::AppState;
 
 /// Taille maximale d'une réponse partielle. Un navigateur redemande la suite
-/// tout seul : on évite ainsi de charger un fichier de plusieurs Go en mémoire.
-pub const MAX_CHUNK: u64 = 8 * 1024 * 1024;
+/// tout seul : 4 Mo accélère le premier octet (surtout via Tunnel HTTPS / Wi-Fi)
+/// tout en gardant un surcoût HTTP négligeable.
+pub const MAX_CHUNK: u64 = 4 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum RangeSpec {
@@ -69,12 +70,19 @@ pub fn media_mime(ext: &str) -> Option<&'static str> {
         "ts" | "m2ts" | "mts" => Some("video/mp2t"),
         "mpg" | "mpeg" => Some("video/mpeg"),
         "ogv" => Some("video/ogg"),
-        "mp3" => Some("audio/mpeg"),
+        "mp3" | "mp2" => Some("audio/mpeg"),
         "flac" => Some("audio/flac"),
-        "m4a" => Some("audio/mp4"),
+        "m4a" | "m4b" | "m4p" => Some("audio/mp4"),
         "aac" => Some("audio/aac"),
         "ogg" | "oga" | "opus" => Some("audio/ogg"),
+        "weba" => Some("audio/webm"),
         "wav" => Some("audio/wav"),
+        "wma" => Some("audio/x-ms-wma"),
+        "mka" => Some("audio/x-matroska"),
+        "aif" | "aiff" => Some("audio/aiff"),
+        "ac3" => Some("audio/ac3"),
+        "dts" => Some("audio/vnd.dts"),
+        "wv" => Some("audio/x-wavpack"),
         _ => None,
     }
 }

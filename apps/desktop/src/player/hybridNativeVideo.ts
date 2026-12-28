@@ -304,6 +304,7 @@ class HybridNativeVideoController {
       flac:
         supported('audio/mp4; codecs="fLaC"') ||
         supported('audio/mp4; codecs="flac"'),
+      alac: supported('audio/mp4; codecs="alac"'),
       hdr,
       max_height: Math.max(720, Math.min(2160, maxH)),
     };
@@ -421,14 +422,14 @@ class HybridNativeVideoController {
         webkitAudioDecodedByteCount?: number;
       };
       if (
-        this.mode === "direct" &&
         !this.video.muted &&
         this.video.volume > 0 &&
         this.audioTracks.length > 0 &&
+        this.video.currentTime >= 2.5 &&
         typeof vidWithStats.webkitAudioDecodedByteCount === "number" &&
         vidWithStats.webkitAudioDecodedByteCount === 0
       ) {
-        console.warn("[hybrid-gpu] Piste audio muette en mode direct, repli vers libmpv");
+        console.warn("[hybrid-gpu] Piste audio muette, repli vers libmpv");
         this.stopDiagnostics();
         this.triggerFallback(this.path, this.position());
         return;
@@ -501,7 +502,7 @@ class HybridNativeVideoController {
 
     this.reportDuration();
     const localStart = requestedStart - this.offset;
-    this.pendingSeek = localStart > 0.3 ? localStart : null;
+    this.pendingSeek = null;
 
     if (this.selectedSubtitleId !== null) {
       const match =
@@ -510,6 +511,7 @@ class HybridNativeVideoController {
     }
 
     if (this.mode === "direct") {
+      this.pendingSeek = localStart > 0.3 ? localStart : null;
       this.video.src = resp.url;
       try {
         this.video.load();
@@ -519,13 +521,18 @@ class HybridNativeVideoController {
       if (this.wantPlay) this.tryPlay();
     } else if (Hls.isSupported()) {
       const hls = new Hls({
-        maxBufferLength: 45,
-        backBufferLength: 30,
+        maxBufferLength: 24,
+        maxMaxBufferLength: 48,
+        backBufferLength: 20,
+        maxBufferHole: 0.5,
+        startFragPrefetch: true,
+        startPosition: localStart > 0.3 ? localStart : -1,
         enableWorker: true,
-        manifestLoadingMaxRetry: 2,
-        manifestLoadingTimeOut: 45000,
-        fragLoadingMaxRetry: 3,
-        fragLoadingTimeOut: 35000,
+        manifestLoadingMaxRetry: 3,
+        manifestLoadingTimeOut: 40000,
+        levelLoadingTimeOut: 25000,
+        fragLoadingMaxRetry: 4,
+        fragLoadingTimeOut: 25000,
       });
       hls.on(Hls.Events.ERROR, (_evt, data) => {
         if (myToken !== this.loadToken || !data?.fatal) return;
@@ -782,8 +789,15 @@ class HybridNativeVideoController {
     const myToken = ++this.loadToken;
     const prevSession = this.session;
     this.session = null;
-    this.destroyHls();
+    this.pendingSeek = null;
+    this.lastBuffered = 0;
     this.wantPlay = !this.video.paused || this.wantPlay;
+    try {
+      if (!this.video.paused) this.video.pause();
+    } catch {
+      // ignore
+    }
+    this.destroyHls();
     emitState({ buffering: true });
     try {
       const resp = await playerApi.prepareLocal(

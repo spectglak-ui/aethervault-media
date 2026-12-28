@@ -34,6 +34,7 @@ pub struct ClientCaps {
     pub opus: bool,
     pub mp3: bool,
     pub flac: bool,
+    pub alac: bool,
     /// L'écran sait afficher du HDR : sinon on convertit en SDR.
     pub hdr: bool,
     /// Hauteur utile de l'écran en pixels (limite le transcodage).
@@ -44,7 +45,7 @@ impl Default for ClientCaps {
     fn default() -> Self {
         ClientCaps {
             h264: true, hevc: false, hevc10: false, av1: false, vp9: false, aac: true, ac3: false,
-            eac3: false, opus: false, mp3: false, flac: false, hdr: false, max_height: None,
+            eac3: false, opus: false, mp3: false, flac: false, alac: false, hdr: false, max_height: None,
         }
     }
 }
@@ -153,8 +154,17 @@ fn audio_copy_ok(a: &AudioInfo, caps: &ClientCaps) -> bool {
         "eac3" => caps.eac3,
         "opus" => caps.opus,
         "flac" => caps.flac,
+        "alac" => caps.alac,
         _ => false,
     }
+}
+
+/// Extensions audio lues directement par les navigateurs modernes.
+pub fn direct_audio_container(ext: &str) -> bool {
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "mp3" | "m4a" | "m4b" | "m4p" | "aac" | "flac" | "ogg" | "oga" | "opus" | "wav" | "weba"
+    )
 }
 
 /// Extensions que le navigateur peut ouvrir directement (conteneurs web).
@@ -177,7 +187,27 @@ pub fn pick_audio(info: &MediaInfo, requested: Option<usize>) -> Option<usize> {
 pub fn decide(info: &MediaInfo, caps: &ClientCaps, ext: &str, audio_rank: Option<usize>, force: Force) -> Plan {
     let mut reasons = Vec::new();
     let Some(video) = info.video.as_ref() else {
-        // Fichier audio : lu tel quel.
+        // Fichier audio seul : lecture directe si le conteneur/codec passe dans le navigateur,
+        // sinon conversion HLS AAC via ffmpeg (WMA, DTS, AC3, AIFF, MKA, WavPack…).
+        let chosen = pick_audio(info, audio_rank).map(|r| &info.audio[r]);
+        let need_aac = !direct_audio_container(ext)
+            || chosen.is_some_and(|a| !audio_copy_ok(a, caps));
+        if need_aac {
+            if let Some(a) = chosen {
+                reasons.push(format!("audio {} (.{}) → AAC", a.codec, ext.to_ascii_lowercase()));
+            } else {
+                reasons.push(format!("conteneur audio .{} → AAC", ext.to_ascii_lowercase()));
+            }
+            return Plan {
+                direct: false,
+                video: VideoAction::Copy,
+                audio: AudioAction::Aac,
+                tonemap: false,
+                scale_height: None,
+                max_bitrate_kbps: None,
+                reasons,
+            };
+        }
         return Plan {
             direct: true,
             video: VideoAction::Copy,
@@ -286,7 +316,7 @@ pub struct EncodeContext<'a> {
     pub has_tonemap: bool,
 }
 
-pub const HLS_SEGMENT_SECONDS: u32 = 4;
+pub const HLS_SEGMENT_SECONDS: u32 = 2;
 
 pub fn tonemap_filter() -> &'static str {
     "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv"
@@ -320,7 +350,13 @@ fn video_filters(plan: &Plan, cx: &EncodeContext) -> String {
 fn encoder_args(encoder: Encoder, gop: u32, max_bitrate_kbps: Option<u32>) -> Vec<String> {
     let mut a: Vec<String> = vec!["-c:v".into(), encoder.ffmpeg_name().into()];
     let extra: &[&str] = match encoder {
-        Encoder::X264 => &["-preset", "veryfast", "-crf", "21", "-profile:v", "high", "-sc_threshold", "0"],
+        Encoder::X264 => &[
+            "-preset", "veryfast",
+            "-crf", "21",
+            "-profile:v", "high",
+            "-sc_threshold", "0",
+            "-rc-lookahead", "12",
+        ],
         Encoder::Nvenc => &["-preset", "p4", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-profile:v", "high"],
         Encoder::Qsv => &["-preset", "medium", "-global_quality", "23", "-profile:v", "high"],
         Encoder::Amf => &["-quality", "balanced", "-rc", "cqp", "-qp_i", "22", "-qp_p", "24"],
@@ -344,12 +380,18 @@ fn encoder_args(encoder: Encoder, gop: u32, max_bitrate_kbps: Option<u32>) -> Ve
 /// Arguments complets de ffmpeg pour produire un flux HLS (fMP4) dans `out_dir`.
 pub fn ffmpeg_args(plan: &Plan, info: &MediaInfo, audio_rank: Option<usize>, cx: &EncodeContext) -> Vec<String> {
     let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y"].map(String::from).to_vec();
-    let transcode = plan.video == VideoAction::Transcode;
+    let video = info.video.as_ref();
+    let transcode = video.is_some() && plan.video == VideoAction::Transcode;
     if transcode {
-        a.extend(["-hwaccel".into(), "auto".into()]);
+        a.extend(["-hwaccel".into(), "auto".into(), "-threads".into(), "0".into()]);
     } else {
         // Assainit les horodatages manquants/irréguliers de certains MKV avant fragmentation fMP4.
         a.extend(["-fflags".into(), "+genpts".into()]);
+        if cx.start > 0.05 {
+            // En recopie vidéo (`-c:v copy`), `-accurate_seek` découperait l'audio ré-encodé à `start`
+            // tandis que la vidéo repart à l'image clé précédente → décalage A/V immédiat.
+            a.push("-noaccurate_seek".into());
+        }
     }
     if cx.start > 0.05 {
         a.extend(["-ss".into(), format!("{:.3}", cx.start)]);
@@ -357,7 +399,6 @@ pub fn ffmpeg_args(plan: &Plan, info: &MediaInfo, audio_rank: Option<usize>, cx:
     a.extend(["-i".into(), cx.input.display().to_string()]);
 
     // --- flux retenus (jamais de sous-titres ni de données ici : patch suivant)
-    let video = info.video.as_ref();
     if let Some(v) = video {
         a.extend(["-map".into(), format!("0:{}", v.index)]);
     }
@@ -368,7 +409,9 @@ pub fn ffmpeg_args(plan: &Plan, info: &MediaInfo, audio_rank: Option<usize>, cx:
     a.extend(["-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1"].map(String::from));
 
     // --- vidéo
-    if transcode {
+    if video.is_none() {
+        a.push("-vn".into());
+    } else if transcode {
         let fps = video.map(|v| v.fps).filter(|f| *f > 1.0 && *f < 240.0).unwrap_or(24.0);
         let gop = (fps * HLS_SEGMENT_SECONDS as f64).round() as u32;
         a.extend(encoder_args(cx.encoder, gop.max(1), plan.max_bitrate_kbps));
@@ -392,7 +435,28 @@ pub fn ffmpeg_args(plan: &Plan, info: &MediaInfo, audio_rank: Option<usize>, cx:
     // --- audio
     match plan.audio {
         AudioAction::Copy => a.extend(["-c:a".into(), "copy".into()]),
-        AudioAction::Aac => a.extend(["-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000"].map(String::from)),
+        AudioAction::Aac => {
+            let bitrate = if audio.is_some_and(|au| au.channels >= 6) {
+                "256k"
+            } else {
+                "192k"
+            };
+            a.extend(
+                [
+                    "-af",
+                    "aresample=async=1",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    bitrate,
+                    "-ac",
+                    "2",
+                    "-ar",
+                    "48000",
+                ]
+                .map(String::from),
+            );
+        }
     }
 
     // --- sortie HLS (segments fMP4, liste « event » qui grandit pendant la production)
@@ -559,7 +623,7 @@ mod tests {
         assert!(a.contains("-c:v libx264") && a.contains("-crf 21"));
         assert!(a.contains("zscale=t=linear") && a.contains("tonemap=tonemap=hable"));
         assert!(a.contains("format=yuv420p"));
-        assert!(a.contains("-force_key_frames expr:gte(t,n_forced*4)"));
+        assert!(a.contains("-force_key_frames expr:gte(t,n_forced*2)"));
         let _ = info;
     }
 
@@ -616,6 +680,27 @@ mod tests {
         assert!(a.contains("-map 0:2"), "flux 2 = piste AAC anglaise : {a}");
         assert!(a.contains("-fflags +genpts"));
         let _ = info;
+    }
+
+    #[test]
+    fn remux_seek_uses_noaccurate_seek_and_async_audio_resync() {
+        let mut info = parse_ffprobe(H264_AC3_MKV).unwrap();
+        info.audio.truncate(1);
+        let plan = decide(&info, &caps(), "mkv", None, Force::Auto);
+        let a = args_for(H264_AC3_MKV, &plan, None, 120.0, Encoder::X264).join(" ");
+        assert!(a.contains("-noaccurate_seek -ss 120.000"), "{a}");
+        assert!(a.contains("-af aresample=async=1"), "{a}");
+        assert!(a.contains("-b:a 256k"), "5.1 AC3 downmixé à 256k : {a}");
+    }
+
+    #[test]
+    fn alac_and_exotic_audio_formats_are_handled_correctly() {
+        let mut info = parse_ffprobe(H264_AAC_MP4).unwrap();
+        info.audio[0].codec = "alac".into();
+        let non_apple = decide(&info, &caps(), "mp4", None, Force::Auto);
+        assert_eq!(non_apple.audio, AudioAction::Aac);
+        let apple = decide(&info, &ClientCaps { alac: true, ..caps() }, "mp4", None, Force::Auto);
+        assert_eq!(apple.audio, AudioAction::Copy);
     }
 
     #[test]

@@ -299,7 +299,7 @@ pub fn keyframe_before(ffprobe: &Path, file: &Path, t: f64) -> f64 {
 pub(crate) fn pick_keyframe(csv: &str, t: f64) -> Option<f64> {
     csv.lines()
         .filter_map(|l| l.trim().trim_end_matches(',').parse::<f64>().ok())
-        .filter(|k| *k <= t + 0.05)
+        .filter(|k| *k <= t + 0.001)
         .fold(None, |acc: Option<f64>, k| Some(acc.map_or(k, |a| a.max(k))))
 }
 

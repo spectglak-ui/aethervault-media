@@ -426,8 +426,9 @@ impl PlayCtx {
             return Err(PlayError::Forbidden);
         }
         let ext = Path::new(&req.path).extension().and_then(|e| e.to_str()).unwrap_or("").to_string();
-        // Musique : lue telle quelle.
-        if super::media::media_mime(&ext).map(|m| m.starts_with("audio/")).unwrap_or(false) {
+        // Musique lue nativement par le navigateur : envoi direct sans ffmpeg.
+        // Les formats non-web (WMA, DTS, AC3, MKA, AIFF, WavPack…) continuent vers le remux AAC.
+        if plan::direct_audio_container(&ext) {
             return Ok(Self::direct_response(&req.path, 0.0, vec![], vec![], vec![], None));
         }
         let Some(ff) = self.ffmpeg() else {
@@ -588,7 +589,7 @@ impl PlayCtx {
             if Instant::now() > deadline {
                 return Err(HlsError::Timeout);
             }
-            let sleep_ms = if polls < 10 { 20 } else { 45 };
+            let sleep_ms = if polls < 30 { 12 } else { 28 };
             polls = polls.saturating_add(1);
             std::thread::sleep(Duration::from_millis(sleep_ms));
         }
@@ -879,6 +880,51 @@ mod tests {
         let id = r.session.unwrap();
         let (playlist, _) = c.file(&id, "index.m3u8").unwrap();
         assert!(String::from_utf8_lossy(&playlist).contains("seg_00000.m4s"));
+        c.stop(&id);
+    }
+
+    #[test]
+    fn switching_audio_mid_playback_keeps_audio_and_video_synchronized() {
+        if !ffmpeg_here() { return; }
+        let (c, root) = ctx("avsync", true);
+        let mkv = root.join("SyncTest.mkv");
+        make(&mkv, &[
+            "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=12",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=12",
+            "-f", "lavfi", "-i", "sine=frequency=880:duration=12",
+            "-map", "0:v", "-map", "1:a", "-map", "2:a",
+            "-c:v", "libx264", "-preset", "ultrafast", "-g", "48", "-keyint_min", "48", "-sc_threshold", "0",
+            "-pix_fmt", "yuv420p", "-c:a", "ac3",
+        ]);
+        // Simule un changement de piste audio en pleine lecture (t = 7.3s, entre deux keyframes 6.0s et 8.0s)
+        let req = PlayRequest {
+            path: mkv.display().to_string(),
+            caps: ClientCaps::default(),
+            start: Some(7.3),
+            audio: Some(1),
+            force: None,
+            session: None,
+        };
+        let r = c.play(&req).unwrap();
+        assert_eq!(r.mode, "hls");
+        let id = r.session.unwrap();
+        let (init, _) = c.file(&id, "init.mp4").unwrap();
+        let (seg, _) = c.file(&id, "seg_00000.m4s").unwrap();
+        let check = root.join("avsync_check.mp4");
+        let mut combined = init;
+        combined.extend_from_slice(&seg);
+        fs::write(&check, combined).unwrap();
+        let ff = c.ffmpeg().unwrap();
+        let out = Command::new(&ff.paths.ffprobe)
+            .args(["-v", "error", "-print_format", "json", "-show_entries", "stream=codec_type,start_time"])
+            .arg(&check)
+            .output()
+            .unwrap();
+        let parsed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let streams = parsed["streams"].as_array().unwrap();
+        let v_start: f64 = streams.iter().find(|s| s["codec_type"] == "video").unwrap()["start_time"].as_str().unwrap().parse().unwrap();
+        let a_start: f64 = streams.iter().find(|s| s["codec_type"] == "audio").unwrap()["start_time"].as_str().unwrap().parse().unwrap();
+        assert!((v_start - a_start).abs() < 0.25, "décalage A/V détecté : video={v_start}s audio={a_start}s");
         c.stop(&id);
     }
 

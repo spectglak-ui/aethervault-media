@@ -25,6 +25,7 @@ export interface ClientCaps {
   opus: boolean;
   mp3: boolean;
   flac: boolean;
+  alac: boolean;
   hdr: boolean;
   max_height: number | null;
 }

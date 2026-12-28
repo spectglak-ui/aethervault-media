@@ -28,7 +28,7 @@
     vivid: "saturate(1.28) contrast(1.08) brightness(1.02)",
     anime: "contrast(1.14) saturate(1.32)"
   };
-  var VIDEO_EXT = /\.(mp4|m4v|mkv|webm|mov|avi|ts|m2ts|mts|mpg|mpeg|ogv)$/i;
+  var VIDEO_EXT = /\.(mp4|m4v|mkv|webm|mov|avi|ts|m2ts|mts|wmv|flv|mpg|mpeg|ogv)$/i;
   var ONLINE_RE = /^https?:\/\//i;
   var UNSUPPORTED = "Cette fonction n'est pas disponible sur la télé pour l'instant.";
   var OK = function () { return Promise.resolve(null); };
@@ -245,6 +245,7 @@
       opus: supported('audio/mp4; codecs="opus"'),
       mp3: supported('audio/mp4; codecs="mp4a.6B"') || supported('audio/mp4; codecs="mp4a.69"') || supported('audio/mp4; codecs="mp3"'),
       flac: !isSmartTv && (supported('audio/mp4; codecs="fLaC"') || supported('audio/mp4; codecs="flac"')),
+      alac: supported('audio/mp4; codecs="alac"'),
       hdr: hdr,
       max_height: Math.max(480, Math.min(2160, h))
     };
@@ -264,6 +265,7 @@
       opus: false,
       mp3: c.mp3,
       flac: false,
+      alac: false,
       hdr: false,
       max_height: c.max_height
     };
@@ -472,19 +474,27 @@
     };
   }
 
-  function attachHls(url, myToken) {
+  function attachHls(url, myToken, startLocal) {
     ensureHlsJs().then(function (Hls) {
       if (myToken !== token) return;
       if (Hls.isSupported()) {
-        hls = new Hls({
-          maxBufferLength: 40,
-          backBufferLength: 30,
+        var hlsCfg = {
+          maxBufferLength: 24,
+          maxMaxBufferLength: 48,
+          backBufferLength: 20,
+          maxBufferHole: 0.5,
+          startFragPrefetch: true,
           enableWorker: true,
-          manifestLoadingMaxRetry: 2,
-          manifestLoadingTimeOut: 45000,
-          fragLoadingMaxRetry: 3,
-          fragLoadingTimeOut: 35000
-        });
+          manifestLoadingMaxRetry: 3,
+          manifestLoadingTimeOut: 40000,
+          levelLoadingTimeOut: 25000,
+          fragLoadingMaxRetry: 4,
+          fragLoadingTimeOut: 25000
+        };
+        if (typeof startLocal === "number" && startLocal > 0.3) {
+          hlsCfg.startPosition = startLocal;
+        }
+        hls = new Hls(hlsCfg);
         hls.on(Hls.Events.ERROR, onHlsError(Hls, myToken));
         hls.on(Hls.Events.MANIFEST_PARSED, function () {
           if (myToken === token && wantPlay) tryPlay();
@@ -492,6 +502,7 @@
         hls.loadSource(url);
         hls.attachMedia(video);
       } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+        pendingSeek = (typeof startLocal === "number" && startLocal > 0.3) ? startLocal : null;
         video.src = url;
       } else {
         fail("Ce navigateur ne sait pas lire le flux HLS.");
@@ -566,6 +577,9 @@
     emit({ buffering: true });
     var previous = session;
     session = null;
+    pendingSeek = null;
+    lastBuffered = 0;
+    try { if (!video.paused) video.pause(); } catch (e) {}
     destroyHls();
     var reqCaps = forceOverride === "transcode" ? safeBaselineCaps() : detectCaps();
     var body = { path: path, caps: reqCaps, start: start > 0.5 ? start : 0, session: previous || undefined };
@@ -604,13 +618,14 @@
     describe(resp);
     reportDuration();
     var local = requestedStart - offset;
-    pendingSeek = local > 0.3 ? local : null;
+    pendingSeek = null;
     if (mode === "direct") {
+      pendingSeek = local > 0.3 ? local : null;
       video.src = resp.url;
       try { video.load(); } catch (e) { /* rien */ }
       tryPlay();
     } else {
-      attachHls(resp.url, myToken);
+      attachHls(resp.url, myToken, local);
     }
   }
 
@@ -731,9 +746,10 @@
       case "player_list_tracks": return Promise.resolve({ audio: trackList(), subtitles: subtitleTrackList() });
       case "player_set_audio_track": {
         var rank = Number(a.trackId);
-        if (!isOnline && mode === "hls" && hasSource && rank !== audioRank && audioTracks.some(function (t) { return t.id === rank; })) {
+        if (!isOnline && hasSource && rank !== audioRank && audioTracks.some(function (t) { return t.id === rank; })) {
+          var switchPos = position();
           wantPlay = !video.paused || wantPlay;
-          begin(position(), { audio: rank });
+          begin(switchPos, { audio: rank });
         }
         return OK();
       }
@@ -794,16 +810,21 @@
     return cmd.indexOf("player_") === 0 ? command(cmd, args) : undefined;
   });
 
-  // Diagnostic (lecture directe) : piste audio muette ou vidéo illisible.
+  // Diagnostic : piste audio muette (direct ou HLS avec codec copié refusé) ou vidéo illisible.
   window.setInterval(function () {
-    if (!hasSource || video.paused || video.currentTime < 2 || mode !== "direct" || isOnline) return;
-    if (!warnedAudio && !video.muted && video.volume > 0 &&
+    if (!hasSource || video.paused || video.currentTime < 2.5 || isOnline) return;
+    if (!warnedAudio && !video.muted && video.volume > 0 && audioTracks.length > 0 &&
         typeof video.webkitAudioDecodedByteCount === "number" && video.webkitAudioDecodedByteCount === 0) {
       warnedAudio = true;
+      if (mode === "hls" && !degradedReason && forceOverride !== "transcode") {
+        forceOverride = "transcode";
+        begin(position());
+        return;
+      }
       D.notice("Pas de son : ce navigateur ne sait pas décoder la piste audio de ce fichier. " +
         "Installez ffmpeg (Paramètres → Diffuser → Conversion vidéo) pour la convertir automatiquement.", 12000);
     }
-    if (!warnedVideo && isVideoFile && video.readyState >= 2 && video.videoWidth === 0) {
+    if (mode === "direct" && !warnedVideo && isVideoFile && video.readyState >= 2 && video.videoWidth === 0) {
       warnedVideo = true;
       if (!degradedReason && !forceOverride) {
         forceOverride = "transcode";
