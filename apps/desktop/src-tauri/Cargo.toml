@@ -2,6 +2,7 @@
 name = "aethervault-media"
 version = "0.9.3"
 description = "AetherVault Media — centre multimédia personnel local-first"
+license = "AGPL-3.0-only"
 edition = "2021"
 rust-version = "1.85"
 

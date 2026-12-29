@@ -2,6 +2,7 @@
   "name": "aethervault-media",
   "private": true,
   "version": "0.1.0",
+  "license": "AGPL-3.0-only",
   "description": "AetherVault Media — centre multimédia personnel local-first",
   "scripts": {
     "dev": "node scripts/run-tauri.mjs dev",

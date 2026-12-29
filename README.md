@@ -8,7 +8,7 @@
 
 [![Site officiel](https://img.shields.io/badge/Site%20officiel-aethervault-7c5cff?style=for-the-badge)](https://spectglak-ui.github.io/aethervault-website/#/)
 [![Dernière version](https://img.shields.io/github/v/release/spectglak-ui/aethervault-media?style=for-the-badge&label=release&color=5b6cff)](https://github.com/spectglak-ui/aethervault-media/releases/latest)
-[![Licence MIT](https://img.shields.io/badge/Licence-MIT-f5b841?style=for-the-badge)](LICENSE.txt)
+[![Licence AGPL-3.0](https://img.shields.io/badge/Licence-AGPL--3.0-f5b841?style=for-the-badge)](LICENSE.txt)
 ![Plateformes](https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-1f2937?style=for-the-badge)
 
 [![Rust](https://img.shields.io/badge/Backend-Rust%20%2B%20Tauri%202-CE422B?logo=rust&logoColor=white)](https://tauri.app/)
@@ -282,8 +282,13 @@ Les binaires et installateurs compilés sont générés dans `apps/desktop/src-t
 
 ## 📜 Licence
 
-**AetherVault Media** est distribué sous licence **MIT** (voir [LICENSE.txt](LICENSE.txt)).  
-Les bibliothèques tierces intégrées ou appelées à l'exécution (`libmpv`, `ffmpeg`, `hls.js`, etc.) restent soumises à leurs licences respectives — consultez la [documentation technique](docs/AetherVault-Media-Documentation-Technique.md) pour plus de détails.
+**AetherVault Media** — Copyright © 2026 [@spectglak-ui](https://github.com/spectglak-ui).  
+Ce projet est distribué sous licence **GNU Affero General Public License v3.0 (`AGPL-3.0`)** (voir [LICENSE.txt](LICENSE.txt)).
+
+- **Logiciel libre & partage réseau** : toute modification distribuée ou exploitée via un service réseau (y compris *Diffuser* ou la *Télécommande*) doit rester disponible sous licence `AGPL-3.0` avec accès au code source complet.
+- **Marque & identité visuelle** : le nom *AetherVault* / *AetherVault Media* ainsi que les logos et icônes ([assets/branding](assets/branding/README.md)) ne sont pas concédés pour promouvoir des versions modifiées tierces sans autorisation.
+- **Licence commerciale** : pour tout usage propriétaire, redistribution fermée ou hébergement sans obligation AGPL-3.0, une licence commerciale dédiée peut être accordée sur demande auprès de l'auteur.
+- **Composants tiers** : les bibliothèques et outils externes intégrés ou appelés à l'exécution (`libmpv`, `ffmpeg`, `yt-dlp`, `cloudflared`, `hls.js`, etc.) restent soumis à leurs licences respectives — consultez la [documentation technique](docs/AetherVault-Media-Documentation-Technique.md) pour plus de détails.
 
 ---
 

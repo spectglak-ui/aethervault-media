@@ -2,6 +2,7 @@
   "name": "@aethervault/desktop",
   "private": true,
   "version": "0.9.3",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
     "dev": "vite",
