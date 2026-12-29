@@ -26,17 +26,17 @@ pub enum RangeSpec {
     Unsatisfiable,
 }
 
-/// Interprète l'en-tête `Range` (une seule plage : `a-b`, `a-` ou `-n`).
-/// Sans en-tête, on sert le début du fichier : un lecteur vidéo enchaîne ensuite
-/// avec ses propres requêtes partielles.
-pub fn parse_range(header: Option<&str>, total: u64) -> RangeSpec {
+/// Interprète l'en-tête `Range` (une seule plage : `a-b`, `a-` ou `-n`) avec
+/// une taille de tranche maximale configurable.
+pub fn parse_range_with_max(header: Option<&str>, total: u64, max_chunk: u64) -> RangeSpec {
     if total == 0 {
         return RangeSpec::Unsatisfiable;
     }
+    let chunk = max_chunk.max(1);
     let last = total - 1;
     let clamp = |start: u64, end: u64| RangeSpec::Partial {
         start,
-        end: end.min(last).min(start.saturating_add(MAX_CHUNK - 1)),
+        end: end.min(last).min(start.saturating_add(chunk - 1)),
     };
     let Some(raw) = header else { return clamp(0, last) };
     let Some(spec) = raw.trim().strip_prefix("bytes=") else { return clamp(0, last) };
@@ -58,6 +58,13 @@ pub fn parse_range(header: Option<&str>, total: u64) -> RangeSpec {
             _ => RangeSpec::Unsatisfiable,
         },
     }
+}
+
+/// Interprète l'en-tête `Range` (une seule plage : `a-b`, `a-` ou `-n`).
+/// Sans en-tête, on sert le début du fichier : un lecteur vidéo enchaîne ensuite
+/// avec ses propres requêtes partielles.
+pub fn parse_range(header: Option<&str>, total: u64) -> RangeSpec {
+    parse_range_with_max(header, total, MAX_CHUNK)
 }
 
 pub fn media_mime(ext: &str) -> Option<&'static str> {
@@ -222,5 +229,17 @@ mod tests {
         assert_eq!(media_mime("txt"), None);
         assert_eq!(media_mime("exe"), None);
         assert_eq!(media_mime(""), None);
+    }
+
+    #[test]
+    fn parse_range_with_max_scales_for_local_loopback() {
+        let local_max = 16 * MB;
+        assert_eq!(
+            parse_range_with_max(Some("bytes=4194304-"), 100 * MB, local_max),
+            RangeSpec::Partial {
+                start: 4_194_304,
+                end: 4_194_304 + local_max - 1
+            }
+        );
     }
 }

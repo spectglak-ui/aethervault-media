@@ -35,6 +35,7 @@ const PORT_RANGE: RangeInclusive<u16> = 8780..=8790;
 const KEY_AUTOSTART: &str = "diffuser_autostart";
 const KEY_SESSIONS: &str = "diffuser_sessions";
 const KEY_CUSTOM_URL: &str = "diffuser_custom_url";
+const KEY_CF_TUNNEL_TOKEN: &str = "diffuser_cf_tunnel_token";
 const KEY_REMOTE_MAX_HEIGHT: &str = "diffuser_remote_max_height";
 /// Préférences d'interface relayées du PC vers la télé : limites de taille.
 const MAX_PREF_VALUE_BYTES: usize = 1024 * 1024;
@@ -643,6 +644,78 @@ pub async fn diffuser_set_remote_max_height(
     Ok(guard.as_ref().map(info_of))
 }
 
+#[derive(Serialize, Clone)]
+pub struct CfTokenStatus {
+    pub configured: bool,
+    pub hint: Option<String>,
+}
+
+fn mask_cf_token(token: &str) -> String {
+    let trimmed = token.trim();
+    if trimmed.len() <= 8 {
+        return "••••••••".to_string();
+    }
+    let tail = &trimmed[trimmed.len().saturating_sub(4)..];
+    format!("••••{tail}")
+}
+
+#[tauri::command]
+pub fn diffuser_get_cf_token_status(
+    state: tauri::State<'_, AppState>,
+) -> Result<CfTokenStatus, String> {
+    let conn = state.get_conn()?;
+    let raw = settings::get(&conn, KEY_CF_TUNNEL_TOKEN)
+        .map_err(|e| e.to_string())?
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    Ok(match raw {
+        Some(tok) => CfTokenStatus {
+            configured: true,
+            hint: Some(mask_cf_token(&tok)),
+        },
+        None => CfTokenStatus {
+            configured: false,
+            hint: None,
+        },
+    })
+}
+
+#[tauri::command]
+pub async fn diffuser_set_cf_token(
+    app: AppHandle,
+    token: Option<String>,
+) -> Result<CfTokenStatus, String> {
+    let cleaned = token
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if let Some(ref tok) = cleaned {
+        if tok.chars().any(char::is_whitespace) {
+            return Err(
+                "Token tunnel Cloudflare invalide (ne doit contenir ni espaces ni retours à la ligne)."
+                    .into(),
+            );
+        }
+    }
+    {
+        let app_state = app.state::<AppState>();
+        let conn = app_state.get_conn()?;
+        settings::set(&conn, KEY_CF_TUNNEL_TOKEN, cleaned.as_deref().unwrap_or(""))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(match cleaned {
+        Some(tok) => CfTokenStatus {
+            configured: true,
+            hint: Some(mask_cf_token(&tok)),
+        },
+        None => CfTokenStatus {
+            configured: false,
+            hint: None,
+        },
+    })
+}
+
 #[tauri::command]
 pub fn diffuser_tunnel_status(app: AppHandle) -> crate::services::tunnel::TunnelStatus {
     crate::services::tunnel::status_of(&app, crate::services::tunnel::TunnelKind::Diffuser)
@@ -653,12 +726,37 @@ pub async fn diffuser_tunnel_start(
     app: AppHandle,
 ) -> Result<crate::services::tunnel::TunnelStatus, String> {
     let info = start(&app).await?;
-    let status = crate::services::tunnel::start_for(
-        &app,
-        crate::services::tunnel::TunnelKind::Diffuser,
-        info.port,
-    )
-    .await?;
+    let cf_token = {
+        let app_state = app.state::<AppState>();
+        let conn = app_state.get_conn()?;
+        settings::get(&conn, KEY_CF_TUNNEL_TOKEN)
+            .map_err(|e| e.to_string())?
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    let status = if let Some(token) = cf_token {
+        let Some(public_url) = info.custom_url.clone().filter(|u| u.starts_with("https://")) else {
+            return Err(
+                "Un token tunnel Cloudflare nommé est enregistré : renseignez aussi son URL publique https:// (ex. https://tv.mondomaine.com) dans « Adresse personnalisée / Tunnel » ci-dessous."
+                    .into(),
+            );
+        };
+        crate::services::tunnel::start_named_for(
+            &app,
+            crate::services::tunnel::TunnelKind::Diffuser,
+            info.port,
+            token,
+            public_url,
+        )
+        .await?
+    } else {
+        crate::services::tunnel::start_for(
+            &app,
+            crate::services::tunnel::TunnelKind::Diffuser,
+            info.port,
+        )
+        .await?
+    };
     Ok(status)
 }
 

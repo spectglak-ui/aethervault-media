@@ -547,6 +547,8 @@ pub fn run() {
             diffuser::diffuser_set_autostart,
             diffuser::diffuser_get_custom_url,
             diffuser::diffuser_set_custom_url,
+            diffuser::diffuser_get_cf_token_status,
+            diffuser::diffuser_set_cf_token,
             diffuser::diffuser_get_remote_max_height,
             diffuser::diffuser_set_remote_max_height,
             diffuser::diffuser_tunnel_status,

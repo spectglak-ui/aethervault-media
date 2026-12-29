@@ -115,15 +115,56 @@ fn authenticate(shared: &Shared, headers: &HeaderMap) -> Result<Session, Respons
     }
 }
 
+fn strip_default_origin_port<'a>(raw: &'a str, default_port: Option<&str>) -> &'a str {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let host_part = trimmed.split('/').next().unwrap_or(trimmed);
+    if let Some(port) = default_port {
+        if let Some(stripped) = host_part.strip_suffix(port) {
+            return stripped;
+        }
+    }
+    host_part
+}
+
 /// Un navigateur qui envoie `Origin` doit viser le même hôte que `Host`.
 pub(crate) fn same_origin(origin: Option<&str>, host: Option<&str>) -> bool {
     let Some(origin) = origin else { return true };
     let Some(host) = host else { return false };
-    let stripped = origin
-        .strip_prefix("http://")
-        .or_else(|| origin.strip_prefix("https://"))
-        .unwrap_or(origin);
-    stripped.eq_ignore_ascii_case(host)
+    let (default_port, origin_rest) = if let Some(rest) = origin.trim().strip_prefix("https://") {
+        (Some(":443"), rest)
+    } else if let Some(rest) = origin.trim().strip_prefix("http://") {
+        (Some(":80"), rest)
+    } else {
+        (None, origin.trim())
+    };
+    let norm_origin = strip_default_origin_port(origin_rest, default_port);
+    let norm_host = strip_default_origin_port(host, default_port);
+    norm_origin.eq_ignore_ascii_case(norm_host)
+}
+
+#[cfg(test)]
+mod origin_port_tests {
+    use super::*;
+
+    #[test]
+    fn same_origin_ignores_default_https_and_http_ports() {
+        assert!(same_origin(
+            Some("https://tv.example.com"),
+            Some("tv.example.com:443")
+        ));
+        assert!(same_origin(
+            Some("https://tv.example.com:443/"),
+            Some("tv.example.com")
+        ));
+        assert!(same_origin(
+            Some("http://salon.local:80"),
+            Some("salon.local")
+        ));
+        assert!(!same_origin(
+            Some("https://tv.example.com"),
+            Some("tv.example.com:8443")
+        ));
+    }
 }
 
 pub(crate) fn effective_client_ip(addr: SocketAddr, headers: &HeaderMap) -> IpAddr {

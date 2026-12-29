@@ -304,10 +304,18 @@ export const en = {
     tunnelActiveBadge: "Active HTTPS tunnel (remote)",
     generateTunnelBtn: "Generate HTTPS tunnel",
     stopTunnelBtn: "Stop tunnel",
-    tunnelStarting: "Starting HTTPS tunnel…",
+    tunnelStarting: "Starting & verifying DNS for HTTPS tunnel…",
     tunnelDownloading: "Downloading cloudflared… {pct}",
     tunnelActiveHint:
       "Cloudflare tunnel active: secure remote streaming (cellular/other Wi-Fi) with no port forwarding.",
+    cfTokenTitle: "Named Cloudflare Tunnel (recommended if trycloudflare.com is down)",
+    cfTokenHint:
+      "If trycloudflare.com Quick Tunnels fail DNS (NXDOMAIN), create a free tunnel in Cloudflare Zero Trust pointing to http://127.0.0.1:8780, enter its https:// domain above, and paste its token here.",
+    cfTokenPlaceholder: "Paste Cloudflare Tunnel token (eyJh...)",
+    cfTokenConfiguredBadge: "Token saved ({hint})",
+    cfTokenSave: "Save",
+    cfTokenClear: "Clear",
+    cfTokenSaved: "Cloudflare tunnel token updated.",
     remoteQualityLabel: "Remote streaming quality",
     remoteQualityHint:
       "Caps resolution and bitrate for videos streamed over a tunnel or outside your LAN to avoid buffering.",

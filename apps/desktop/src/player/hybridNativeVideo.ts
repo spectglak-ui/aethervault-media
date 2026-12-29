@@ -521,8 +521,9 @@ class HybridNativeVideoController {
       if (this.wantPlay) this.tryPlay();
     } else if (Hls.isSupported()) {
       const hls = new Hls({
-        maxBufferLength: 24,
-        maxMaxBufferLength: 48,
+        maxBufferLength: 60,
+        maxMaxBufferLength: 120,
+        maxBufferSize: 160 * 1000 * 1000,
         backBufferLength: 20,
         maxBufferHole: 0.5,
         startFragPrefetch: true,

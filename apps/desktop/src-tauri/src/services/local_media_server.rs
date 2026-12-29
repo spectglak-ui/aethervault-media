@@ -82,6 +82,24 @@ fn is_library_or_vault_video(app: &AppHandle, raw_path: &str) -> bool {
     .is_ok()
 }
 
+/// Premier fragment modéré (4 Mo) pour un démarrage immédiat, puis tranches
+/// de 16 Mo sur loopback 127.0.0.1 pour accélérer le préchargement en lecture.
+const LOCAL_INITIAL_CHUNK: u64 = 4 * 1024 * 1024;
+const LOCAL_PRELOAD_CHUNK: u64 = 16 * 1024 * 1024;
+
+pub(crate) fn select_local_chunk_limit(range: Option<&str>) -> u64 {
+    let Some(raw) = range.map(str::trim) else {
+        return LOCAL_INITIAL_CHUNK;
+    };
+    if let Some(spec) = raw.strip_prefix("bytes=") {
+        let first = spec.split(',').next().unwrap_or("").trim();
+        if first == "0-" {
+            return LOCAL_INITIAL_CHUNK;
+        }
+    }
+    LOCAL_PRELOAD_CHUNK
+}
+
 fn serve_desktop_media(app: &AppHandle, raw_path: &str, range: Option<&str>) -> Result<MediaChunk, MediaError> {
     if raw_path.is_empty() || raw_path.len() > 4096 || raw_path.contains('\0') {
         return Err(MediaError::BadRequest);
@@ -96,7 +114,8 @@ fn serve_desktop_media(app: &AppHandle, raw_path: &str, range: Option<&str>) -> 
         return Err(MediaError::Forbidden);
     }
     let total = std::fs::metadata(path).map_err(|_| MediaError::NotFound)?.len();
-    match media::parse_range(range, total) {
+    let max_chunk = select_local_chunk_limit(range);
+    match media::parse_range_with_max(range, total, max_chunk) {
         RangeSpec::Unsatisfiable if total == 0 => Ok(MediaChunk {
             bytes: Vec::new(),
             start: 0,
@@ -556,4 +575,17 @@ pub async fn get_or_start(
     let started = LocalMediaServer::start(app.clone()).await?;
     *guard = Some(started.clone());
     Ok(started)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initial_range_stays_light_and_subsequent_preloads_scale_up() {
+        assert_eq!(select_local_chunk_limit(None), LOCAL_INITIAL_CHUNK);
+        assert_eq!(select_local_chunk_limit(Some("bytes=0-")), LOCAL_INITIAL_CHUNK);
+        assert_eq!(select_local_chunk_limit(Some("bytes=4194304-")), LOCAL_PRELOAD_CHUNK);
+        assert_eq!(select_local_chunk_limit(Some("bytes=0-65535")), LOCAL_PRELOAD_CHUNK);
+    }
 }

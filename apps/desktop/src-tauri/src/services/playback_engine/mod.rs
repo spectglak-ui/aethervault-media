@@ -199,6 +199,46 @@ fn maybe_release_gate(
     }
 }
 
+/// Profil de cache démuxeur appliqué uniquement pendant la lecture active (libéré dans `stop()`).
+pub(crate) fn demuxer_cache_profile(
+    target: &str,
+    audio_only: bool,
+) -> (&'static str, &'static str, &'static str) {
+    let lower = target.to_ascii_lowercase();
+    let is_network = lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("rtmp://")
+        || lower.starts_with("rtsp://");
+    if audio_only {
+        ("32MiB", "8MiB", "60")
+    } else if is_network {
+        ("160MiB", "32MiB", "120")
+    } else {
+        ("128MiB", "32MiB", "90")
+    }
+}
+
+#[cfg(test)]
+mod cache_profile_tests {
+    use super::demuxer_cache_profile;
+
+    #[test]
+    fn scales_readahead_by_media_kind() {
+        assert_eq!(
+            demuxer_cache_profile("https://cdn.example.com/stream.m3u8", false),
+            ("160MiB", "32MiB", "120")
+        );
+        assert_eq!(
+            demuxer_cache_profile("D:\\Films\\film.mkv", false),
+            ("128MiB", "32MiB", "90")
+        );
+        assert_eq!(
+            demuxer_cache_profile("https://cdn.example.com/audio.webm", true),
+            ("32MiB", "8MiB", "60")
+        );
+    }
+}
+
 /// Niveau de spatialisation audio (virtualisation casque) — réglage global.
 ///
 /// Les filtres ont été mesurés dans mpv 0.37 (signal décorrélé gauche/droite,
@@ -769,22 +809,10 @@ impl PlaybackEngineHandle {
     }
 
     fn configure_demuxer_cache(&self, target: &str, audio_only: bool) {
-        let lower = target.to_ascii_lowercase();
-        let is_network = lower.starts_with("http://")
-            || lower.starts_with("https://")
-            || lower.starts_with("rtmp://")
-            || lower.starts_with("rtsp://");
-        let (max_fwd, max_back) = if audio_only {
-            ("32MiB", "8MiB")
-        } else if is_network {
-            ("96MiB", "32MiB")
-        } else {
-            // Fichiers locaux / SMB : lecture directe à accès rapide — 64 Mio max
-            // au lieu de 256 Mio évite ~190 Mo de RAM résidente par lecture.
-            ("48MiB", "16MiB")
-        };
+        let (max_fwd, max_back, readahead_secs) = demuxer_cache_profile(target, audio_only);
         let _ = self.command(&["set", "demuxer-max-bytes", max_fwd]);
         let _ = self.command(&["set", "demuxer-max-back-bytes", max_back]);
+        let _ = self.command(&["set", "demuxer-readahead-secs", readahead_secs]);
     }
 
     fn load_direct(&self, path: &str, audio_only: bool) -> Result<(), String> {
@@ -1630,6 +1658,7 @@ impl PlaybackEngineHandle {
         sw_render::clear_latest_frame();
         let _ = self.command(&["set", "demuxer-max-bytes", "16MiB"]);
         let _ = self.command(&["set", "demuxer-max-back-bytes", "4MiB"]);
+        let _ = self.command(&["set", "demuxer-readahead-secs", "0"]);
         let t_detach = t0.elapsed();
         // 4. Désarme la start gate (un load suivant repart propre).
         self.gate.disarm();

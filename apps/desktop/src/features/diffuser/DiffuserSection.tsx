@@ -18,6 +18,11 @@ interface DiffuserInfo {
   frontend_ok: boolean | null;
 }
 
+interface CfTokenStatus {
+  configured: boolean;
+  hint: string | null;
+}
+
 interface TunnelStatus {
   kind: string;
   active: boolean;
@@ -218,6 +223,10 @@ export function DiffuserSection() {
   const [tunnel, setTunnel] = useState<TunnelStatus | null>(null);
   const [tunnelBusy, setTunnelBusy] = useState(false);
   const [tunnelProgress, setTunnelProgress] = useState<{ downloaded: number; total: number | null } | null>(null);
+  const [cfTokenStatus, setCfTokenStatus] = useState<CfTokenStatus | null>(null);
+  const [cfTokenInput, setCfTokenInput] = useState("");
+  const [savingCfToken, setSavingCfToken] = useState(false);
+  const [cfTokenSaved, setCfTokenSaved] = useState(false);
   const [remoteMaxHeight, setRemoteMaxHeight] = useState<number>(720);
   const hidden = isDiffuserClient();
 
@@ -247,6 +256,9 @@ export function DiffuserSection() {
       .catch(() => setAutostart(false));
     invoke<string | null>("diffuser_get_custom_url")
       .then((u) => setCustomUrl(u ?? ""))
+      .catch(() => {});
+    invoke<CfTokenStatus>("diffuser_get_cf_token_status")
+      .then(setCfTokenStatus)
       .catch(() => {});
     invoke<number | null>("diffuser_get_remote_max_height")
       .then((h) => setRemoteMaxHeight(h ?? 0))
@@ -382,6 +394,23 @@ export function DiffuserSection() {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSavingCustomUrl(false);
+    }
+  };
+
+  const saveCfToken = async (nextToken: string | null) => {
+    setSavingCfToken(true);
+    setCfTokenSaved(false);
+    setError(null);
+    try {
+      const st = await invoke<CfTokenStatus>("diffuser_set_cf_token", { token: nextToken });
+      setCfTokenStatus(st);
+      setCfTokenInput("");
+      setCfTokenSaved(true);
+      window.setTimeout(() => setCfTokenSaved(false), 2000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingCfToken(false);
     }
   };
 
@@ -588,6 +617,50 @@ export function DiffuserSection() {
             </span>
           )}
         </div>
+        <details style={{ marginTop: 10 }}>
+          <summary style={{ cursor: "pointer", fontSize: "0.83rem", opacity: 0.85, fontWeight: 600 }}>
+            {t("diffuser.cfTokenTitle")}
+            {cfTokenStatus?.configured && cfTokenStatus.hint && (
+              <span className="avm-settings-badge" style={{ marginLeft: 8, fontSize: "0.75rem" }}>
+                {t("diffuser.cfTokenConfiguredBadge", { hint: cfTokenStatus.hint })}
+              </span>
+            )}
+          </summary>
+          <p className="avm-settings-hint" style={{ margin: "6px 0 8px", fontSize: "0.82rem" }}>
+            {t("diffuser.cfTokenHint")}
+          </p>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <input
+              type="password"
+              className="avm-settings-input"
+              value={cfTokenInput}
+              onChange={(e) => setCfTokenInput(e.target.value)}
+              placeholder={t("diffuser.cfTokenPlaceholder")}
+              style={{ flex: "1 1 260px" }}
+            />
+            <Button
+              variant="secondary"
+              disabled={savingCfToken || cfTokenInput.trim() === ""}
+              onClick={() => void saveCfToken(cfTokenInput.trim())}
+            >
+              {t("diffuser.cfTokenSave")}
+            </Button>
+            {cfTokenStatus?.configured && (
+              <Button
+                variant="secondary"
+                disabled={savingCfToken}
+                onClick={() => void saveCfToken(null)}
+              >
+                {t("diffuser.cfTokenClear")}
+              </Button>
+            )}
+          </div>
+          {cfTokenSaved && (
+            <p className="avm-settings-success" style={{ margin: "6px 0 0", fontSize: "0.85rem" }}>
+              {t("diffuser.cfTokenSaved")}
+            </p>
+          )}
+        </details>
         <div style={{ marginTop: 12 }}>
           <label
             htmlFor="diffuser-remote-quality"
