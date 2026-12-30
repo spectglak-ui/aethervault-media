@@ -854,23 +854,52 @@ fn is_supported_online_video_url(raw: &str) -> bool {
         || host.ends_with(".dailymotion.com")
 }
 
-fn is_registered_tv_url(app: &AppHandle, raw: &str) -> bool {
+fn is_registered_tv_url(app: &AppHandle, raw: &str) -> Option<(Option<String>, Option<String>)> {
     let state = app.state::<AppState>();
-    let Ok(conn) = state.get_conn() else {
+    let conn = state.get_conn().ok()?;
+    conn.query_row(
+        "SELECT http_user_agent, http_referrer FROM tv_channels WHERE url = ?1 LIMIT 1",
+        [raw],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .ok()
+}
+
+fn sniff_is_hls_url(url: &str, user_agent: Option<&str>, referrer: Option<&str>) -> bool {
+    let lower = url.to_ascii_lowercase();
+    let path_only = lower.split(['?', '#']).next().unwrap_or(&lower);
+    if path_only.ends_with(".m3u8") || path_only.ends_with(".m3u") || lower.contains("format=m3u8") {
+        return true;
+    }
+    let ua = user_agent
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36");
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(3))
+        .timeout_read(std::time::Duration::from_secs(4))
+        .build();
+    let mut req = agent.get(url).set("User-Agent", ua).set("Range", "bytes=0-1023");
+    if let Some(rf) = referrer.filter(|s| !s.trim().is_empty()) {
+        req = req.set("Referer", rf);
+    }
+    let Ok(resp) = req.call() else {
         return false;
     };
-    conn.query_row(
-        "SELECT 1 FROM tv_channels WHERE url = ?1 LIMIT 1",
-        [raw],
-        |_| Ok(()),
-    )
-    .is_ok()
+    let ctype = resp.content_type().to_ascii_lowercase();
+    if ctype.contains("mpegurl") || ctype.contains("vnd.apple") {
+        return true;
+    }
+    let mut head = [0u8; 512];
+    let n = resp.into_reader().read(&mut head).unwrap_or(0);
+    String::from_utf8_lossy(&head[..n]).trim_start().starts_with("#EXTM3U")
 }
 
 fn register_online_target(
     shared: &Shared,
     url: String,
     allow_same_host: bool,
+    user_agent: Option<String>,
+    referrer: Option<String>,
 ) -> String {
     let allowed_host = if allow_same_host {
         tauri::Url::parse(&url)
@@ -900,6 +929,8 @@ fn register_online_target(
         super::OnlineTarget {
             url,
             allowed_host,
+            user_agent,
+            referrer,
             created_at: std::time::Instant::now(),
         },
     );
@@ -925,9 +956,16 @@ async fn online_play_route(
         }
     };
     let raw_url = req.url.trim().to_string();
-    if is_registered_tv_url(&shared.app, &raw_url) {
-        let is_hls = raw_url.to_ascii_lowercase().contains(".m3u8");
-        let tok = register_online_target(&shared, raw_url, true);
+    if let Some((ua, rf)) = is_registered_tv_url(&shared.app, &raw_url) {
+        let probe_url = raw_url.clone();
+        let probe_ua = ua.clone();
+        let probe_rf = rf.clone();
+        let is_hls = tauri::async_runtime::spawn_blocking(move || {
+            sniff_is_hls_url(&probe_url, probe_ua.as_deref(), probe_rf.as_deref())
+        })
+        .await
+        .unwrap_or_else(|_| raw_url.to_ascii_lowercase().contains(".m3u8"));
+        let tok = register_online_target(&shared, raw_url, true, ua, rf);
         return json_response(
             StatusCode::OK,
             json!({
@@ -963,10 +1001,10 @@ async fn online_play_route(
 
     match extracted {
         Ok(Ok(media)) => {
-            let main_tok = register_online_target(&shared, media.url, true);
+            let main_tok = register_online_target(&shared, media.url, true, None, None);
             let audio_proxy = media
                 .audio_url
-                .map(|au| format!("/_diffuser/online_stream/{}", register_online_target(&shared, au, true)));
+                .map(|au| format!("/_diffuser/online_stream/{}", register_online_target(&shared, au, true, None, None)));
             json_response(
                 StatusCode::OK,
                 json!({
@@ -1042,9 +1080,10 @@ async fn online_stream_route(
             .online_streams
             .lock()
             .unwrap_or_else(|p| p.into_inner());
-        map.get(&token).map(|e| (e.url.clone(), e.allowed_host.clone()))
+        map.get(&token)
+            .map(|e| (e.url.clone(), e.allowed_host.clone(), e.user_agent.clone(), e.referrer.clone()))
     };
-    let Some((base_url, allowed_host)) = entry else {
+    let Some((base_url, allowed_host, custom_ua, custom_rf)) = entry else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let fetch_url = if let Some(seg) = query.get("seg") {
@@ -1055,14 +1094,31 @@ async fn online_stream_route(
             return StatusCode::FORBIDDEN.into_response();
         }
         let seg_host = parsed.host_str().map(|h| h.to_ascii_lowercase());
+        // Bloquer les adresses loopback/locales en redirection CDN pour éviter SSRF
+        let is_local_host = seg_host.as_deref().is_some_and(|h| {
+            h == "localhost"
+                || h == "127.0.0.1"
+                || h == "::1"
+                || h.starts_with("192.168.")
+                || h.starts_with("10.")
+                || h.ends_with(".local")
+        });
+        if is_local_host {
+            return StatusCode::FORBIDDEN.into_response();
+        }
         if allowed_host.is_some() && seg_host != allowed_host {
-            // Pour certains CDN IPTV redirigés, vérifier que c'est une extension segment/playlist connue
             let p_low = parsed.path().to_ascii_lowercase();
             let media_seg = p_low.ends_with(".m3u8")
                 || p_low.ends_with(".ts")
                 || p_low.ends_with(".m4s")
                 || p_low.ends_with(".mp4")
-                || p_low.ends_with(".aac");
+                || p_low.ends_with(".aac")
+                || p_low.ends_with(".m4a")
+                || p_low.ends_with(".cmfv")
+                || p_low.ends_with(".cmfa")
+                || p_low.ends_with(".vtt")
+                || p_low.ends_with(".key")
+                || parsed.query().is_some();
             if !media_seg {
                 return StatusCode::FORBIDDEN.into_response();
             }
@@ -1078,12 +1134,16 @@ async fn online_stream_route(
         .map(str::to_string);
     let token_clone = token.clone();
     let res = tauri::async_runtime::spawn_blocking(move || {
+        let ua = custom_ua
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36");
         let mut req = ureq::get(&fetch_url)
             .timeout(std::time::Duration::from_secs(15))
-            .set(
-                "User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36",
-            );
+            .set("User-Agent", ua);
+        if let Some(rf) = custom_rf.as_deref().filter(|s| !s.trim().is_empty()) {
+            req = req.set("Referer", rf);
+        }
         if let Some(ref r) = range {
             req = req.set("Range", r);
         }
@@ -1092,9 +1152,17 @@ async fn online_stream_route(
         let ctype = resp.content_type().to_string();
         let content_range = resp.header("Content-Range").map(str::to_string);
         let accept_ranges = resp.header("Accept-Ranges").map(str::to_string);
+        let has_length = resp.header("Content-Length").is_some();
+        let is_m3u8_hint = ctype.to_ascii_lowercase().contains("mpegurl")
+            || fetch_url.to_ascii_lowercase().contains(".m3u8");
+        let max_bytes: u64 = if !has_length && !is_m3u8_hint {
+            2 * 1024 * 1024
+        } else {
+            12 * 1024 * 1024
+        };
         let mut buf = Vec::new();
         resp.into_reader()
-            .take(12 * 1024 * 1024)
+            .take(max_bytes)
             .read_to_end(&mut buf)
             .map_err(|e| e.to_string())?;
         Ok::<_, String>((status, ctype, content_range, accept_ranges, buf, fetch_url))

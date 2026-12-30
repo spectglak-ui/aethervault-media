@@ -14,6 +14,7 @@ import { VideoWatchLayout } from "../player/VideoWatchLayout";
 import { RemoteBridge } from "../features/remote/RemoteBridge";
 import { DiffuserBridge } from "../features/diffuser/DiffuserBridge";
 import { UpdateModal } from "../features/updater/UpdateModal";
+import { RuntimeUpdateWatcher } from "../features/updater/RuntimeUpdatesSection";
 import { ScanDiscoveryBooster } from "../components/ScanDiscoveryBooster";
 import { AvmRevealStage, routeGroupKey } from "../components/motionTransitions";
 import "./layout.css";
@@ -61,6 +62,8 @@ export function AppShell() {
       <DiffuserBridge />
       {/* 0.8.x — Vérification des mises à jour GitHub Releases. */}
       <UpdateModal />
+      {/* 0.9.x — Vérification/MAJ automatique de yt-dlp et libmpv selon l'appareil. */}
+      <RuntimeUpdateWatcher />
       {/* Booster foil & tickets de cinéma en fin de scan avec nouveautés. */}
       <ScanDiscoveryBooster />
       <Sidebar

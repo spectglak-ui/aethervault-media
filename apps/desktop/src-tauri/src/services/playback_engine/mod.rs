@@ -575,15 +575,16 @@ fn is_direct_stream(url: &str) -> bool {
     if !u.starts_with("http://") && !u.starts_with("https://") {
         return false;
     }
-    // Extrait le chemin (sans query string)
     let path = u.split('?').next().unwrap_or(&u);
-    // Vérifie les extensions de flux directs
     path.ends_with(".m3u8")
         || path.ends_with(".m3u")
         || path.ends_with(".ts")
         || path.ends_with(".mp4")
         || path.ends_with(".mkv")
         || path.ends_with(".webm")
+        || path.ends_with(".aac")
+        || path.ends_with(".mpd")
+        || u.contains("format=m3u8")
 }
 
 impl PlaybackEngineState {
@@ -603,6 +604,10 @@ impl PlaybackEngineHandle {
     /// indépendants — jamais le handle de lecture lui-même.
     pub fn mpv_functions(&self) -> Arc<MpvFunctions> {
         self.functions.clone()
+    }
+
+    pub fn library_version(&self) -> Option<String> {
+        self.get_property_string_opt("mpv-version")
     }
 
     pub fn start(app_handle: AppHandle) -> Result<Arc<Self>, String> {
@@ -787,14 +792,56 @@ impl PlaybackEngineHandle {
         self.load_inner(path, req_epoch, false)
     }
 
-    /// 0.6.1 : chargement avec mode explicite ("audio" | "video").
-    /// Le mode audio désactive la start gate (voir `load_split`) :
-    /// lecture immédiate de chaque piste suivante d'une playlist.
-    pub fn load_with_mode(&self, path: &str, mode: Option<&str>) -> Result<(), String> {
+    /// 0.6.1 / 0.9.x : chargement avec mode explicite ("audio" | "video" | "tv")
+    /// et en-têtes HTTP optionnels (IPTV).
+    pub fn load_with_mode_and_headers(
+        &self,
+        path: &str,
+        mode: Option<&str>,
+        headers: &[String],
+    ) -> Result<(), String> {
         let req_epoch = self.request_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        if mode == Some("tv") {
+            self.audio_session.store(false, Ordering::Relaxed);
+            return self.load_tv_stream(path, headers);
+        }
         let audio_only = mode == Some("audio");
         self.audio_session.store(audio_only, Ordering::Relaxed);
         self.load_inner(path, req_epoch, audio_only)
+    }
+
+    /// Charge une chaîne TV en direct (HLS, MPEG-TS, RTSP, RTMP…) directement dans libmpv
+    /// sans jamais passer par Cobalt ou yt-dlp, avec en-têtes HTTP de la chaîne.
+    pub fn load_tv_stream(&self, url: &str, headers: &[String]) -> Result<(), String> {
+        let trimmed = url.trim();
+        if trimmed.is_empty() {
+            return Err("URL de chaîne TV vide.".to_string());
+        }
+        self.apply_audio_filter();
+        self.configure_demuxer_cache(trimmed, false);
+        self.load_epoch.fetch_add(1, Ordering::SeqCst);
+        *self.last_source.lock().unwrap_or_else(|p| p.into_inner()) =
+            Some((trimmed.to_string(), None));
+        *self
+            .last_source_headers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = headers.to_vec();
+        *self.audio_origin.lock().unwrap_or_else(|p| p.into_inner()) = Some(trimmed.to_string());
+        log::info!(
+            "[playback] TV direct : {}",
+            describe_stream_url(trimmed)
+        );
+        self.gate.arm();
+        let _ = self.command(&["set", "pause", "yes"]);
+        let opts = mpv_direct_stream_options(headers, None);
+        if self
+            .command(&["loadfile", trimmed, "replace", "0", &opts])
+            .is_err()
+        {
+            self.command(&["loadfile", trimmed, "replace", "0", "ytdl=no"])
+                .or_else(|_| self.command(&["loadfile", trimmed, "replace"]))?;
+        }
+        Ok(())
     }
 
     fn load_inner(&self, path: &str, req_epoch: u64, audio_only: bool) -> Result<(), String> {
@@ -3102,12 +3149,7 @@ fn locate_library() -> Result<PathBuf, String> {
 fn locate_ytdlp() -> Option<PathBuf> {
     use crate::services::platform;
     let exe_dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
-    let resolved = platform::resolve_yt_dlp(&exe_dir, Some(&exe_dir.join("resources")));
-    if resolved.exists() {
-        Some(resolved)
-    } else {
-        None
-    }
+    platform::locate_existing_yt_dlp(&exe_dir, Some(&exe_dir.join("resources")))
 }
 
 /// Limite par défaut à 5 Hz (200 ms) les événements de position envoyés

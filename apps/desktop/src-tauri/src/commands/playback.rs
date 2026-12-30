@@ -536,7 +536,18 @@ pub async fn player_load_mode(
     mode: String,
 ) -> Result<(), String> {
     let handle = state.playback_engine.handle()?.clone();
-    tauri::async_runtime::spawn_blocking(move || handle.load_with_mode(&path, Some(&mode)))
-        .await
-        .map_err(|e| format!("Chargement interrompu : {e}"))?
+    let tv_headers = if mode == "tv" {
+        state
+            .get_conn()
+            .ok()
+            .map(|conn| crate::services::tv::lookup_channel_headers(&conn, &path))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        handle.load_with_mode_and_headers(&path, Some(&mode), &tv_headers)
+    })
+    .await
+    .map_err(|e| format!("Chargement interrompu : {e}"))?
 }

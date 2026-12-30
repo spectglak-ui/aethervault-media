@@ -178,6 +178,11 @@ pub const MIGRATIONS: &[Migration] = &[
         description: "Type de secret des profils : mot de passe ou code PIN",
         sql: include_str!("0029_profile_auth_kind.sql"),
     },
+    Migration {
+        version: 30,
+        description: "Sources M3U IPTV persistantes, en-têtes HTTP et favoris TV",
+        sql: include_str!("0030_tv_sources.sql"),
+    },
 ];
 
 /// Applique, dans l'ordre, toutes les migrations dont la version est

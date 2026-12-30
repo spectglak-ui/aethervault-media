@@ -1,6 +1,6 @@
 import { lazy, Suspense, type ReactNode } from "react";
 import { TvPage } from "./pages/TvPage";
-import { createHashRouter, Navigate, useLocation } from "react-router-dom";
+import { createHashRouter, Navigate, useLocation, useRouteError } from "react-router-dom";
 import { AppShell } from "./layout/AppShell";
 import { HomePage } from "./pages/HomePage";
 import { CategoryPage } from "./pages/CategoryPage";
@@ -106,9 +106,66 @@ function ExploreRedirect() {
   return <Navigate to={`/search${search}`} replace />;
 }
 
+function RouteErrorFallback() {
+  const error = useRouteError();
+  const detail = error instanceof Error ? error.message : String(error ?? "");
+  return (
+    <div
+      style={{
+        minHeight: "65vh",
+        display: "grid",
+        placeItems: "center",
+        padding: 32,
+        color: "#eef0f7",
+        textAlign: "center",
+      }}
+    >
+      <div
+        style={{
+          maxWidth: 460,
+          padding: 24,
+          borderRadius: 16,
+          background: "rgba(18, 20, 30, 0.86)",
+          border: "1px solid rgba(255, 255, 255, 0.12)",
+          display: "grid",
+          gap: 12,
+          justifyItems: "center",
+        }}
+      >
+        <h2 style={{ margin: 0, fontSize: "1.15rem" }}>
+          Chargement de la page interrompu
+        </h2>
+        <p style={{ margin: 0, fontSize: "0.88rem", opacity: 0.78 }}>
+          {detail || "Le module de cette page n'a pas pu être chargé."}
+        </p>
+        <div style={{ display: "flex", gap: 10 }}>
+          <button
+            type="button"
+            className="avm-btn avm-btn--primary"
+            onClick={() => window.location.reload()}
+          >
+            Recharger
+          </button>
+          <button
+            type="button"
+            className="avm-btn avm-btn--secondary"
+            onClick={() => {
+              window.location.hash = "#/";
+              window.location.reload();
+            }}
+          >
+            Accueil
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export const router = createHashRouter([
   {
     element: <AppShell />,
+    errorElement: <RouteErrorFallback />,
     children: [
 	  { path: "/tv", element: <TvPage /> },
       { path: "/tv/watch/:id", element: withSuspense(<TvWatchPage />) },

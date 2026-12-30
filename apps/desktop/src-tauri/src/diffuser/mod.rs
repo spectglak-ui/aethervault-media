@@ -44,6 +44,8 @@ const MAX_PREFS_TOTAL_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) struct OnlineTarget {
     pub url: String,
     pub allowed_host: Option<String>,
+    pub user_agent: Option<String>,
+    pub referrer: Option<String>,
     pub created_at: std::time::Instant,
 }
 

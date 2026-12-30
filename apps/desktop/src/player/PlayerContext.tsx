@@ -750,8 +750,13 @@ useEffect(() => {
   // la page n'affichait que « Lecture dans la vue classique… ». Seule une
   // ouverture VOLONTAIRE (`openImmersive`) fait apparaître cette vue : les
   // ouvertures automatiques exigent toujours `media.mode`.
+  const rawMode = currentMedia?.mode;
   const immersiveMode: "audio" | "video" | null =
-    currentMedia?.mode ?? (isAetherFyInlineVideo(currentMedia) ? "video" : null);
+    rawMode === "audio" || rawMode === "video"
+      ? rawMode
+      : isAetherFyInlineVideo(currentMedia)
+        ? "video"
+        : null;
 
   // Préchargement du média SUIVANT pendant la lecture du média courant : quand il se termine (ou
   // sur « suivant »), son flux est déjà résolu et il démarre sans attendre l'extraction. On laisse

@@ -29,8 +29,8 @@ export interface PlayableMedia {
   path: string;
   libraryId: number;
   isPrivate?: boolean;
-  /** 0.4.0 (AetherFy) : mode de lecture — "audio" pour le mini-bar, "video" pour le canvas. */
-  mode?: "audio" | "video";
+  /** 0.4.0 (AetherFy / TV) : mode de lecture — "audio", "video" ou "tv" (IPTV direct). */
+  mode?: "audio" | "video" | "tv";
   /** 0.4.0 (AetherFy) : nom de la chaîne d'origine (YouTube, etc.). */
   channel?: string;
   /** 0.4.0 (AetherFy) : identifiant YouTube, utilisé pour récupérer l'aperçu. */

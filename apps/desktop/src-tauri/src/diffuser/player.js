@@ -548,7 +548,7 @@
       var d = r.data || {};
       mode = d.is_hls ? "hls" : "direct";
       offset = 0;
-      pendingSeek = start > 0.3 ? start : null;
+      pendingSeek = (mediaMode !== "tv" && start > 0.3) ? start : null;
       if (d.is_hls || d.kind === "hls") {
         attachHls(d.url, myToken);
       } else if (d.kind === "split" && d.audio_url) {

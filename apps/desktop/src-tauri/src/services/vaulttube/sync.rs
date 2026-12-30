@@ -144,14 +144,16 @@ impl VaultTubeSync {
         Self { repo, ytdlp_path }
     }
 
-    fn ytdlp(&self) -> Result<&PathBuf, String> {
-        self.ytdlp_path.as_ref().ok_or_else(|| "yt-dlp introuvable".to_string())
+    fn ytdlp(&self) -> Result<PathBuf, String> {
+        locate_ytdlp()
+            .or_else(|| self.ytdlp_path.clone())
+            .ok_or_else(|| "yt-dlp introuvable".to_string())
     }
 
     pub fn probe_url(&self, url: &str) -> Result<(String, String, String, Option<String>, String), String> {
         let source = detect_source(url).to_string();
         let ytdlp = self.ytdlp()?;
-        let mut cmd = Command::new(ytdlp);
+        let mut cmd = Command::new(&ytdlp);
         cmd.args(["-J", "--flat-playlist", "--playlist-end", "1", "--no-warnings", url]);
         #[cfg(windows)] cmd.creation_flags(0x08000000);
         let output = cmd.output().map_err(|e| format!("yt-dlp : {e}"))?;
@@ -164,7 +166,7 @@ impl VaultTubeSync {
         let youtube_id = json.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let mut thumbnail = entry_thumbnail(&json);
         if thumbnail.is_none() && source == "youtube" {
-            let mut cmd2 = Command::new(ytdlp);
+            let mut cmd2 = Command::new(&ytdlp);
             cmd2.args(["-J", "--no-warnings", "--playlist-items", "1", url]);
             #[cfg(windows)] cmd2.creation_flags(0x08000000);
             if let Ok(o2) = cmd2.output() {
@@ -327,7 +329,7 @@ impl VaultTubeSync {
         for src in sources {
             let prefix = match search_prefix(src) { Some(p) => p, None => continue };
             log::info!("[aetherfy] search [{}] : {}", src, q);
-            let mut cmd = Command::new(ytdlp);
+            let mut cmd = Command::new(&ytdlp);
             cmd.args(["--flat-playlist", "--dump-json", "--no-warnings", &format!("{prefix}{q}")]);
             #[cfg(windows)] cmd.creation_flags(0x08000000);
             let output = match cmd.output() {
@@ -416,6 +418,5 @@ impl VaultTubeSync {
 fn locate_ytdlp() -> Option<PathBuf> {
     use crate::services::platform;
     let exe_dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
-    let resolved = platform::resolve_yt_dlp(&exe_dir, Some(&exe_dir.join("resources")));
-    if resolved.exists() { Some(resolved) } else { None }
+    platform::locate_existing_yt_dlp(&exe_dir, Some(&exe_dir.join("resources")))
 }

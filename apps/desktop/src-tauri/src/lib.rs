@@ -118,6 +118,9 @@ pub fn run() {
                 .expect("impossible de résoudre le répertoire de données de l'application");
             std::fs::create_dir_all(&data_dir)
                 .expect("impossible de créer le répertoire de données");
+            // Applique les éventuelles mises à jour runtime en attente (ex. libmpv)
+            // et enregistre `data_dir/bin` avant tout chargement FFI.
+            services::platform::init(&data_dir);
             // Privacy/Security Manager (Étape 6a, architecture A2, doc §6.4
             // bis) : nettoie un éventuel fichier de travail resté sur disque
             // après un arrêt brutal pendant un déverrouillage/une
@@ -497,7 +500,13 @@ pub fn run() {
             commands::tv::tv_list_channels,
             commands::tv::tv_add_channel,
             commands::tv::tv_remove_channel,
+            commands::tv::tv_toggle_favorite,
             commands::tv::tv_import_m3u,
+            commands::tv::tv_list_sources,
+            commands::tv::tv_remove_source,
+            commands::tv::tv_sync_sources,
+            commands::tv::tv_check_channels,
+            commands::tv::tv_prune_channels,
             commands::torrent_providers::torrent_list_apis,
             commands::torrent_providers::torrent_upsert_api,
             commands::torrent_providers::torrent_delete_api,
@@ -570,6 +579,10 @@ pub fn run() {
             // 0.8.x — Vérification et installation des mises à jour (GitHub Releases).
             updater::app_check_update,
             updater::app_install_update,
+            // 0.9.x — Vérification et mise à jour des dépendances vidéo (yt-dlp / libmpv).
+            services::runtime_updater::runtime_check_updates,
+            services::runtime_updater::runtime_update_tool,
+            services::runtime_updater::runtime_restart_app,
         ])
         .run(tauri::generate_context!())
         .expect("erreur lors du lancement d'AetherVault Media");

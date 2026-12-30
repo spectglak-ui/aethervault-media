@@ -16,6 +16,7 @@ import {
   openUpdateModal,
   type UpdateCheckResult,
 } from "../features/updater/UpdateModal";
+import { RuntimeUpdatesSection } from "../features/updater/RuntimeUpdatesSection";
 import { SUPPORTED_LOCALES, useI18n } from "../i18n";
 import {
   AnimatedBackdropLibrarySection,
@@ -2012,6 +2013,12 @@ export function SettingsPage() {
         category: "security",
         keywords: `${t("settings.system.title")} version mise a jour update logs base diagnostic`,
         render: () => <SystemInfoSection />,
+      },
+      {
+        id: "runtimeUpdates",
+        category: "security",
+        keywords: `${t("settings.system.runtimeTitle")} yt-dlp ytdlp libmpv mpv ffmpeg ffprobe iptv dll codec streaming mise a jour`,
+        render: () => <RuntimeUpdatesSection />,
       },
     ],
     [t]
